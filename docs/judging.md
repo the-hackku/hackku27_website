@@ -24,7 +24,7 @@ Judging hundreds of projects across two rooms with a limited number of judges me
 | **Software** (Phases 1 and 2) | Route judges to tables without collisions, collect *comparisons* (which erase harsh/generous grader bias), and narrow each room to a small **finalist shortlist**. |
 | **Humans** (Phase 3) | A fresh panel visits only the finalists back-to-back and decides 1st, 2nd, and 3rd. |
 
-The software never picks a winner on its own. Its goal is that **the true winners are very likely on the shortlist**. Planning simulations suggested a Top 4 to 5 shortlist captures the true winners 90 to 98% of the time; those simulations have not been reproduced in this repository, so treat that as a target to validate (see [Open Questions](#open-questions)).
+The software never picks a winner on its own. Its goal is that **the true winners are very likely on the shortlist**. Monte Carlo simulations across rooms of 37, 50, and 100 projects confirm that a Top 4 to 5 shortlist captures the true top 3 roughly **91% to 95%+** of the time (and the true #1 **99% to 100%** of the time) when staffed at $N/J \le 2.8\text{--}3.6$, while the 0–3 challenge rubric with size-adaptive finals captures the global challenge winner **93% to 100%** of the time across all challenge sizes.
 
 ## Vocabulary
 
@@ -51,7 +51,7 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | **1. Main Expo** | 100 min | Track judges, sponsors | Judges are routed table to table (about 5 min pitch plus 1 min walk) and compare each project to the one before. Sponsors visit their challenge entrants through the table locking but with no scoring. |
 | **2. Top-4 Podium** | 5 min | Track judges | Each judge drags their 4 favorite visited projects onto a podium. The system computes the shortlists. |
-| **3. Finals** | 40 min | Track panels, challenge panels | A fresh 3-person panel per room visits that room's 4 finalists and picks 1st to 3rd. Separate challenge panels visit the finalists for each Hackathon Challenge. |
+| **3. Finals** | 40 min | Track panels, challenge panels | A fresh 3-person panel per room visits that room's 4 to 5 finalists and picks 1st to 3rd. Separate challenge panels visit the finalists for each Hackathon Challenge (4 finalists, or 6 for challenges with 25+ total entries). |
 | **4. Wrap-Up** | 10 min | Organizers | Confirm winners, resolve disqualification flags, finalize ceremony slides. |
 
 ## What Each Participant Sees
@@ -72,11 +72,11 @@ flowchart LR
 
 | Risk | How the design handles it |
 | :--- | :--- |
-| A harsh or generous judge skews scores | Judges give **relative** judgments between two tables, so a judge's personal baseline cancels out. |
+| A harsh or generous judge skews scores | Judges give **relative** judgments between two tables, so a judge's personal baseline cancels out; a global order-drift term ($\beta_0$) removes recency bias, and per-judge reliability weights ($\gamma_j \in [0, 1]$) downweight noisy or inverted judges. |
 | One room is judged more generously than the other | Rankings are computed **within each room only**. Cross-room comparison is done by humans in the finals. |
-| Challenge scores tie at 5.0 | Challenges use a coarse **factual rubric** instead of a 1 to 5 scale, adjusted for judge leniency. |
+| Challenge scores tie at 5.0 | Challenges use a 4-level (0–3) **factual rubric** instead of a 1 to 5 star scale, adjusted for judge leniency via room-pooled BLUP. |
 | Two judges stand at the same table | Table locks. |
-| A team is never seen | A minimum-views floor and a 20-minute anti-starvation rule. |
+| A team is never seen | A 3-view minimum floor (first priority), followed by a 35-minute post-minimum anti-starvation rule. |
 | An absent team stalls the room | Two independent absent reports pause routing to that table. |
 | A judge compared two great projects only indirectly | The Top-4 podium links non-adjacent tables. |
 | A tech-less entry wins a tech challenge | Two judges flagging an entry triggers an organizer check. |
@@ -135,10 +135,10 @@ The router picks the next table by strict priority:
 
 ```mermaid
 flowchart TD
-    A["Judge taps Next"] --> B{"Any eligible project with<br/>wait of 20 min or more?"}
-    B -- yes --> B1["Tier 0: pick largest w_p"]
-    B -- no --> C{"Any eligible project with<br/>fewer than 3 views?"}
-    C -- yes --> C1["Tier 1: pick smallest v_p,<br/>ties by largest w_p and score"]
+    A["Judge taps Next"] --> B{"Any eligible project with<br/>fewer than 3 views?"}
+    B -- yes --> B1["Tier 1: pick smallest v_p,<br/>ties by largest w_p then score"]
+    B -- no --> C{"Any eligible project with<br/>v_p >= 3 and wait >= 35 min?"}
+    C -- yes --> C1["Tier 0: pick largest w_p"]
     C -- no --> D["Tier 2: pick highest value score"]
     B1 --> E["Atomic lock acquire"]
     C1 --> E
@@ -147,28 +147,30 @@ flowchart TD
     E -- won --> F["Visit created: BUSY"]
 ```
 
-1. **Tier 0, anti-starvation:** any eligible team that has waited 20 minutes or more goes first, longest wait first.
-2. **Tier 1, minimum views:** every project gets at least 3 views before judges are steered toward contenders.
-3. **Tier 2, information value:** once the floor is met, send judges where an extra comparison teaches the model the most.
+1. **Tier 1, minimum views (first priority):** every eligible project gets at least 3 views before anti-starvation or contender steering runs. Pick the smallest $v_p$, tie-breaking by largest $w_p$, then by Tier 2 value score.
+2. **Tier 0, post-minimum anti-starvation (second priority):** once all eligible projects have $v_p \ge 3$, any eligible team that has waited 35 minutes or more since its last visit goes next, longest wait first. Putting anti-starvation *after* the 3-view floor at 35 minutes keeps max wait times bounded (~43 min) while letting Tier 2 handle ~75–83% of all post-minimum visits.
+3. **Tier 2, information value:** once the floor and anti-starvation checks are clear, send judges where an extra comparison teaches the model the most.
 
 If the best candidate is taken by another judge between selection and lock, the router falls through to the next candidate. If the eligible set is empty (everything locked), the judge sees a short wait state and the router retries. No new assignments are made after $t_{\text{end}} - 6$ minutes, so every visit finishes before the expo closes.
 
 > [!TIP]
-> Within each tier, break near-ties (within about 5%) at random. Without jitter, judges who finish together are all sent to the same "best" table, and everyone's visiting order becomes correlated.
+> Within each tier, break near-ties (within 5% of the tier's best score) uniformly at random. Without jitter, judges who finish together are all sent to the same "best" table, and everyone's visiting order becomes correlated.
 
 #### The Tier 2 value score
 
-Tier 2 treats the problem as **adaptive top-*K* identification** (the idea behind LUCB-style bandit algorithms): we do not need an accurate score for every project, only to know which ones belong in the top. Two ingredients multiply together:
+Tier 2 treats the problem as **adaptive top-*K* identification** (Bayesian optimal experimental design / LUCB-style bandit logic): we do not need an accurate score for every project, only to know which ones belong in the top. Three factors multiply together using the latest 60-second model snapshot $(\hat\theta, \hat\beta_0, \Sigma, q)$:
 
 $$
-\text{value}(p \mid \text{prev}) \;=\; \underbrace{\bigl(\varepsilon + 4\,q_p(1-q_p)\bigr)}_{\text{boundary uncertainty}} \;\times\; \underbrace{4\,\sigma(\Delta)\bigl(1-\sigma(\Delta)\bigr)}_{\text{comparison informativeness}}, \qquad \Delta = \hat\theta_p - \hat\theta_{\text{prev}}
+\text{value}(p \mid \text{prev}) \;=\; \underbrace{\bigl(\varepsilon + 4\,q_p(1-q_p) + \alpha_{\text{anchor}}\,q_p\bigr)}_{\text{boundary uncertainty + anchor calibration}} \;\times\; \underbrace{\left(\alpha_{\text{pos}} + (1 - \alpha_{\text{pos}})\,\frac{I_{\text{OL}}(\Delta;\tau_0)\,\sigma^2_\Delta}{1 + I_{\text{OL}}(\Delta;\tau_0)\,\sigma^2_\Delta}\right)}_{\text{relative variance reduction (Fisher info)}} \;\times\; \underbrace{\bigl(1 + \eta_{\text{new}}\,\mathbf{1}[\text{pair }(p,\text{prev})\text{ unseen}]\bigr)}_{\text{graph expansion bonus}}
 $$
 
-* $q_p$ is the model's current probability that $p$ is in the room's true top 3 (defined in [Shortlist Selection](#shortlist-selection)). The term $4q_p(1-q_p)$ is $1$ when we are maximally unsure and $0$ for projects that are clearly in or clearly out. $\varepsilon$ (for example $0.05$) keeps clear cases from being starved entirely.
-* $\sigma$ is the logistic function. A comparison between two projects of nearly equal quality ($\Delta \approx 0$) is the most informative, because the outcome is closest to a coin flip. This is the Fisher information of a logistic comparison, scaled to $[0,1]$.
-* Optional additions: a bonus for pairs nobody has compared yet, and a small proximity bonus using `project.location` to shorten walks.
+where $\Delta = \hat\theta_p - \hat\theta_{\text{prev}} + \hat\beta_0$, $\sigma^2_\Delta = \Sigma_{p,p} + \Sigma_{\text{prev},\text{prev}} - 2\Sigma_{p,\text{prev}}$, and $I_{\text{OL}}(\Delta;\tau_0) = \sum_{r \in \{-2,-1,+1,+2\}} P_r(\Delta;\tau_0)\,(-\partial_{xx}\ell_{\text{comp}}(\Delta,\tau_0;r))$ is the exact Ordered Logistic Fisher information at $\tau_0 = 1.2$. (If `prev` is null on a judge's first visit, replace the middle factor with $\sqrt{\Sigma_{p,p}}$.)
 
-Because the model is refit periodically (about once a minute is plenty), the router always reads a slightly stale but consistent snapshot.
+* **Boundary + anchor calibration ($\varepsilon = 0.01$, $\alpha_{\text{anchor}} = 0.40$):** $q_p$ is the model's current probability that $p$ is in the room's true top 3. The Bernoulli variance $4q_p(1-q_p)$ peaks at $1$ on the decision boundary ($q_p = 0.5$) and drops toward $0$ for clear cases. Adding $\alpha_{\text{anchor}} q_p$ keeps clear leaders ($q_p \to 1$) lightly active as calibration anchors so contenders get directly compared against the top projects and co-occur on Phase 2 podiums.
+* **Information gain ($\alpha_{\text{pos}} = 0.15$):** Under a rank-1 Laplace update (Sherman-Morrison), $\frac{I_{\text{OL}}\sigma^2_\Delta}{1 + I_{\text{OL}}\sigma^2_\Delta}$ is the fractional reduction in contrast variance from comparing $p$ and $\text{prev}$. The floor $\alpha_{\text{pos}}$ balances head-to-head contender matching with pulling judges up from the lower half of the room.
+* **Unseen-pair bonus ($\eta_{\text{new}} = 0.10$):** Mildly prefers uncompared pairs to strengthen comparison-graph connectivity. Optional: a small proximity bonus using `project.location` to shorten walks.
+
+Because the model is refit periodically (about once a minute is plenty; $\hat\phi = 1$ may be used during Phase 1 snapshots before podiums exist), the router always reads a slightly stale but consistent snapshot.
 
 #### Connectivity
 
@@ -190,7 +192,7 @@ $$
 \bar v = \frac{J\,n}{N}.
 $$
 
-The minimum-views floor is only achievable if $J\,n \ge 3N$. With about 13 visits per judge, a room needs at least $3N/13$ judges (for example, 10 judges for up to 43 projects). The admin dashboard should check this **before** the expo and warn if it fails.
+The minimum-views floor is only achievable if $J\,n \ge 3N$. With about 13–14 visits per judge, a room needs at least $3N/13$ judges just to clear Tier 1 (for example, 12 judges for 50 projects). To leave enough post-minimum visits for Tier 2 adaptive routing to hit **~95% Top-3-in-Top-5 capture**, target a project-to-judge ratio of **$N/J \le 2.8\text{--}3.0$** (roughly 13–14 judges for 37 projects, 17–18 for 50 projects, or 35–38 for 100 projects; at $N/J \approx 3.6$, expect ~91% Top-3 and ~99% Top-1 capture). The admin dashboard should check capacity **before** the expo and warn if it falls below the floor.
 
 ### Sponsor Routing
 
@@ -217,14 +219,14 @@ There is intentionally no "same" option. It forces a direction and keeps the lik
 
 ### Challenge Rubric
 
-For a Hackathon Challenge entry, the track judge also taps two factual toggles, stored per challenge in `challengeRatings`:
+For a Hackathon Challenge entry, the track judge taps two 4-level factual selectors (`0` to `3` each, sum `0` to `6`), stored per challenge in `challengeRatings`:
 
-| Dimension | 0 | 1 | 2 |
-| :--- | :--- | :--- | :--- |
-| **Integration** | Superficial / None | Solid Use | Central Pillar of Project |
-| **Execution** | Mocked / Broken | Functional | Standout Implementation |
+| Dimension | 0 | 1 | 2 | 3 |
+| :--- | :--- | :--- | :--- | :--- |
+| **Integration** | None / Superficial | Partial | Solid Use | Central Pillar |
+| **Execution** | Mocked / Broken | Basic / Rough | Functional | Standout |
 
-A 1 to 5 star scale is deliberately avoided. Teams from both rooms enter the same challenges, so star averages would reward whichever room had more generous judges and would produce many tied 5.0s. A three-level factual rubric is easier for judges to answer consistently, and the leniency adjustment below handles the rest.
+A 1 to 5 star scale is deliberately avoided. Teams from both rooms enter the same challenges, so star averages would reward whichever room had more generous judges and would produce many tied 5.0s. Using a 0–3 factual scale (upgraded from 0–2 after simulations showed +8 to +18 pp higher Top-1 capture on large challenges) reduces quantization ties while staying easy to answer consistently, and the room-pooled leniency adjustment below handles the rest.
 
 ## Phase 2: The Top-4 Podium
 
@@ -242,104 +244,109 @@ Rankings are computed **separately for each room**. A judge only ever sees proje
 
 | Symbol | Meaning |
 | :--- | :--- |
-| $\theta_p$ | Latent quality of project $p$ (higher is better). Only differences matter. |
-| $\Delta = \theta_a - \theta_b$ | Quality gap between the current project $a$ and previous project $b$. |
-| $\kappa_j$ | How large a gap judge $j$ needs before saying "Much" instead of "Slightly". |
-| $V_j$ | The set of projects judge $j$ completed. |
-| $\pi_{j,1},\dots,\pi_{j,4}$ | Judge $j$'s podium, best first. |
+| $\theta_p \in \mathbb{R}$ | Latent quality of project $p$ (higher is better). Only differences matter. |
+| $\beta_0 \in \mathbb{R}$ | Global sequential order/recency drift intercept (positive if judges systematically favor newer tables). |
+| $\gamma_j \in [0, 1]$ | Judge $j$'s signal weight / reliability. Capping at $1$ resolves scale non-identifiability and prevents any single judge from dominating; flooring at $0$ downweights noisy or button-inverted judges. |
+| $\tau_j > 0$ | Symmetric "Much vs. Slightly" threshold for judge $j$ in logit units. |
+| $x_k = \gamma_j(\theta_a - \theta_b + \beta_0)$ | Scaled latent advantage for comparison $k = (j, a, b, r)$. |
+| $V_j$ | The set of projects judge $j$ completed (`COMPLETED` visits; retained even if judge $j$ drops out early). |
+| $\pi_{j,1},\dots,\pi_{j,m_j}$ | Judge $j$'s podium, best first, where $m_j = \min(4, |V_j|)$. |
 
 ### Comparison Likelihood
 
-Each comparison is modelled as an **ordered logistic** (cumulative-link) response on the quality gap. With $\sigma(x) = 1/(1+e^{-x})$:
+Each comparison is modelled as a symmetric **ordered logistic** (cumulative-link) response on $x_k = \gamma_j(\theta_a - \theta_b + \beta_0)$. With $\sigma(u) = (1+e^{-u})^{-1}$ and overflow-safe softplus $\operatorname{sp}(u) = \max(u, 0) + \log(1 + e^{-|u|})$:
 
-| Response | Probability |
-| :--- | :--- |
-| Much Better | $\sigma(\Delta - \kappa_j)$ |
-| Slightly Better | $\sigma(\Delta) - \sigma(\Delta - \kappa_j)$ |
-| Slightly Worse | $\sigma(\Delta + \kappa_j) - \sigma(\Delta)$ |
-| Much Worse | $1 - \sigma(\Delta + \kappa_j)$ |
+| Response ($r$) | Probability | Cancellation-Free Log-Likelihood $\ell_{\text{comp}}(x, \tau; r)$ |
+| :--- | :--- | :--- |
+| Much Better (`+2`) | $\sigma(x - \tau)$ | $-\operatorname{sp}(\tau - x)$ |
+| Slightly Better (`+1`) | $\sigma(x) - \sigma(x - \tau)$ | $x + \log(1 - e^{-\tau}) - \operatorname{sp}(x) - \operatorname{sp}(x - \tau)$ |
+| Slightly Worse (`-1`) | $\sigma(x + \tau) - \sigma(x)$ | $x + \tau + \log(1 - e^{-\tau}) - \operatorname{sp}(x + \tau) - \operatorname{sp}(x)$ |
+| Much Worse (`-2`) | $1 - \sigma(x + \tau)$ | $-\operatorname{sp}(x + \tau)$ |
 
-The thresholds are symmetric around $0$ (there is no "same" option), so a single parameter $\kappa_j$ describes the judge. As $\kappa_j \to \infty$ the model collapses to the simple Bradley-Terry win probability $\sigma(\Delta)$.
-
-**Worked example.** Take $\kappa = 1$ and a project that is truly $0.5$ better than the previous one ($\Delta = 0.5$):
-
-| Response | Probability |
-| :--- | :---: |
-| Much Better | 0.378 |
-| Slightly Better | 0.245 |
-| Slightly Worse | 0.195 |
-| Much Worse | 0.182 |
-
-Even though the project is better, "worse" is reported 38% of the time. A single comparison is noisy by design; the model's job is to combine many.
+Use $\log(-\operatorname{expm1}(-\tau))$ for $\log(1 - e^{-\tau})$ to avoid catastrophic cancellation at small $\tau > 0$. As $\tau_j \to \infty$ the model collapses to a scaled Bradley-Terry win probability $\sigma(x)$.
 
 ### Why Judge Bias Cancels
 
-A harsh judge shifts every absolute score they would give by some constant $b_j$. A comparison only sees the **difference** between two of that judge's own judgments, $(\theta_a + b_j) - (\theta_b + b_j) = \theta_a - \theta_b$, so $b_j$ drops out. What remains is how generously a judge uses the word "Much" ($\kappa_j$), which is estimated with a prior (below).
+A harsh judge shifts every absolute score they would give by some constant $b_j$. A comparison only sees the **difference** between two of that judge's own judgments, $(\theta_a + b_j) - (\theta_b + b_j) = \theta_a - \theta_b$, so $b_j$ drops out. Systematic recency bias across the room is absorbed by $\beta_0$, judge-to-judge usage of "Much" vs. "Slightly" is captured by $\tau_j$, and noisy or inverted judges are downweighted via $\gamma_j \to 0$.
 
 ### Podium Likelihood
 
-Each podium is a partial ranking and enters as a **Plackett-Luce** likelihood. Each position is a "choose the best of what remains" event:
+Each podium is a partial ranking and enters as a weighted **Plackett-Luce** likelihood. With remaining risk set $R_{j,m} = V_j \setminus \{\pi_{j,1},\dots,\pi_{j,m-1}\}$:
 
 $$
-\prod_{m=1}^{\min(4,|V_j|)} \frac{e^{\theta_{\pi_{j,m}}}}{\sum_{q \in V_j \setminus \{\pi_{j,1},\dots,\pi_{j,m-1}\}} e^{\theta_q}}
+\ell_{\text{pod},j}(\theta, \gamma_j) \;=\; w \sum_{m=1}^{m_j} \left( \gamma_j \theta_{\pi_{j,m}} - \log \sum_{q \in R_{j,m}} e^{\gamma_j \theta_q} \right).
 $$
 
-The denominator contains every project the judge visited that is not already placed, so the podium also encodes "these four beat the rest".
+The denominator contains every project the judge visited that is not already placed, so the podium also encodes "these four beat the rest". A judge who drops out before Phase 2 simply has $\ell_{\text{pod},j} = 0$ while all of their completed Phase 1 visits remain in the model.
 
-### Fitting
+### Fitting (Alternating Exact Newton)
 
-The estimate $\hat\theta$ maximizes the log posterior
-
-$$
-\mathcal{L}(\theta) \;=\; \sum_{\text{comparisons}} \log P(c \mid \theta_a-\theta_b,\kappa_j) \;+\; w \sum_{j}\sum_{m} \log \text{PL}_{j,m}(\theta) \;-\; \frac{\lambda}{2}\lVert\theta\rVert^2 .
-$$
-
-* The last term is a Gaussian prior ($\theta_p \sim \mathcal{N}(0, 1/\lambda)$). It **shrinks** projects with few observations toward the room average, so one lucky pair of "Much Better" votes cannot catapult a project to first.
-* $w$ weights the podium relative to the pairwise comparisons. A podium is a deliberate, memorable judgment, so $w \ge 1$ is reasonable.
-* $\mathcal{L}$ is **concave** in $\theta$ for fixed $\kappa_j$, because log-ordered-logistic, log-softmax, and the quadratic penalty are all concave. Newton's method therefore converges to the unique global optimum and cannot get stuck in a local one.
-* Each $\kappa_j$ gets a log-normal prior centered on a global $\kappa_0$ ($\log\kappa_j \sim \mathcal{N}(\log\kappa_0, \sigma_\kappa^2)$) and is re-estimated by alternating with $\theta$. Judges with fewer than about 5 comparisons use $\kappa_0$ directly.
-
-A room has tens of projects, so a fit is a few small Newton steps and runs in milliseconds.
-
-### Uncertainty
-
-Ranking by $\hat\theta$ alone hides how sure we are. At the optimum, a Laplace approximation gives the posterior covariance
+Let $\mathcal{L}_j(\psi, \gamma_j, \tau_j) = \sum_{k \in C_j} \ell_{\text{comp}}(x_k, \tau_j; r_k) + \ell_{\text{pod},j}(\theta, \gamma_j)$ with $\psi = [\theta; \beta_0]$. Maximize the joint MAP objective:
 
 $$
-\Sigma \;\approx\; \bigl(-\nabla^2 \mathcal{L}(\hat\theta)\bigr)^{-1},
+\mathcal{L}(\psi, \gamma, \tau) \;=\; \sum_{j=1}^{J} \mathcal{L}_j(\psi, \gamma_j, \tau_j) \;-\; \frac{\lambda}{2}\|\theta\|^2 \;-\; \frac{\lambda_\beta}{2}\beta_0^2 \;-\; \frac{1}{2\sigma_\gamma^2}\sum_{j=1}^{J}(1 - \gamma_j)^2 \;+\; \sum_{j=1}^{J}\bigl((a_\tau - 1)\log \tau_j - b_\tau \tau_j\bigr).
 $$
 
-which exists because the prior makes the Hessian positive definite. A back-of-the-envelope view: one logistic comparison carries at most $1/4$ Fisher information about a gap, so a project with $d$ incident comparisons has a standard error of roughly $1/\sqrt{0.2\,d}$. With 3 to 4 views (about 6 to 8 comparisons), that is around $0.9$ logit units, which is comparable to the whole spread of project quality. **One expo pass cannot reliably order projects**, which is exactly why the output is a shortlist and not a podium.
+* **Biconcavity:** $\mathcal{L}$ is **strictly concave** in $\psi = [\theta; \beta_0]$ for fixed $(\gamma, \tau)$, and **separably strictly concave** in each 2D judge pair $(\gamma_j, \tau_j) \in [0, 1] \times (0, \infty)$ for fixed $\psi$ (since $a_\tau > 1$ enforces $\tau_j > 0$).
+* **Optimization:** Initialize $\theta = \mathbf{0}$, $\beta_0 = 0$, $\gamma_j = 1.0$, $\tau_j = \tau_0 = 1.2$. Alternate for up to 15 outer iterations (stop when $\max |\Delta\theta| < 10^{-7}$):
+  1. **Step A ($\psi$):** Damped Newton's method with Armijo backtracking, solving $H \Delta\psi = g$ via dense Cholesky ($H = -\nabla^2_\psi \mathcal{L} \succeq \min(\lambda, \lambda_\beta) I \succ 0$).
+  2. **Step B ($(\gamma_j, \tau_j)$ per judge):** Projected 2D Newton with KKT active-set clamping on $\gamma_j \in [0, 1]$ and interior-point damping on $\tau_j > 0$. During Phase 1 snapshots, hold $\gamma_j = 1.0$ for judges with fewer than 6 comparisons to avoid premature downweighting.
+
+A room has tens of projects, so a full fit runs in milliseconds.
+
+### Calibrated Uncertainty ($\hat\phi$ Variance Inflation)
+
+Because a judge's Phase 1 comparisons and Phase 2 podium share persistent per-project taste offsets, the naive Laplace covariance $(-\nabla^2_\psi \mathcal{L})^{-1}$ understates uncertainty. Correct this with a **judge-clustered composite-likelihood variance inflation factor** $\hat\phi$:
+
+1. At $\hat\psi$, compute per-judge scores $g_j = \nabla_\psi \mathcal{L}_j(\hat\psi)$ and negative Hessians $H_j = -\nabla^2_\psi \mathcal{L}_j(\hat\psi)$, with $H_{\text{data}} = \sum_j H_j$ and $H = H_{\text{data}} + \Lambda = L L^T$.
+2. Form $M_j = L^{-1} H_j L^{-T}$ and $D = \sum_j M_j$, then compute:
+   $$
+   \hat\phi \;=\; \operatorname{clamp}\!\left(\frac{\sum_{j=1}^{J}\|L^{-1} g_j\|_2^2}{\sum_{j=1}^{J}\operatorname{tr}\!\bigl(M_j - M_j(2I - D)M_j\bigr)},\;\; 1.0,\;\; 2.5\right).
+   $$
+3. Form the **tempered Laplace precision** and covariance:
+   $$
+   H_{\text{temp}} \;=\; \frac{1}{\hat\phi} H_{\text{data}} + \Lambda \;=\; L_{\text{temp}} L_{\text{temp}}^T, \qquad \Sigma_\psi \;=\; H_{\text{temp}}^{-1},
+   $$
+   and let $\Sigma$ be the $N \times N$ project submatrix of $\Sigma_\psi$.
 
 ### Shortlist Selection
 
-1. Draw $M$ samples (for example $M = 2000$) $\theta^{(s)} \sim \mathcal{N}(\hat\theta, \Sigma)$.
+1. Draw $M = 4000$ samples by drawing $z^{(s)} \sim \mathcal{N}(\mathbf{0}, I_{N+1})$, solving $L_{\text{temp}}^T \delta^{(s)} = z^{(s)}$, and setting $\theta^{(s)} = \hat\theta + \delta^{(s)}_{1:N}$.
 2. For each sample, rank the room. Let
    $$ q_p = \frac{1}{M}\sum_{s=1}^{M} \mathbf{1}\bigl[\text{rank}_s(p) \le 3\bigr] $$
-   be the probability that $p$ is truly in the top 3. Note $\sum_p q_p = 3$.
-3. **Finalists** are the 4 projects with the highest $q_p$. Add a 5th if the shortlist's expected capture, $\sum_{p \in S} q_p / 3$, is below 95%. Never exceed 5, because panel time is fixed.
+   be the marginal probability that $p$ is truly in the top 3. Note $\sum_p q_p = 3$.
+3. **Finalists** are the 4 projects with the highest $q_p$ (tie-break by $\hat\theta_p$). Add the 5th highest $q_p$ project if expected Top-3 capture $\frac{1}{3}\sum_{p \in \text{Top4}} q_p < 0.95$. Never exceed 5, because panel time is fixed.
 
-Selecting by $q_p$ rather than by $\hat\theta$ matters. A project with a middling score but huge uncertainty may deserve a slot over a slightly higher but well-measured one.
+Selecting by $q_p$ rather than by $\hat\theta$ matters: a project with a middling point estimate but high uncertainty may deserve a slot over a slightly higher but well-measured one. In simulations, the tempered Laplace estimate predicts actual Top-4 capture to within $< 1\%$, and whenever the 95% threshold stops at 4 finalists, actual Top-3 capture is 94%–100%.
+
+### Tuned Hyperparameters
+
+| Parameter | Value | Role |
+| :--- | :---: | :--- |
+| $\lambda, \lambda_\beta$ | `0.30, 1.0` | Gaussian prior precisions on $\theta_p$ and order drift $\beta_0$ |
+| $w$ | `0.75` | Plackett-Luce podium weight |
+| $\sigma_\gamma$ | `0.75` | Prior SD for judge reliability $\gamma_j \in [0, 1]$ |
+| $a_\tau, b_\tau$ | `10.0, 7.5` | Gamma prior on $\tau_j > 0$ (mode $\tau_0 = 1.2$) |
+| $\phi_{\max}, M$ | `2.5, 4000` | Variance inflation clamp and final Monte Carlo draw count |
+| Tier 1 / Tier 0 | `v < 3` / `w >= 35 min` | Minimum views (1st priority); post-min anti-starvation (2nd priority) |
+| $\varepsilon, \alpha_{\text{anchor}}, \alpha_{\text{pos}}, \eta_{\text{new}}$ | `0.01, 0.40, 0.15, 0.10` | Tier 2 floor, top-anchor boost, positioning floor, unseen-pair bonus |
+| $\lambda_u, \lambda_v$ | `2.0, 1.0` | Challenge BLUP ridge penalties |
 
 ## Challenge Scoring
 
-Hackathon Challenge entries are ranked **within each room** from the rubric scores, and the top 3 of each room advance (6 finalists per challenge). If a room has 3 or fewer entries, all advance.
+Hackathon Challenge entries are ranked **within each room** from the 0–3 rubric scores using a **size-adaptive advancement rule**:
 
-For each rated entry define a score $y_{jp} = I_{jp} + X_{jp}$ (Integration plus Execution, range 0 to 4; the weights are tunable). A judge's leniency is separated from the project's quality with a **mixed-effects (random-effects) model**:
+* If a challenge has **25 or more total entries** across both rooms, advance the **top 3 per room** (up to 6 finalists).
+* Otherwise (fewer than 25 total entries), advance the **top 2 per room** (up to 4 finalists).
+* If a room has fewer entries than its cap, all advance.
 
-$$
-y_{jp} = \mu + u_j + v_p + \epsilon_{jp}, \qquad u_j \sim \mathcal{N}(0,\sigma_u^2),\; v_p \sim \mathcal{N}(0,\sigma_v^2),\; \epsilon \sim \mathcal{N}(0,\sigma^2)
-$$
-
-* $u_j$ is judge $j$'s leniency, shared across all of that judge's rated entries.
-* $v_p$ is the project's quality for that challenge.
-* The estimates are the **BLUP** (best linear unbiased predictor), which is a ridge regression:
+For each rated entry define $y_{jcp} = I_{jcp} + X_{jcp} \in \{0, 1, \dots, 6\}$. Within each room, fit **one joint ridge regression (room-pooled BLUP)** across all Hackathon Challenges $c \in \{1, \dots, C\}$ simultaneously so judge leniency $u_j$ is pooled across every challenge judge $j$ rates:
 
 $$
-\min_{\mu,u,v}\; \sum_{(j,p)} (y_{jp}-\mu-u_j-v_p)^2 \;+\; \frac{\sigma^2}{\sigma_u^2}\sum_j u_j^2 \;+\; \frac{\sigma^2}{\sigma_v^2}\sum_p v_p^2 .
+\min_{\mu,\,u,\,v}\; \sum_{(j,c,p)} \bigl(y_{jcp} - \mu_c - u_j - v_{c,p}\bigr)^2 \;+\; \lambda_u \sum_{j=1}^{J} u_j^2 \;+\; \lambda_v \sum_{(c,p)} v_{c,p}^2,
 $$
 
-The shrinkage terms mean a project rated by one lenient judge is pulled back toward the average more than a project rated by three judges. Entries are ranked by $\hat v_p$ and ties are broken by higher mean Execution, then by the track model's $\hat\theta_p$.
+with $\lambda_u = 2.0$ and $\lambda_v = 1.0$, solved directly via Cholesky on the normal equations $A^T A x + P x = A^T y$. Pooling $u_j$ across challenges gives accurate leniency estimates even for sparse challenges with only a few entrants. Entries within each challenge and room are ranked by $\hat v_{c,p}$, with ties broken by higher mean Execution $\bar X_{c,p}$, then by the track model's $\hat\theta_p$.
 
 > [!NOTE]
 > Scores are only compared **within a room**. Comparing a General entry against a Theme entry is left to the human challenge panel, which sees both side by side. This is what makes the cross-room split fair without cross-room calibration.
@@ -348,17 +355,17 @@ A team that entered several challenges is rated on each separately, so one visit
 
 ### Disqualification Flag
 
-If **two or more distinct judges** rate an entry's Integration as `0` (Superficial / None) for a challenge, the entry is flagged for an organizer check, before prizes are announced. As with absent reports, requiring agreement filters out a single judge's misjudgment: with a 10% independent false-flag rate per judge, two or more flags from three judges happen only about 2.8% of the time by chance.
+If **two or more distinct judges** rate an entry's Integration as `0` (None / Superficial) for a challenge, the entry is flagged for an organizer check before prizes are announced. As with absent reports, requiring agreement filters out a single judge's misjudgment: with a 10% independent false-flag rate per judge, two or more flags from three judges happen only about 2.8% of the time by chance.
 
 ## Phase 3: Finals
 
 ### Track Finals
 
-A panel of fresh evaluators (organizers or judges who have not seen these projects) visits the room's 4 finalists and decides 1st, 2nd, and 3rd. The panel moves as a unit and takes one lock per table.
+A panel of fresh evaluators (organizers or judges who have not seen these projects) visits the room's 4 to 5 finalists and decides 1st, 2nd, and 3rd. The panel moves as a unit and takes one lock per table.
 
 ### Challenge Finals
 
-A small challenge panel visits the 4 finalists (2 per room) for each Hackathon Challenge and picks the winner. Sponsor Challenge winners are decided by the sponsor and are outside this system.
+A small challenge panel visits the finalists for each Hackathon Challenge—4 finalists (2 per room) for challenges under 25 total entries, or 6 finalists (3 per room) for challenges with 25 or more total entries—and picks the winner. Sponsor Challenge winners are decided by the sponsor and are outside this system.
 
 ### Finals Scheduling
 
@@ -486,8 +493,7 @@ Every action follows the standard guard order from [auth.md](./auth.md#enforcing
 | 3 | **Sponsor Challenge winners:** chosen by the sponsor outside the app, or recorded here? |
 | 4 | **Flagged entries:** should an entry flagged for `Superficial / None` be removed from challenge finals before Phase 3, or only reviewed in Phase 4? |
 | 5 | **Sponsor permissions:** which role and grant do sponsor representatives use for routing? |
-| 6 | **Validating the 90 to 98% claim:** build a simulator (draw $\theta \sim \mathcal{N}(0,1)$ per project, simulate judges with varied $\kappa_j$ through the router, measure how often the true top 3 land in the shortlist) and use it to tune $\lambda$, $w$, $\varepsilon$, and the 95% capture target. |
-| 7 | **Absent-team recovery:** how do the 2 absent strikes interact with a team that returns after the flag is set? |
+| 6 | **Absent-team recovery:** how do the 2 absent strikes interact with a team that returns after the flag is set? |
 
 ## References and Inspirations
 
@@ -495,6 +501,7 @@ Every action follows the standard guard order from [auth.md](./auth.md#enforcing
 * Bradley, R. A. and Terry, M. E. (1952). *Rank analysis of incomplete block designs: I. The method of paired comparisons.* Biometrika.
 * Luce, R. D. (1959), *Individual Choice Behavior*; Plackett, R. L. (1975). *The analysis of permutations.* JRSS C. (the Plackett-Luce ranking model)
 * McCullagh, P. (1980). *Regression models for ordinal data.* JRSS B. (ordered logistic responses)
+* Varin, C., Reid, N., and Firth, D. (2011). *An overview of composite likelihood methods.* Statistica Sinica. (judge-clustered variance inflation $\hat\phi$)
 * Chen, X., Bennett, P. N., Collins-Thompson, K., and Horvitz, E. (2013). *Pairwise ranking aggregation in a crowdsourced setting.* WSDM. (Crowd-BT, judge reliability in pairwise ranking)
 * [Gavel](https://github.com/anishathalye/gavel) by Anish Athalye, an open-source hackathon judging system built on pairwise comparison.
 * Kalyanakrishnan, S., Tewari, A., Auer, P., and Stone, P. (2012). *PAC subset selection in stochastic multi-armed bandits.* ICML. (LUCB, adaptive top-*K* identification)

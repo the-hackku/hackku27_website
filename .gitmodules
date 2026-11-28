@@ -1,0 +1,3 @@
+[submodule "native/judging/third_party/openlibm"]
+	path = native/judging/third_party/openlibm
+	url = https://github.com/JuliaMath/openlibm.git
