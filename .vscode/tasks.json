@@ -1,0 +1,62 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Judging WASM: Build",
+      "type": "shell",
+      "command": "make",
+      "options": {
+        "cwd": "${workspaceFolder}/native/judging"
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": {
+        "base": "$gcc",
+        "fileLocation": ["relative", "${workspaceFolder}/native/judging"]
+      }
+    },
+    {
+      "label": "Judging WASM: Build OpenLibm",
+      "type": "shell",
+      "command": "make",
+      "args": ["openlibm"],
+      "options": {
+        "cwd": "${workspaceFolder}/native/judging"
+      },
+      "group": "build",
+      "problemMatcher": {
+        "base": "$gcc",
+        "fileLocation": ["relative", "${workspaceFolder}/native/judging"]
+      }
+    },
+    {
+      "label": "Judging WASM: Test",
+      "type": "shell",
+      "command": "make",
+      "args": ["test"],
+      "options": {
+        "cwd": "${workspaceFolder}/native/judging"
+      },
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": {
+        "base": "$gcc",
+        "fileLocation": ["relative", "${workspaceFolder}/native/judging"]
+      }
+    },
+    {
+      "label": "Judging WASM: Clean",
+      "type": "shell",
+      "command": "make",
+      "args": ["clean"],
+      "options": {
+        "cwd": "${workspaceFolder}/native/judging"
+      },
+      "problemMatcher": []
+    }
+  ]
+}

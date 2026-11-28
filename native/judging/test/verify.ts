@@ -1,15 +1,23 @@
-/*
- * verify.ts — numerical verification of build/judging.wasm against independent
- * JavaScript references. Run: `bun test/verify.ts build/judging.wasm`
+/**
+ * @file verify.ts
+ * @brief Numerical verification of `build/judging.wasm` against independent
+ *        JavaScript reference implementations.
  *
- *  - Algorithm 1: objective value, KKT conditions via central finite
- *    differences of an independently written log-posterior.
- *  - Algorithm 2: phi numerator/denominator from a literal dense
- *    implementation of the spec (finite-difference per-judge H_j, g_j,
- *    explicit M_j(2I - D)M_j), Sigma vs. dense inverse, Monte Carlo invariants.
- *  - Algorithm 4: dense normal equations solved by Gaussian elimination,
- *    ranking / advancement / flags recomputed in JS.
- *  - ABI: zero imports, struct sizes, error codes.
+ * Usage: `bun test/verify.ts build/judging.wasm`
+ *
+ * Verifies every routine specified in `docs/judging.md`:
+ * - ABI contract: zero host imports, struct sizes, version, default configs,
+ *   and scratch sizing / error codes.
+ * - Track Ranking (Alternating Exact Newton): objective agreement, KKT
+ *   stationarity via central finite differences, monotonic ascent, Phase 1
+ *   snapshot guard, small-tau stability, and edge/error cases.
+ * - Calibrated Uncertainty and Shortlist Selection: judge-clustered variance
+ *   inflation (`phi`) numerator/denominator against a dense finite-difference
+ *   reference, tempered Laplace covariance `Sigma`, Monte Carlo Top-K
+ *   probabilities, determinism, and adaptive shortlist rules.
+ * - Room-Pooled Challenge BLUP Scoring: dense normal-equations solve, ranking
+ *   tie-break cascade, size-adaptive advancement, disqualification flags, and
+ *   edge/error cases.
  */
 const wasmPath = process.argv[2] ?? "build/judging.wasm";
 const bytes = await Bun.file(wasmPath).arrayBuffer();
@@ -34,10 +42,8 @@ function close(a: number, b: number, tol: number, msg: string) {
   return err;
 }
 
-// ---------------------------------------------------------------------------
-// Linear-memory bump allocator
-// ---------------------------------------------------------------------------
-const heapBase = E.judging_heap_base() >>> 0;
+// Linear-memory bump allocator starting at the WASM module's exported heap base.
+const heapBase = E.heap_base() >>> 0;
 let top = heapBase;
 function alloc(n: number, align = 8, fill = 0): number {
   top = Math.ceil(top / align) * align;
@@ -49,7 +55,8 @@ function alloc(n: number, align = 8, fill = 0): number {
   if (len > 0) new Uint8Array(memory.buffer, p, len).fill(fill);
   return p;
 }
-const allocScratch = (n: number) => alloc(n, 8, 0xa5); // poison scratch to catch uninitialized reads
+/** Poison scratch memory with 0xa5 to expose uninitialized reads. */
+const allocScratch = (n: number) => alloc(n, 8, 0xa5);
 const resetHeap = () => {
   top = heapBase;
 };
@@ -68,9 +75,7 @@ const readF64 = (p: number, n: number) => Array.from(new Float64Array(memory.buf
 const readI32 = (p: number, n: number) => Array.from(new Int32Array(memory.buffer, p, n));
 const scratchBytes = (v: number) => v >>> 0;
 
-// ---------------------------------------------------------------------------
-// Deterministic JS RNG for synthetic data
-// ---------------------------------------------------------------------------
+// Deterministic JS PRNG helpers for synthetic test datasets.
 function mulberry32(seed: number) {
   return () => {
     seed |= 0;
@@ -84,9 +89,7 @@ function gauss(r: () => number) {
   return Math.sqrt(-2 * Math.log(r() + 1e-300)) * Math.cos(2 * Math.PI * r());
 }
 
-// ---------------------------------------------------------------------------
-// Track data model
-// ---------------------------------------------------------------------------
+// Synthetic track-room dataset generator and WASM marshalling helpers.
 interface Track {
   N: number;
   J: number;
@@ -114,7 +117,7 @@ function makeTrack(N: number, J: number, visits: number, seed: number, opts: { i
       comps.push({ j, a: v[i], b: v[i - 1], r: rr });
     }
     if (opts.podium === false || j % 7 === 6) {
-      podium.push([]); // some judges drop out before the podium
+      podium.push([]);
     } else {
       const order = v.map((p, i) => ({ p, s: sign * (truth[p] + taste[i]) + gauss(r) * 0.3 })).sort((x, y) => y.s - x.s);
       podium.push(order.slice(0, Math.min(4, v.length)).map((o) => o.p));
@@ -176,7 +179,7 @@ function readTrackCfg(p: number): TrackCfg {
   };
 }
 
-// Independent log-likelihood (direct probabilities, no shared code with C).
+// Independent JS reference for the ordered logistic + Plackett-Luce joint MAP objective.
 const sig = (u: number) => 1 / (1 + Math.exp(-u));
 function compLL(x: number, tau: number, r: number) {
   if (r === 2) return Math.log(sig(x - tau));
@@ -207,7 +210,7 @@ function objective(t: Track, cfg: TrackCfg, theta: number[], beta: number, gam: 
   return s - 0.5 * cfg.lambda * theta.reduce((a, v) => a + v * v, 0) - 0.5 * cfg.lambda_beta * beta * beta;
 }
 
-// Dense helpers
+// Dense linear algebra reference helpers.
 function cholesky(A: number[][]) {
   const n = A.length;
   const L = A.map(() => new Array(n).fill(0));
@@ -244,12 +247,10 @@ const matmul = (A: number[][], B: number[][]) => A.map((row) => B[0].map((_, k) 
 const transpose = (A: number[][]) => A[0].map((_, k) => A.map((row) => row[k]));
 const trace = (A: number[][]) => A.reduce((s, row, i) => s + row[i], 0);
 
-// ---------------------------------------------------------------------------
-// Runners
-// ---------------------------------------------------------------------------
+// WASM invocation wrappers for track fitting and uncertainty estimation.
 function trackConfig(phase1 = false) {
   const p = alloc(112);
-  E.judging_track_config_default(p);
+  E.track_config_default(p);
   return { p, phase1 };
 }
 
@@ -264,10 +265,10 @@ function runFit(t: Track, phase1: boolean, cfgPtr?: number) {
   d.setUint32(res, theta, true);
   d.setUint32(res + 4, gamma, true);
   d.setUint32(res + 8, tau, true);
-  const sb = scratchBytes(E.judging_track_fit_scratch_bytes(t.N, t.J, t.comps.length));
+  const sb = scratchBytes(E.track_fit_scratch_bytes(t.N, t.J, t.comps.length));
   const scratch = allocScratch(sb);
   const t0 = performance.now();
-  const st = E.judging_track_fit(data, cfg, phase1 ? 1 : 0, res, scratch, sb);
+  const st = E.track_fit(data, cfg, phase1 ? 1 : 0, res, scratch, sb);
   const ms = performance.now() - t0;
   const d2 = dv();
   return {
@@ -289,7 +290,7 @@ function runFit(t: Track, phase1: boolean, cfgPtr?: number) {
 
 function uncConfig(over: Partial<{ mc: number; k: number; smin: number; smax: number }> = {}) {
   const p = alloc(40);
-  E.judging_uncertainty_config_default(p);
+  E.uncertainty_config_default(p);
   const d = dv();
   if (over.mc !== undefined) d.setInt32(p + 24, over.mc, true);
   if (over.k !== undefined) d.setInt32(p + 28, over.k, true);
@@ -308,10 +309,10 @@ function runUnc(t: Track, fit: ReturnType<typeof runFit>, computePhi: boolean, s
   d.setUint32(res, sigma, true);
   d.setUint32(res + 4, q, true);
   d.setUint32(res + 8, order, true);
-  const sb = scratchBytes(E.judging_track_uncertainty_scratch_bytes(N, t.J, t.comps.length));
+  const sb = scratchBytes(E.track_uncertainty_scratch_bytes(N, t.J, t.comps.length));
   const scratch = allocScratch(sb);
   const t0 = performance.now();
-  const st = E.judging_track_uncertainty(fit.data, fit.cfg, ucfg, fit.res, computePhi ? 1 : 0, seed, res, scratch, sb);
+  const st = E.track_uncertainty(fit.data, fit.cfg, ucfg, fit.res, computePhi ? 1 : 0, seed, res, scratch, sb);
   const ms = performance.now() - t0;
   const d2 = dv();
   return {
@@ -329,25 +330,36 @@ function runUnc(t: Track, fit: ReturnType<typeof runFit>, computePhi: boolean, s
   };
 }
 
-// ---------------------------------------------------------------------------
-// ABI & default config checks
-// ---------------------------------------------------------------------------
+/**
+ * ABI & default configuration verification:
+ * - Confirms the freestanding WASM module has zero host imports.
+ * - Verifies `struct_size()` matches the documented wasm32 byte sizes for all
+ *   8 ABI structs and returns 0 for an unknown struct ID.
+ * - Verifies `abi_version()` equals 1.
+ * - Verifies all three `*_scratch_bytes()` functions return `SIZE_MAX`
+ *   (`0xFFFFFFFF` on wasm32) when given negative dimensions.
+ */
 console.log("ABI & defaults");
 check(imports.length === 0, `module must have zero imports, found ${JSON.stringify(imports)}`);
 const expectedSizes = [48, 112, 40, 40, 48, 48, 60, 56];
-expectedSizes.forEach((s, i) => check(E.judging_struct_size(i) === s, `struct ${i} size ${E.judging_struct_size(i)} != ${s}`));
-check(E.judging_struct_size(99) === 0, "unknown struct id -> 0");
-check(E.judging_abi_version() === 1, "abi version");
-check(E.judging_track_fit_scratch_bytes(-1, 0, 0) >>> 0 === 0xffffffff, "negative dims -> SIZE_MAX");
-check(E.judging_track_uncertainty_scratch_bytes(0, -1, 0) >>> 0 === 0xffffffff, "unc negative dims -> SIZE_MAX");
-check(E.judging_challenge_blup_scratch_bytes(0, 0, 0, -1, 0) >>> 0 === 0xffffffff, "blup negative dims -> SIZE_MAX");
+expectedSizes.forEach((s, i) => check(E.struct_size(i) === s, `struct ${i} size ${E.struct_size(i)} != ${s}`));
+check(E.struct_size(99) === 0, "unknown struct id -> 0");
+check(E.abi_version() === 1, "abi version");
+check(E.track_fit_scratch_bytes(-1, 0, 0) >>> 0 === 0xffffffff, "negative dims -> SIZE_MAX");
+check(E.track_uncertainty_scratch_bytes(0, -1, 0) >>> 0 === 0xffffffff, "unc negative dims -> SIZE_MAX");
+check(E.challenge_blup_scratch_bytes(0, 0, 0, -1, 0) >>> 0 === 0xffffffff, "blup negative dims -> SIZE_MAX");
 console.log(`  exports: ${WebAssembly.Module.exports(mod).map((e) => e.name).join(", ")}`);
 
 {
-  // Verify default configs match tuned hyperparameters from docs/judging.md.
+  /**
+   * Default hyperparameter verification:
+   * Confirms `track_config_default`, `uncertainty_config_default`, and
+   * `blup_config_default` populate the exact tuned values documented in
+   * `docs/judging.md` ("Tuned Hyperparameters").
+   */
   resetHeap();
   const tc = alloc(112);
-  E.judging_track_config_default(tc);
+  E.track_config_default(tc);
   const d = dv();
   close(d.getFloat64(tc + 0, true), 0.30, 0, "default lambda");
   close(d.getFloat64(tc + 8, true), 1.0, 0, "default lambda_beta");
@@ -366,7 +378,7 @@ console.log(`  exports: ${WebAssembly.Module.exports(mod).map((e) => e.name).joi
   check(d.getInt32(tc + 104, true) === 25, "default max_inner_iters");
 
   const uc = alloc(40);
-  E.judging_uncertainty_config_default(uc);
+  E.uncertainty_config_default(uc);
   const d2 = dv();
   close(d2.getFloat64(uc + 0, true), 2.5, 0, "default phi_max");
   close(d2.getFloat64(uc + 8, true), 1e-12, 0, "default eps_den");
@@ -377,7 +389,7 @@ console.log(`  exports: ${WebAssembly.Module.exports(mod).map((e) => e.name).joi
   check(d2.getInt32(uc + 36, true) === 5, "default shortlist_max");
 
   const bc = alloc(48);
-  E.judging_blup_config_default(bc);
+  E.blup_config_default(bc);
   const d3 = dv();
   close(d3.getFloat64(bc + 0, true), 1e-8, 0, "default lambda_mu");
   close(d3.getFloat64(bc + 8, true), 2.0, 0, "default lambda_u");
@@ -389,9 +401,17 @@ console.log(`  exports: ${WebAssembly.Module.exports(mod).map((e) => e.name).joi
   check(d3.getInt32(bc + 40, true) === 3, "default rubric_max");
 }
 
-// ---------------------------------------------------------------------------
-// Algorithm 1
-// ---------------------------------------------------------------------------
+/**
+ * Track Ranking (Alternating Exact Newton) verification:
+ * Tests `track_fit()` on a synthetic 30-project, 12-judge room containing one
+ * button-inverted judge (`j = 3`) and partial Phase 2 podium dropouts.
+ * Verifies:
+ * 1. Solver convergence and exact agreement with the independent JS MAP objective.
+ * 2. First-order optimality (`grad_psi ~ 0`) and KKT box conditions on
+ *    `(gamma_j, tau_j)` via central finite differences.
+ * 3. Strong positive correlation between recovered `theta` and latent truth,
+ *    and automatic downweighting of the inverted judge (`gamma[3] < 0.3`).
+ */
 console.log("Algorithm 1: track fit");
 {
   resetHeap();
@@ -403,7 +423,7 @@ console.log("Algorithm 1: track fit");
   const L = objective(t, cfg, fit.theta, fit.beta, fit.gamma, fit.tau);
   close(fit.logpost, L, 1e-10, "log posterior matches JS objective");
 
-  // KKT via central differences.
+  // Finite-difference check of stationarity in psi and KKT box conditions in (gamma, tau).
   const h = 1e-5;
   let gmax = 0;
   const psi = [...fit.theta, fit.beta];
@@ -448,7 +468,11 @@ console.log("Algorithm 1: track fit");
   check(fit.gamma[3] < 0.3, `inverted judge downweighted (gamma=${fit.gamma[3].toFixed(3)})`);
   console.log(`  iters=${fit.iters} beta0=${fit.beta.toFixed(4)} corr=${corr.toFixed(3)} gamma[3]=${fit.gamma[3].toFixed(3)} ${fit.ms.toFixed(1)}ms`);
 
-  // Monotonic objective ascent across outer iterations.
+  /**
+   * Monotonic outer ascent:
+   * Verifies that capping `max_outer_iters` from 1 to 5 produces a non-decreasing
+   * joint MAP objective at every alternating Newton iteration.
+   */
   {
     let prevLp = -Infinity;
     for (let it = 1; it <= 5; it++) {
@@ -460,8 +484,13 @@ console.log("Algorithm 1: track fit");
     }
   }
 
-  // Phase 1 guard: a judge with 4 (< c_min_obs=6) strongly inverted comparisons
-  // keeps gamma = 1 while tau still updates via 1D Newton; without the guard, gamma drops.
+  /**
+   * Phase 1 snapshot reliability guard:
+   * Tests `is_phase1_snapshot = true` on a judge (`j = 0`) with 4 inverted
+   * comparisons (< `c_min_obs = 6`). Confirms `gamma[0]` remains fixed at 1.0
+   * while `tau[0]` still updates via 1D Newton, and that disabling the snapshot
+   * flag allows `gamma[0]` to drop below 0.7.
+   */
   resetHeap();
   const t1 = makeTrack(14, 10, 10, 7, { podium: false, inverted: [0] });
   let j0kept = 0;
@@ -473,17 +502,28 @@ console.log("Algorithm 1: track fit");
   const f1b = runFit(t1, false);
   check(f1b.gamma[0] < 0.7, `without guard gamma moves down (got ${f1b.gamma[0]})`);
 
-  // Extreme ratings + tight small-tau prior stability (cancellation-free h(tau) and sp(u)).
+  /**
+   * Numerical stability under extreme parameters:
+   * Uses weak regularization (`lambda = 1e-4`, allowing large `|theta|`) and a
+   * small-`tau` Gamma prior (`tau_0 = 1e-4`) to verify cancellation-free
+   * ordered logistic log-likelihood and softplus evaluation remain finite.
+   */
   resetHeap();
   const tExt = makeTrack(8, 4, 8, 13);
   const cExt = trackConfig().p;
-  dv().setFloat64(cExt + 0, 1e-4, true); // weak lambda -> large |theta|
-  dv().setFloat64(cExt + 32, 1.01, true); // a_tau near 1 -> small tau_0
-  dv().setFloat64(cExt + 40, 100.0, true); // tau_0 = 1e-4
+  dv().setFloat64(cExt + 0, 1e-4, true);
+  dv().setFloat64(cExt + 32, 1.01, true);
+  dv().setFloat64(cExt + 40, 100.0, true);
   const fExt = runFit(tExt, false, cExt);
   check(fExt.st === 0 && Number.isFinite(fExt.logpost) && fExt.tau.every((v) => v > 1e-9 && Number.isFinite(v)), `extreme small-tau fit stays finite (st=${fExt.st}, min_tau=${Math.min(...fExt.tau)})`);
 
-  // Edge cases: N = 0; no comparisons; judge without data.
+  /**
+   * Boundary cases for track fitting:
+   * - `N = 0`: succeeds with judges defaulting to prior mode `(gamma = 1, tau = 1.2)`.
+   * - Podium-only data (no comparisons): Plackett-Luce orders visited projects
+   *   according to the podium while unobserved projects remain at prior mean 0.
+   * - `J = 0`: succeeds cleanly with no judges.
+   */
   resetHeap();
   const empty: Track = { N: 0, J: 2, comps: [], visited: [[], []], podium: [[], []], truth: [] };
   const fe = runFit(empty, false);
@@ -495,7 +535,13 @@ console.log("Algorithm 1: track fit");
   const nojudge: Track = { N: 3, J: 0, comps: [], visited: [], podium: [], truth: [] };
   check(runFit(nojudge, false).st === 0, "J=0 fit");
 
-  // Error paths.
+  /**
+   * Input validation and scratch error paths for `track_fit()`:
+   * Verifies rejection of disallowed comparison rating `0`, podium project outside
+   * `V_j`, duplicate visited project, undersized scratch (`STATUS_ERR_SCRATCH_TOO_SMALL = 3`),
+   * misaligned scratch (`STATUS_ERR_SCRATCH_MISALIGNED = 4`), null scratch
+   * (`STATUS_ERR_INVALID_ARG = 1`), and invalid config (`a_tau <= 1`, `STATUS_ERR_INVALID_CONFIG = 2`).
+   */
   resetHeap();
   const bad = makeTrack(6, 2, 4, 1);
   bad.comps[0].r = 0;
@@ -515,18 +561,26 @@ console.log("Algorithm 1: track fit");
   d.setUint32(res, alloc(48), true);
   d.setUint32(res + 4, alloc(16), true);
   d.setUint32(res + 8, alloc(16), true);
-  const sb = scratchBytes(E.judging_track_fit_scratch_bytes(6, 2, ok.comps.length));
+  const sb = scratchBytes(E.track_fit_scratch_bytes(6, 2, ok.comps.length));
   const scr = alloc(sb + 8);
-  check(E.judging_track_fit(data, cfg2, 0, res, scr, sb - 1) === 3, "scratch too small");
-  check(E.judging_track_fit(data, cfg2, 0, res, scr + 4, sb) === 4, "scratch misaligned");
-  check(E.judging_track_fit(data, cfg2, 0, res, 0, sb) === 1, "null scratch");
-  dv().setFloat64(cfg2 + 32, 1.0, true); // a_tau must be > 1
-  check(E.judging_track_fit(data, cfg2, 0, res, scr, sb) === 2, "invalid config");
+  check(E.track_fit(data, cfg2, 0, res, scr, sb - 1) === 3, "scratch too small");
+  check(E.track_fit(data, cfg2, 0, res, scr + 4, sb) === 4, "scratch misaligned");
+  check(E.track_fit(data, cfg2, 0, res, 0, sb) === 1, "null scratch");
+  dv().setFloat64(cfg2 + 32, 1.0, true);
+  check(E.track_fit(data, cfg2, 0, res, scr, sb) === 2, "invalid config");
 }
 
-// ---------------------------------------------------------------------------
-// Algorithm 2
-// ---------------------------------------------------------------------------
+/**
+ * Calibrated Uncertainty (`phi` Variance Inflation) and Shortlist Selection verification:
+ * Computes a literal dense JS reference of per-judge scores `g_j` and negative
+ * Hessians `H_j` via finite differences, forms `M_j = L^{-1} H_j L^{-T}` and
+ * `D = sum_j M_j`, and verifies:
+ * 1. `phi_num`, `phi_den`, and clamped `phi` match the dense reference.
+ * 2. Tempered Laplace covariance `Sigma` matches `(H_data / phi + Lambda)^{-1}[0:N, 0:N]`.
+ * 3. Monte Carlo Top-3 probabilities satisfy `sum q_p = 3`, `order` is sorted by
+ *    descending `q`, shortlist size is in `[4, 5]`, `capture` matches the mean Top-3
+ *    capture, and a 5th finalist is only added when Top-4 capture < 0.95.
+ */
 console.log("Algorithm 2: uncertainty & shortlist");
 {
   resetHeap();
@@ -537,7 +591,7 @@ console.log("Algorithm 2: uncertainty & shortlist");
   const N = t.N;
   const P = N + 1;
 
-  // Literal dense reference: FD per-judge score & information.
+  // Dense finite-difference reference for per-judge scores g_j and negative Hessians H_j.
   const hgrad = 1e-5;
   const hh = 1e-3;
   const gJ: number[][] = [];
@@ -605,14 +659,22 @@ console.log("Algorithm 2: uncertainty & shortlist");
   if (u.size === 5) check(u.order.slice(0, 4).reduce((s, p) => s + u.q[p], 0) / 3 < 0.95, "5th added only if cap(4) < 0.95");
   console.log(`  phi=${u.phi.toFixed(4)} (num=${u.num.toFixed(4)} den=${u.den.toFixed(4)}) shortlist=${u.size} capture=${u.capture.toFixed(4)} ${u.ms.toFixed(1)}ms`);
 
-  // Monte Carlo accuracy vs. independent JS sampler from Sigma (std err ~ 0.008).
+  /**
+   * Monte Carlo PRNG determinism and sampling consistency:
+   * Verifies that identical seeds produce bitwise-identical `q`, while distinct
+   * seeds produce different draws that still agree within Monte Carlo error.
+   */
   const u2 = runUnc(t, fit, true, 12345n);
   check(u2.q.every((v, i) => v === u.q[i]), "deterministic for equal seed");
   const u3 = runUnc(t, fit, true, 999n);
   check(u3.q.some((v, i) => v !== u.q[i]), "seed changes draws");
   check(u3.q.every((v, i) => Math.abs(v - u.q[i]) < 0.06), "different seeds agree within MC error");
 
-  // compute_phi = false -> phi = 1, Sigma = H^{-1}.
+  /**
+   * Untempered Laplace mode (`compute_phi = false`):
+   * Verifies that skipping variance inflation sets `phi = 1`, `phi_num = 0`,
+   * and returns the untempered inverse Hessian `H^{-1}` (used for Phase 1 snapshots).
+   */
   const u0 = runUnc(t, fit, false, 1n);
   check(u0.st === 0 && u0.phi === 1 && u0.num === 0, "compute_phi=false gives phi=1");
   const S0 = inverse(Hfull);
@@ -620,7 +682,13 @@ console.log("Algorithm 2: uncertainty & shortlist");
   for (let a = 0; a < N; a++) for (let b = 0; b < N; b++) s0err = Math.max(s0err, Math.abs(u0.sigma[a * N + b] - S0[a][b]));
   check(s0err < 1e-5, `Sigma(phi=1) matches (max abs err ${s0err.toExponential(2)})`);
 
-  // Correlated per-judge taste offsets -> nontrivial 1 < phi < phi_max and upper clamp phi == phi_max.
+  /**
+   * Judge-clustered variance inflation under persistent taste offsets:
+   * Synthesizes judges with strong persistent per-project taste offsets shared
+   * across repeated comparisons and podiums to test both the interior regime
+   * (`1 < phi < phi_max`) and the upper clamp (`phi == phi_max = 2.5`), verifying
+   * `phi_num`, `phi_den`, `phi`, and tempered `Sigma` against the dense reference.
+   */
   for (const [label, tasteSd, expectRange] of [
     ["unclamped 1 < phi < phi_max", 2.0, "mid"],
     ["upper clamped phi == phi_max", 5.0, "cap"],
@@ -636,7 +704,6 @@ console.log("Algorithm 2: uncertainty & shortlist");
       const v = Array.from({ length: Nc }, (_, i) => i).sort(() => rr() - 0.5);
       visC.push(v);
       const taste = Array.from({ length: Nc }, () => gauss(rr) * tasteSd);
-      // Judge repeats persistent taste across both comparisons and podium.
       for (let rep = 0; rep < 2; rep++) {
         for (let i = 1; i < v.length; i++) {
           const a = v[i], b = v[i - 1];
@@ -660,7 +727,6 @@ console.log("Algorithm 2: uncertainty & shortlist");
     } else {
       check(rawRatio > 2.5 && uc.phi === 2.5, `${label}: got phi=${uc.phi.toFixed(4)} (raw=${rawRatio.toFixed(4)})`);
     }
-    // Check dense reference for tempered Sigma & phi on this correlated dataset.
     const Pc = Nc + 1;
     const psiC = [...fc.theta, fc.beta];
     const gJc: number[][] = [];
@@ -708,37 +774,44 @@ console.log("Algorithm 2: uncertainty & shortlist");
     console.log(`  ${label}: phi=${uc.phi.toFixed(4)} (raw=${rawRatio.toFixed(4)})`);
   }
 
-  // Algorithm 2 error paths & shortlist theta tie-break.
+  /**
+   * Input validation and scratch error paths for `track_uncertainty()`:
+   * Verifies rejection of undersized/misaligned/null scratch buffers, invalid
+   * `phi_max < 1`, and out-of-range fitted reliability `gamma > 1`.
+   */
   resetHeap();
   const tErr = makeTrack(6, 3, 4, 17);
   const fErr = runFit(tErr, false);
   const ucErr = uncConfig();
-  const sbU = scratchBytes(E.judging_track_uncertainty_scratch_bytes(6, 3, tErr.comps.length));
+  const sbU = scratchBytes(E.track_uncertainty_scratch_bytes(6, 3, tErr.comps.length));
   const scrU = alloc(sbU + 8);
   const resU = alloc(48);
   dv().setUint32(resU, alloc(8 * 36), true);
   dv().setUint32(resU + 4, alloc(8 * 6), true);
   dv().setUint32(resU + 8, alloc(4 * 6), true);
-  check(E.judging_track_uncertainty(fErr.data, fErr.cfg, ucErr, fErr.res, 1, 1n, resU, scrU, sbU - 1) === 3, "unc scratch too small");
-  check(E.judging_track_uncertainty(fErr.data, fErr.cfg, ucErr, fErr.res, 1, 1n, resU, scrU + 4, sbU) === 4, "unc scratch misaligned");
-  check(E.judging_track_uncertainty(fErr.data, fErr.cfg, ucErr, fErr.res, 1, 1n, resU, 0, sbU) === 1, "unc null scratch");
-  dv().setFloat64(ucErr + 0, 0.5, true); // phi_max must be >= 1
-  check(E.judging_track_uncertainty(fErr.data, fErr.cfg, ucErr, fErr.res, 1, 1n, resU, scrU, sbU) === 2, "unc invalid phi_max");
+  check(E.track_uncertainty(fErr.data, fErr.cfg, ucErr, fErr.res, 1, 1n, resU, scrU, sbU - 1) === 3, "unc scratch too small");
+  check(E.track_uncertainty(fErr.data, fErr.cfg, ucErr, fErr.res, 1, 1n, resU, scrU + 4, sbU) === 4, "unc scratch misaligned");
+  check(E.track_uncertainty(fErr.data, fErr.cfg, ucErr, fErr.res, 1, 1n, resU, 0, sbU) === 1, "unc null scratch");
+  dv().setFloat64(ucErr + 0, 0.5, true);
+  check(E.track_uncertainty(fErr.data, fErr.cfg, ucErr, fErr.res, 1, 1n, resU, scrU, sbU) === 2, "unc invalid phi_max");
   dv().setFloat64(ucErr + 0, 2.5, true);
-  // Invalid fit (gamma > 1).
   const badGam = dv().getUint32(fErr.res + 4, true);
   const origGam = dv().getFloat64(badGam, true);
   dv().setFloat64(badGam, 1.5, true);
-  check(E.judging_track_uncertainty(fErr.data, fErr.cfg, ucErr, fErr.res, 1, 1n, resU, scrU, sbU) === 1, "unc invalid gamma > 1");
+  check(E.track_uncertainty(fErr.data, fErr.cfg, ucErr, fErr.res, 1, 1n, resU, scrU, sbU) === 1, "unc invalid gamma > 1");
   dv().setFloat64(badGam, origGam, true);
 
-  // Small rooms: N < S_min and N <= K_top.
+  /**
+   * Small and empty room edge cases for shortlist selection:
+   * - `N = 3 <= K_top`: all projects have `q = 1`, `capture = 1`, shortlist size
+   *   caps at `N = 3`, and tied `q` breaks by descending `theta`.
+   * - `N = 0`: succeeds with `shortlist_size = 0`.
+   */
   resetHeap();
   const tiny = makeTrack(3, 3, 3, 5);
   const ft = runFit(tiny, false);
   const ut = runUnc(tiny, ft, true, 7n);
   check(ut.st === 0 && ut.size === 3 && ut.q.every((v) => v === 1) && ut.capture === 1, `N=3 room (st ${ut.st}, size ${ut.size})`);
-  // When all q == 1 (tied), order must tie-break by descending theta.
   check(ft.theta[ut.order[0]] >= ft.theta[ut.order[1]] && ft.theta[ut.order[1]] >= ft.theta[ut.order[2]], "tied q breaks by descending theta");
   const emptyT: Track = { N: 0, J: 1, comps: [], visited: [[]], podium: [[]], truth: [] };
   const fe = runFit(emptyT, false);
@@ -746,9 +819,12 @@ console.log("Algorithm 2: uncertainty & shortlist");
   check(ue.st === 0 && ue.size === 0, `N=0 uncertainty (st ${ue.st})`);
 }
 
-// ---------------------------------------------------------------------------
-// Scale / timing (N = 100, J = 36)
-// ---------------------------------------------------------------------------
+/**
+ * Large-room scale and timing check (`N = 100, J = 36, 14 visits/judge`):
+ * Confirms both Track Ranking (Alternating Exact Newton) and Calibrated
+ * Uncertainty / Shortlist Selection succeed at full HackKU room scale and
+ * reports runtime, scratch footprint, and true Top-3 shortlist capture.
+ */
 console.log("Scale: N=100, J=36, 14 visits/judge");
 {
   resetHeap();
@@ -765,9 +841,20 @@ console.log("Scale: N=100, J=36, 14 visits/judge");
   console.log(`  scratch: fit ${fit.sb} B, uncertainty ${u.sb} B`);
 }
 
-// ---------------------------------------------------------------------------
-// Algorithm 4
-// ---------------------------------------------------------------------------
+/**
+ * Room-Pooled Challenge BLUP Scoring verification:
+ * Synthesizes a 30-project, 10-judge, 4-challenge room with judge leniency, an
+ * unvisited entrant `(c = 3, p = 29)`, and a forced disqualification flag
+ * (two distinct judges rating `Integration = 0`, plus a duplicate rating from
+ * one of those judges). Verifies:
+ * 1. `(mu, u, v)` matches an independent dense JS solve of `(A^T A + P) x = A^T y`.
+ * 2. Unvisited entrants receive `v = 0` and `obs_count = 0`.
+ * 3. Per-challenge ranking order, 1-based ranks, `mean_execution`, and
+ *    size-adaptive advancement (`>= 25` total entrants -> 3, else 2, capped by
+ *    room entrant count).
+ * 4. Disqualification flag counts distinct judges giving `Integration == 0`
+ *    (ignoring duplicate zero ratings from the same judge) and flags at `>= 2`.
+ */
 console.log("Algorithm 4: challenge BLUP");
 {
   resetHeap();
@@ -777,7 +864,7 @@ console.log("Algorithm 4: challenge BLUP");
   const C = 4;
   const entrants: { c: number; p: number }[] = [];
   for (let c = 0; c < C; c++) for (let p = 0; p < N; p++) if (r() < 0.3) entrants.push({ c, p });
-  entrants.push({ c: 3, p: 29 }); // ensure an unvisited entrant exists
+  entrants.push({ c: 3, p: 29 });
   const uniq = new Map(entrants.map((e) => [`${e.c}:${e.p}`, e]));
   const ents = [...uniq.values()];
   const lenient = Array.from({ length: J }, () => gauss(r) * 0.8);
@@ -792,7 +879,6 @@ console.log("Algorithm 4: challenge BLUP");
       obs.push({ j, c: e.c, p: e.p, I: clip(1.5 + merit + lenient[j] / 2 + gauss(r) * 0.5), X: clip(1.5 + merit + lenient[j] / 2 + gauss(r) * 0.5) });
     }
   }
-  // Force a flag: two distinct judges give I = 0 (plus a duplicate from one judge).
   const fe = ents[0];
   obs.push({ j: 0, c: fe.c, p: fe.p, I: 0, X: 1 }, { j: 0, c: fe.c, p: fe.p, I: 0, X: 1 }, { j: 1, c: fe.c, p: fe.p, I: 0, X: 2 });
   const theta = Array.from({ length: N }, () => gauss(r));
@@ -801,7 +887,7 @@ console.log("Algorithm 4: challenge BLUP");
   const O = obs.length;
 
   const cfgP = alloc(48);
-  E.judging_blup_config_default(cfgP);
+  E.blup_config_default(cfgP);
   const dataP = alloc(60);
   const ptrs = [
     i32s(ents.map((e) => e.c)),
@@ -821,10 +907,10 @@ console.log("Algorithm 4: challenge BLUP");
   const resP = alloc(56);
   d = dv();
   outs.forEach((q, i) => d.setUint32(resP + 4 * i, q, true));
-  const sb = scratchBytes(E.judging_challenge_blup_scratch_bytes(N, J, C, E_, O));
+  const sb = scratchBytes(E.challenge_blup_scratch_bytes(N, J, C, E_, O));
   const scr = allocScratch(sb);
   const t0 = performance.now();
-  const st = E.judging_challenge_blup(dataP, cfgP, resP, scr, sb);
+  const st = E.challenge_blup(dataP, cfgP, resP, scr, sb);
   const ms = performance.now() - t0;
   check(st === 0, `status ${st}`);
   const [mu, u, v, mx] = [readF64(outs[0], C), readF64(outs[1], J), readF64(outs[2], E_), readF64(outs[3], E_)];
@@ -832,7 +918,7 @@ console.log("Algorithm 4: challenge BLUP");
   const offs = readI32(outs[10], C + 1);
   const advc = readI32(outs[11], C);
 
-  // Dense reference: x = [mu_active; u; v_active], A^T A + P.
+  // Dense reference solve of (A^T A + P) x = A^T y over active challenges, all judges, and active entrants.
   const activeC = [...new Set(obs.map((o) => o.c))].sort((a, b) => a - b);
   const entIdx = new Map(ents.map((e, i) => [`${e.c}:${e.p}`, i]));
   const activeE = ents.map((_, i) => i).filter((i) => obs.some((o) => entIdx.get(`${o.c}:${o.p}`) === i));
@@ -857,7 +943,6 @@ console.log("Algorithm 4: challenge BLUP");
   const unv = entIdx.get("3:29")!;
   check(v[unv] === 0 && cnt[unv] === 0, "unvisited entrant has v=0, count=0");
 
-  // Ranking / advancement / flags reference.
   for (let c = 0; c < C; c++) {
     const group = ents.map((_, i) => i).filter((i) => ents[i].c === c);
     const meanX = (i: number) => {
@@ -887,43 +972,49 @@ console.log("Algorithm 4: challenge BLUP");
   check(flagged[0] === 1 && zeros[0] >= 2, "forced flag present");
   console.log(`  dim=${dim} entrants=${E_} obs=${O} maxerr=${err.toExponential(2)} ${ms.toFixed(1)}ms`);
 
-  // Errors: observation for a non-entrant, rubric out of range, scratch errors, empty room.
+  /**
+   * Input validation, scratch errors, and empty room for `challenge_blup()`:
+   * Verifies rejection of an observation targeting a non-entrant, a rubric score
+   * exceeding `rubric_max` (`4 > 3`), undersized/misaligned/null scratch buffers,
+   * and successful execution on an empty room (`N = J = C = E = O = 0`).
+   */
   d = dv();
   const savedC = d.getUint32(dataP + 36, true);
-  d.setUint32(dataP + 36, i32s(obs.map(() => 3)), true); // all observations -> challenge 3
-  const st2 = E.judging_challenge_blup(dataP, cfgP, resP, scr, sb);
+  d.setUint32(dataP + 36, i32s(obs.map(() => 3)), true);
+  const st2 = E.challenge_blup(dataP, cfgP, resP, scr, sb);
   check(st2 === 1, `observation of non-entrant rejected (st ${st2})`);
   dv().setUint32(dataP + 36, savedC, true);
   const savedI = dv().getUint32(dataP + 44, true);
   dv().setUint32(dataP + 44, i32s(obs.map(() => 4)), true);
-  check(E.judging_challenge_blup(dataP, cfgP, resP, scr, sb) === 1, "rubric > R_max rejected");
+  check(E.challenge_blup(dataP, cfgP, resP, scr, sb) === 1, "rubric > R_max rejected");
   dv().setUint32(dataP + 44, savedI, true);
   const scrPad = alloc(sb + 8);
-  check(E.judging_challenge_blup(dataP, cfgP, resP, scrPad, sb - 1) === 3, "blup scratch too small");
-  check(E.judging_challenge_blup(dataP, cfgP, resP, scrPad + 4, sb) === 4, "blup scratch misaligned");
-  check(E.judging_challenge_blup(dataP, cfgP, resP, 0, sb) === 1, "blup null scratch");
+  check(E.challenge_blup(dataP, cfgP, resP, scrPad, sb - 1) === 3, "blup scratch too small");
+  check(E.challenge_blup(dataP, cfgP, resP, scrPad + 4, sb) === 4, "blup scratch misaligned");
+  check(E.challenge_blup(dataP, cfgP, resP, 0, sb) === 1, "blup null scratch");
 
-  // Empty room (scratch required > 0 -> null rejected, allocated scratch succeeds).
   const emptyData = alloc(60);
   const emptyRes = alloc(56);
   dv().setUint32(emptyRes + 40, alloc(4), true);
-  const esb = scratchBytes(E.judging_challenge_blup_scratch_bytes(0, 0, 0, 0, 0));
-  if (esb > 0) check(E.judging_challenge_blup(emptyData, cfgP, emptyRes, 0, esb) === 1, `empty room null scratch rejected (esb=${esb})`);
+  const esb = scratchBytes(E.challenge_blup_scratch_bytes(0, 0, 0, 0, 0));
+  if (esb > 0) check(E.challenge_blup(emptyData, cfgP, emptyRes, 0, esb) === 1, `empty room null scratch rejected (esb=${esb})`);
   const escr = esb > 0 ? alloc(esb) : 0;
-  check(E.judging_challenge_blup(emptyData, cfgP, emptyRes, escr, esb) === 0, `empty room ok (scratch ${esb})`);
+  check(E.challenge_blup(emptyData, cfgP, emptyRes, escr, esb) === 0, `empty room ok (scratch ${esb})`);
 
-  // Targeted BLUP tie-breaking, inactive challenge, zero-obs judge, cap & duplicate entrant check.
+  /**
+   * Targeted BLUP tie-breaking cascade and structural edge cases:
+   * - Challenge 0 (total = 25 -> advances 3):
+   *   `e0` (y=4, meanX=3.0) ties `e1`/`e2` (y=4, meanX=1.0) on BLUP merit `v`
+   *   and wins on `mean_execution`; `e2` (`theta=0.9`) beats `e1` (`theta=0.2`);
+   *   `e3` (visited, y=0 -> `v < 0`) still ranks ahead of unvisited `e4` (`v = 0`,
+   *   `theta = 10.0`).
+   * - Challenge 1 (0 observations, 1 entrant, total = 10 -> advances min(2, 1) = 1):
+   *   verifies inactive challenge gets `mu = 0` and zero-observation judge gets `u = 0`.
+   * - `theta == NULL`: verifies tie-breaking falls back to ascending project index.
+   * - Duplicate `(challenge, project)` entrant pair is rejected with `STATUS_ERR_INVALID_ARG`.
+   */
   {
     resetHeap();
-    // Challenge 0 (active, total=25 -> A=3):
-    //   e0 (p=0): visited, I=1, X=3 (y=4, meanX=3.0)
-    //   e1 (p=1): visited, I=3, X=1 (y=4, meanX=1.0) -> same v as e0, loses on meanX
-    //   e2 (p=2): visited, I=3, X=1 (y=4, meanX=1.0) -> same v & meanX as e1, wins/loses by theta
-    //   e3 (p=3): visited, I=0, X=0 (y=0 -> negative v < 0) -> MUST beat unvisited e4!
-    //   e4 (p=4): unvisited (v=0) -> MUST rank LAST
-    // Challenge 1 (inactive, 0 obs, 1 entrant, total=10 -> A=min(2,1)=1):
-    //   e5 (p=0): unvisited
-    // Judge 1 has 0 observations -> u[1] == 0.
     const Nt = 5, Jt = 2, Ct = 2;
     const ec = [0, 0, 0, 0, 0, 1];
     const ep = [0, 1, 2, 3, 4, 0];
@@ -932,10 +1023,10 @@ console.log("Algorithm 4: challenge BLUP");
     const op = [0, 1, 2, 3];
     const oI = [1, 3, 3, 0];
     const oX = [3, 1, 1, 0];
-    const thT = [0.0, 0.2, 0.9, 5.0, 10.0]; // p=2 has higher theta than p=1; p=4 has huge theta but is unvisited!
+    const thT = [0.0, 0.2, 0.9, 5.0, 10.0];
     const totT = [25, 10];
     const cfgT = alloc(48);
-    E.judging_blup_config_default(cfgT);
+    E.blup_config_default(cfgT);
     const dataT = alloc(60);
     const pT = [i32s(ec), i32s(ep), i32s(oj), i32s(oc), i32s(op), i32s(oI), i32s(oX), f64s(thT), i32s(totT)];
     let dt = dv();
@@ -945,9 +1036,9 @@ console.log("Algorithm 4: challenge BLUP");
     const resT = alloc(56);
     dt = dv();
     outsT.forEach((q, i) => dt.setUint32(resT + 4 * i, q, true));
-    const sbT = scratchBytes(E.judging_challenge_blup_scratch_bytes(Nt, Jt, Ct, ec.length, oj.length));
+    const sbT = scratchBytes(E.challenge_blup_scratch_bytes(Nt, Jt, Ct, ec.length, oj.length));
     const scrT = alloc(sbT);
-    check(E.judging_challenge_blup(dataT, cfgT, resT, scrT, sbT) === 0, "tie-break BLUP ok");
+    check(E.challenge_blup(dataT, cfgT, resT, scrT, sbT) === 0, "tie-break BLUP ok");
     const muT = readF64(outsT[0], Ct);
     const uT = readF64(outsT[1], Jt);
     const vT = readF64(outsT[2], ec.length);
@@ -959,23 +1050,20 @@ console.log("Algorithm 4: challenge BLUP");
     check(vT[3] < 0 && vT[4] === 0, `visited low score has negative v (${vT[3].toFixed(3)}) while unvisited is 0`);
     check(dv().getInt32(resT + 48, true) === 1, "n_active_challenges == 1");
     check(dv().getInt32(resT + 52, true) === 4, "n_active_entrants == 4");
-    // Expected order for challenge 0: e0 (meanX=3) > e2 (meanX=1, theta=0.9) > e1 (meanX=1, theta=0.2) > e3 (visited, v<0) > e4 (unvisited)
     const c0ord = ordT.slice(offT[0], offT[1]);
     check(JSON.stringify(c0ord) === JSON.stringify([0, 2, 1, 3, 4]), `challenge 0 tie-break order ${JSON.stringify(c0ord)}`);
     check(advCT[0] === 3 && advCT[1] === 1, `advance counts [${advCT}] == [3, 1]`);
 
-    // With theta == NULL: e1 (p=1) sorts before e2 (p=2) by ascending project index.
     dv().setUint32(dataT + 52, 0, true);
-    check(E.judging_challenge_blup(dataT, cfgT, resT, scrT, sbT) === 0, "BLUP with null theta ok");
+    check(E.challenge_blup(dataT, cfgT, resT, scrT, sbT) === 0, "BLUP with null theta ok");
     const c0null = readI32(outsT[9], ec.length).slice(offT[0], offT[1]);
     check(JSON.stringify(c0null) === JSON.stringify([0, 1, 2, 3, 4]), `null theta falls back to project asc ${JSON.stringify(c0null)}`);
 
-    // Duplicate (c, p) entrant rejected.
     const dupC = i32s([0, 0, 0, 0, 0, 0]);
-    const dupP = i32s([0, 1, 2, 3, 4, 0]); // (0, 0) duplicated
+    const dupP = i32s([0, 1, 2, 3, 4, 0]);
     dv().setUint32(dataT + 24, dupC, true);
     dv().setUint32(dataT + 28, dupP, true);
-    check(E.judging_challenge_blup(dataT, cfgT, resT, scrT, sbT) === 1, "duplicate (c,p) entrant rejected");
+    check(E.challenge_blup(dataT, cfgT, resT, scrT, sbT) === 1, "duplicate (c,p) entrant rejected");
   }
 }
 

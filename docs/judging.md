@@ -455,6 +455,33 @@ One row per judge or sponsor representative (unique on `userId`).
 
 Every action follows the standard guard order from [auth.md](./auth.md#enforcing-access-in-code). Sponsor roles (`bronze_sponsor`, `silver_sponsor`, `gold_sponsor`) currently hold no `judging` grant, so sponsor routing has no permission to use yet.
 
+## Native Ranking Engine (C23 / WebAssembly)
+
+The statistical solvers described in [Ranking Model](#ranking-model) and [Challenge Scoring](#challenge-scoring) are implemented as a freestanding C23 library in `native/judging/` compiled to `wasm32` (`native/judging/build/judging.wasm`) against [OpenLibm](../native/judging/third_party/openlibm). The module has zero host imports, no internal heap allocation, and no mutable global state; every entry point is pure, deterministic, and operates over caller-provided scratch memory.
+
+### File Mapping
+
+| File | Responsibility / Design Section |
+| :--- | :--- |
+| [`native/judging/include/judging.h`](../native/judging/include/judging.h) | Public `wasm32` C ABI: struct layouts, `static_assert` offset checks, status codes, and exported function declarations. |
+| [`native/judging/src/track_model.c`](../native/judging/src/track_model.c) | [Comparison Likelihood](#comparison-likelihood) (cancellation-free ordered logistic + exact derivatives), [Podium Likelihood](#podium-likelihood) (Plackett-Luce softmax), input validation, and per-judge score/Hessian assembly. |
+| [`native/judging/src/track_ranking.c`](../native/judging/src/track_ranking.c) | [Fitting (Alternating Exact Newton)](#fitting-alternating-exact-newton) and [Tuned Hyperparameters](#tuned-hyperparameters) defaults (`track_fit`, `track_config_default`, `track_fit_scratch_bytes`). |
+| [`native/judging/src/uncertainty.c`](../native/judging/src/uncertainty.c) | [Calibrated Uncertainty ($\hat\phi$ Variance Inflation)](#calibrated-uncertainty-hatphi-variance-inflation) and [Shortlist Selection](#shortlist-selection) (`track_uncertainty`, `uncertainty_config_default`, `track_uncertainty_scratch_bytes`). |
+| [`native/judging/src/challenge_blup.c`](../native/judging/src/challenge_blup.c) | [Challenge Scoring](#challenge-scoring) and [Disqualification Flag](#disqualification-flag): room-pooled BLUP normal equations, tie-breaking order, size-adaptive advancement, and zero-integration flags (`challenge_blup`, `blup_config_default`, `challenge_blup_scratch_bytes`). |
+| [`native/judging/src/linalg.c`](../native/judging/src/linalg.c) | Dense row-major Cholesky factorization, forward/backward triangular solves, and lower-triangular inversion used by Newton steps, variance inflation, covariance inversion, and BLUP normal equations. |
+| [`native/judging/src/prng.c`](../native/judging/src/prng.c) | Deterministic `xoshiro256**` PRNG (seeded via `splitmix64`) and Box-Muller $\mathcal{N}(0, 1)$ sampler for Monte Carlo shortlist draws. |
+| [`native/judging/src/sort.c`](../native/judging/src/sort.c) | Stable bottom-up merge sort for shortlist and challenge entrant ordering. |
+| [`native/judging/src/abi.c`](../native/judging/src/abi.c) | Host introspection exports (`abi_version`, `struct_size`, `heap_base`, `status_string`). |
+| [`native/judging/src/mem.c`](../native/judging/src/mem.c) | Freestanding `memcpy`, `memmove`, `memset`, and `memcmp` intrinsics required under `-nostdlib`. |
+| [`native/judging/src/internal.h`](../native/judging/src/internal.h) | Private declarations, scalar math helpers, and the 8-byte aligned scratch-arena bump allocator shared by sizing and solver routines. |
+| [`native/judging/Makefile`](../native/judging/Makefile) | Build and test targets (`make`, `make openlibm`, `make test`, `make clean`). |
+| [`native/judging/test/verify.ts`](../native/judging/test/verify.ts) | Bun numerical verification harness checking ABI invariants and all solvers against independent JavaScript references. |
+
+### Host Integration & Build
+
+* **Memory & scratch protocol:** Call `heap_base()` to locate free linear memory after static data and stack. Before invoking any solver, query its matching `*_scratch_bytes()` export and pass an 8-byte aligned scratch buffer of at least that size.
+* **Build and verify:** Run `make -C native/judging test` to compile `build/judging.wasm` (building OpenLibm first if needed) and execute `test/verify.ts`.
+
 ---
 
 ## Implementation Status

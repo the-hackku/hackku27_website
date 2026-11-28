@@ -1,18 +1,19 @@
-# HackKU judging core: freestanding C23 -> wasm32 (+ OpenLibm).
+# Freestanding C23 -> wasm32 build with OpenLibm.
 #
-#   make            build build/judging.wasm (builds OpenLibm first)
-#   make openlibm   build only $(OPENLIBM_DIR)/libopenlibm.a for wasm32
-#   make test       run the Bun verification harness against the module
-#   make clean      remove build outputs (and OpenLibm objects)
+# Targets:
+#   make            Build build/judging.wasm (builds OpenLibm first if needed)
+#   make openlibm   Build $(OPENLIBM_DIR)/libopenlibm.a for wasm32
+#   make test       Run the Bun numerical verification suite
+#   make clean      Remove build outputs and OpenLibm build artifacts
 #
-# Override tools if needed, e.g. `make CC=clang-23 AR=llvm-ar-23`.
+# Toolchain overrides: `make CC=clang-23 AR=llvm-ar-23`.
 
 OPENLIBM_DIR ?= third_party/openlibm
 BUN          ?= bun
 BUILD_DIR    ?= build
 TARGET       := $(BUILD_DIR)/judging.wasm
 
-# GNU make predefines CC=cc and AR=ar; prefer the LLVM tools unless overridden.
+# Prefer LLVM tools over GNU Make's built-in cc/ar defaults unless overridden.
 ifeq ($(origin CC),default)
 CC := clang
 endif
@@ -28,8 +29,7 @@ DEPS := $(OBJS:.o=.d)
 
 WASM_FLAGS := --target=wasm32 -ffreestanding -nostdlib
 
-# -nostdlib only affects linking; silence clang's "unused argument" note so
-# -Werror can stay on while still passing it on every compile line.
+# Silence clang's unused-argument warning for -nostdlib during -c compilation under -Werror.
 CFLAGS := -std=c23 -O3 $(WASM_FLAGS) -Wall -Wextra -Werror \
           -Wno-unused-command-line-argument \
           -fvisibility=hidden -ffunction-sections -fdata-sections \

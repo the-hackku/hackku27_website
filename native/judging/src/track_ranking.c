@@ -1,15 +1,18 @@
-/*
- * track_ranking.c — Algorithm 1: alternating exact Newton for the joint MAP
- * estimate of (theta, beta0, gamma, tau) (Section 3 of the specification).
+/**
+ * @file track_ranking.c
+ * @brief Track ranking joint MAP solver using alternating exact Newton
+ *        (see `docs/judging.md`, "Fitting (Alternating Exact Newton)").
  */
 #include "internal.h"
 
-/* ---------------------------------------------------------------------------
- * Configuration defaults (docs/judging.md, "Tuned Hyperparameters")
- * ------------------------------------------------------------------------- */
-void judging_track_config_default(judging_track_config *out) {
+/**
+ * @brief Populate a track_config struct with the tuned defaults from `docs/judging.md`.
+ *
+ * @param[out] out Target configuration struct (no-op if NULL).
+ */
+void track_config_default(track_config *out) {
   if (out == nullptr) return;
-  *out = (judging_track_config){
+  *out = (track_config){
       .lambda = 0.30,
       .lambda_beta = 1.0,
       .podium_weight = 0.75,
@@ -29,59 +32,85 @@ void judging_track_config_default(judging_track_config *out) {
   };
 }
 
-/* ---------------------------------------------------------------------------
- * Scratch layout
- * ------------------------------------------------------------------------- */
-typedef struct fit_mem {
-  jg_track_ctx_mem ctx;
-  double *psi;        /* [P]  current [theta; beta0] */
-  double *trial;      /* [P]  line-search candidate */
-  double *grad;       /* [P] */
-  double *step;       /* [P]  Newton direction */
-  double *theta_prev; /* [N] */
-  double *hess;       /* [P * P] negative Hessian, then its Cholesky factor */
-} fit_mem;
+/**
+ * @brief Scratch slices required by track_fit().
+ */
+typedef struct track_fit_scratch {
+  track_model_scratch ctx;
+  double *psi;
+  double *trial;
+  double *grad;
+  double *step;
+  double *theta_prev;
+  double *hess;
+} track_fit_scratch;
 
-static void fit_layout(jg_arena *a, int32_t n, int32_t j, int32_t k, fit_mem *m) {
-  const size_t p = (size_t)n + 1u;
+/**
+ * @brief Reserve scratch slices for track_fit() from an arena.
+ *
+ * @param[in,out] arena Scratch arena.
+ * @param n_projects    Number of projects N.
+ * @param n_judges      Number of judges J.
+ * @param n_comparisons Number of comparisons K.
+ * @param[out] mem      Populated scratch slice pointers.
+ */
+static void track_fit_scratch_layout(scratch_arena *arena, int32_t n_projects, int32_t n_judges,
+                                     int32_t n_comparisons, track_fit_scratch *mem) {
+  const size_t p = (size_t)n_projects + 1u;
   size_t pp = 0;
-  jg_track_ctx_layout(a, n, j, k, &m->ctx);
-  m->psi = jg_arena_alloc(a, p, sizeof(double));
-  m->trial = jg_arena_alloc(a, p, sizeof(double));
-  m->grad = jg_arena_alloc(a, p, sizeof(double));
-  m->step = jg_arena_alloc(a, p, sizeof(double));
-  m->theta_prev = jg_arena_alloc(a, (size_t)n, sizeof(double));
-  if (!jg_mul_size((int64_t)p, (int64_t)p, &pp)) a->overflow = true;
-  m->hess = jg_arena_alloc(a, pp, sizeof(double));
+  track_model_scratch_layout(arena, n_projects, n_judges, n_comparisons, &mem->ctx);
+  mem->psi = scratch_arena_alloc(arena, p, sizeof(double));
+  mem->trial = scratch_arena_alloc(arena, p, sizeof(double));
+  mem->grad = scratch_arena_alloc(arena, p, sizeof(double));
+  mem->step = scratch_arena_alloc(arena, p, sizeof(double));
+  mem->theta_prev = scratch_arena_alloc(arena, (size_t)n_projects, sizeof(double));
+  if (!checked_mul_size((int64_t)p, (int64_t)p, &pp)) arena->overflow = true;
+  mem->hess = scratch_arena_alloc(arena, pp, sizeof(double));
 }
 
-size_t judging_track_fit_scratch_bytes(int32_t n_projects, int32_t n_judges,
-                                       int32_t n_comparisons) {
+/**
+ * @brief Compute the exact scratch buffer size in bytes required by track_fit().
+ *
+ * @param n_projects    Number of projects N.
+ * @param n_judges      Number of judges J.
+ * @param n_comparisons Number of comparisons K.
+ * @return Required scratch size in bytes, or `SIZE_MAX` on invalid dimensions or overflow.
+ */
+size_t track_fit_scratch_bytes(int32_t n_projects, int32_t n_judges, int32_t n_comparisons) {
   if (n_projects < 0 || n_judges < 0 || n_comparisons < 0 || n_projects == INT32_MAX)
     return SIZE_MAX;
-  jg_arena a;
-  fit_mem m;
-  jg_arena_init(&a, nullptr);
-  fit_layout(&a, n_projects, n_judges, n_comparisons, &m);
-  return a.overflow ? SIZE_MAX : a.used;
+  scratch_arena arena;
+  track_fit_scratch mem;
+  scratch_arena_init(&arena, nullptr);
+  track_fit_scratch_layout(&arena, n_projects, n_judges, n_comparisons, &mem);
+  return arena.overflow ? SIZE_MAX : arena.used;
 }
 
-/* ---------------------------------------------------------------------------
- * Step A — damped Newton on psi = [theta; beta0] with Armijo backtracking
- * ------------------------------------------------------------------------- */
-static int32_t step_a(const jg_track_ctx *c, const double *gamma, const double *tau,
-                      const fit_mem *m, double *obj) {
-  const judging_track_config *cfg = c->cfg;
-  const int32_t n = c->n, p = c->p;
+/**
+ * @brief Optimize `psi = [theta; beta0]` for fixed `(gamma, tau)` via damped Newton
+ *        with dense Cholesky solves and Armijo backtracking.
+ *
+ * @param ctx        Track model context.
+ * @param gamma      Fixed judge reliability weights of length J.
+ * @param tau        Fixed judge comparison thresholds of length J.
+ * @param mem        Solver scratch buffers (`mem->psi` updated in place).
+ * @param[in,out] obj Current MAP objective value, updated on accepted steps.
+ * @return `STATUS_OK`, `STATUS_ERR_CHOLESKY_FAILED`, or `STATUS_ERR_NUMERICAL`.
+ */
+static int32_t optimize_psi_newton(const track_model_ctx *ctx, const double *gamma,
+                                   const double *tau, const track_fit_scratch *mem, double *obj) {
+  const track_config *cfg = ctx->cfg;
+  const int32_t n = ctx->n_projects, p = ctx->psi_dim;
   const size_t pp = (size_t)p * (size_t)p;
-  double *psi = m->psi, *g = m->grad, *h = m->hess, *dlt = m->step, *trial = m->trial;
+  double *psi = mem->psi, *g = mem->grad, *h = mem->hess, *dlt = mem->step, *trial = mem->trial;
 
   for (int32_t it = 0; it < cfg->max_inner_iters; ++it) {
-    /* 1. Gradient and negative Hessian (data + prior Lambda). */
+    /* 1. Assemble data score g = sum_j g_j and negative Hessian H = sum_j H_j, then add
+     *    Gaussian priors (-lambda * theta, -lambda_beta * beta0) so H >= min(lambda, lambda_beta) I > 0. */
     for (int32_t i = 0; i < p; ++i) g[i] = 0.0;
     for (size_t i = 0; i < pp; ++i) h[i] = 0.0;
-    for (int32_t j = 0; j < c->j; ++j)
-      jg_judge_score_info(c, j, psi, psi[n], gamma[j], tau[j], nullptr, g, h, p);
+    for (int32_t j = 0; j < ctx->n_judges; ++j)
+      judge_accumulate_score_and_hessian(ctx, j, psi, psi[n], gamma[j], tau[j], nullptr, g, h, p);
     for (int32_t i = 0; i < n; ++i) {
       g[i] -= cfg->lambda * psi[i];
       h[(size_t)i * (size_t)p + (size_t)i] += cfg->lambda;
@@ -89,109 +118,125 @@ static int32_t step_a(const jg_track_ctx *c, const double *gamma, const double *
     g[n] -= cfg->lambda_beta * psi[n];
     h[(size_t)n * (size_t)p + (size_t)n] += cfg->lambda_beta;
 
-    /* 2. Gradient stopping rule. */
+    /* 2. Stop when the infinity norm of the gradient is below eps_grad. */
     double gmax = 0.0;
-    for (int32_t i = 0; i < p; ++i) gmax = jg_max(gmax, fabs(g[i]));
-    if (!jg_isfinite(gmax)) return JUDGING_ERR_NUMERICAL;
+    for (int32_t i = 0; i < p; ++i) gmax = max_f64(gmax, fabs(g[i]));
+    if (!is_finite_f64(gmax)) return STATUS_ERR_NUMERICAL;
     if (gmax < cfg->eps_grad) break;
 
-    /* 3. H = L L^T, solve L L^T dpsi = g. */
-    if (!jg_cholesky(h, p)) return JUDGING_ERR_CHOLESKY_FAILED;
+    /* 3. Factor H = L L^T and solve L L^T delta_psi = g for the Newton ascent direction. */
+    if (!cholesky_decompose(h, p)) return STATUS_ERR_CHOLESKY_FAILED;
     for (int32_t i = 0; i < p; ++i) dlt[i] = g[i];
-    jg_forward_subst(h, p, dlt);
-    jg_backward_subst(h, p, dlt);
+    forward_substitute(h, p, dlt);
+    backward_substitute(h, p, dlt);
 
-    /* 4. Directional derivative. */
+    /* 4. Directional derivative rho = g^T delta_psi (must be > 0 for ascent) and max step size. */
     double rho = 0.0, dmax = 0.0;
     for (int32_t i = 0; i < p; ++i) {
       rho += g[i] * dlt[i];
-      dmax = jg_max(dmax, fabs(dlt[i]));
+      dmax = max_f64(dmax, fabs(dlt[i]));
     }
-    if (!jg_isfinite(rho)) return JUDGING_ERR_NUMERICAL;
+    if (!is_finite_f64(rho)) return STATUS_ERR_NUMERICAL;
     if (!(rho > 0.0)) break;
 
-    /* 5. Armijo backtracking from alpha = 1. */
+    /* 5. Armijo backtracking from alpha = 1 until L(psi + alpha*dlt) >= L(psi) + c1*alpha*rho. */
     double alpha = 1.0, f_new = *obj;
     bool accepted = false;
     for (int32_t bt = 0; bt < cfg->max_backtracks; ++bt) {
       for (int32_t i = 0; i < p; ++i) trial[i] = psi[i] + alpha * dlt[i];
-      f_new = jg_track_objective(c, trial, trial[n], gamma, tau);
-      if (jg_isfinite(f_new) && f_new >= *obj + cfg->armijo_c1 * alpha * rho) {
+      f_new = track_map_objective(ctx, trial, trial[n], gamma, tau);
+      if (is_finite_f64(f_new) && f_new >= *obj + cfg->armijo_c1 * alpha * rho) {
         accepted = true;
         break;
       }
       alpha *= 0.5;
     }
-    if (!accepted) break; /* no representable ascent left: at the optimum */
+    /* If no representable step improves the objective, we are already at the numerical optimum. */
+    if (!accepted) break;
     for (int32_t i = 0; i < p; ++i) psi[i] = trial[i];
     *obj = f_new;
 
-    /* 6. Step-size stopping rule. */
+    /* 6. Stop when the accepted step is smaller than eps_step. */
     if (alpha * dmax < cfg->eps_step) break;
   }
-  return JUDGING_OK;
+  return STATUS_OK;
 }
 
-/* ---------------------------------------------------------------------------
- * Step B — projected 2D Newton on (gamma_j, tau_j) for each judge
- * ------------------------------------------------------------------------- */
-static int32_t step_b_judge(const jg_track_ctx *c, int32_t j, const double *psi,
-                            bool is_phase1_snapshot, double *gamma_j, double *tau_j) {
-  const judging_track_config *cfg = c->cfg;
-  const double beta0 = psi[c->n];
-  const int32_t ncomp = jg_judge_ncomp(c, j);
+/**
+ * @brief Optimize a single judge's `(gamma_j, tau_j)` via projected 2D Newton
+ *        with KKT active-set clamping on `gamma_j in [0, 1]` and interior-point
+ *        damping on `tau_j > 0`.
+ *
+ * @param ctx                Track model context.
+ * @param j                  Judge index.
+ * @param psi                Current `[theta; beta0]` vector of length `N + 1`.
+ * @param is_phase1_snapshot When true, holds `gamma_j = 1` if judge `j` has fewer
+ *                           than `cfg->c_min_obs` comparisons.
+ * @param[in,out] gamma_j    Judge reliability weight.
+ * @param[in,out] tau_j      Judge comparison threshold.
+ * @return `STATUS_OK` or `STATUS_ERR_NUMERICAL`.
+ */
+static int32_t optimize_judge_params_newton(const track_model_ctx *ctx, int32_t j,
+                                            const double *psi, bool is_phase1_snapshot,
+                                            double *gamma_j, double *tau_j) {
+  const track_config *cfg = ctx->cfg;
+  const double beta0 = psi[ctx->n_projects];
+  const int32_t ncomp = judge_comparison_count(ctx, j);
 
-  if (ncomp == 0 && jg_judge_npod(c, j) == 0) {
-    /* No data: the 2D objective is the prior alone, maximised at (1, tau_0). */
+  if (ncomp == 0 && judge_podium_count(ctx, j) == 0) {
+    /* Without observations, the 2D objective reduces to the prior mode (1, tau_0). */
     *gamma_j = 1.0;
     *tau_j = (cfg->a_tau - 1.0) / cfg->b_tau;
-    return JUDGING_OK;
+    return STATUS_OK;
   }
-  /* Phase 1 mid-expo guard: hold gamma_j = 1 for judges with few comparisons. */
+  /* Phase 1 guard: hold gamma_j = 1 during mid-expo snapshots when a judge has < c_min_obs comparisons. */
   const bool gamma_fixed = is_phase1_snapshot && ncomp < cfg->c_min_obs;
-  double gam = gamma_fixed ? 1.0 : jg_clamp(*gamma_j, 0.0, 1.0);
+  double gam = gamma_fixed ? 1.0 : clamp_f64(*gamma_j, 0.0, 1.0);
   double tau = *tau_j;
 
-  jg_judge2d cur;
-  jg_judge_2d(c, j, psi, beta0, gam, tau, true, &cur);
-  if (!jg_isfinite(cur.f)) return JUDGING_ERR_NUMERICAL;
+  judge_2d_eval cur;
+  judge_eval_2d_objective(ctx, j, psi, beta0, gam, tau, true, &cur);
+  if (!is_finite_f64(cur.value)) return STATUS_ERR_NUMERICAL;
 
   for (int32_t it = 0; it < cfg->max_inner_iters; ++it) {
-    /* KKT active-set check on the box gamma in [0, 1]. */
-    const bool active = gamma_fixed || (gam <= cfg->eps_box && cur.g_g <= 0.0) ||
-                        (gam >= 1.0 - cfg->eps_box && cur.g_g >= 0.0);
-    const double pg = jg_max(active ? 0.0 : fabs(cur.g_g), fabs(cur.g_t));
-    if (!jg_isfinite(pg)) return JUDGING_ERR_NUMERICAL;
+    /* KKT active-set check on gamma_j in [0, 1]: active if fixed, or on a boundary pointing outward. */
+    const bool active = gamma_fixed || (gam <= cfg->eps_box && cur.grad_gamma <= 0.0) ||
+                        (gam >= 1.0 - cfg->eps_box && cur.grad_gamma >= 0.0);
+    /* Projected gradient norm ignores grad_gamma when the box constraint is active. */
+    const double pg = max_f64(active ? 0.0 : fabs(cur.grad_gamma), fabs(cur.grad_tau));
+    if (!is_finite_f64(pg)) return STATUS_ERR_NUMERICAL;
     if (pg < cfg->eps_grad) break;
 
+    /* 1D Newton on tau_j when gamma_j is active/fixed; otherwise explicit 2x2 Newton solve
+     * H_2d * [dg, dt]^T = [g_g, g_t]^T with a diagonal safeguard if det <= 0. */
     double dg = 0.0, dt = 0.0;
     if (active) {
-      dt = cur.g_t / cur.h_tt; /* h_tt >= (a_tau - 1) / tau^2 > 0 */
+      dt = cur.grad_tau / cur.neg_hess_tt; /* strictly positive curvature from Gamma prior */
     } else {
-      const double det = cur.h_gg * cur.h_tt - cur.h_gt * cur.h_gt;
-      if (det > 0.0 && jg_isfinite(det)) {
-        dg = (cur.h_tt * cur.g_g - cur.h_gt * cur.g_t) / det;
-        dt = (cur.h_gg * cur.g_t - cur.h_gt * cur.g_g) / det;
-      } else { /* safeguard: diagonal Newton (h_gg >= 1/sigma^2 > 0) */
-        dg = cur.g_g / cur.h_gg;
-        dt = cur.g_t / cur.h_tt;
+      const double det = cur.neg_hess_gg * cur.neg_hess_tt - cur.neg_hess_gt * cur.neg_hess_gt;
+      if (det > 0.0 && is_finite_f64(det)) {
+        dg = (cur.neg_hess_tt * cur.grad_gamma - cur.neg_hess_gt * cur.grad_tau) / det;
+        dt = (cur.neg_hess_gg * cur.grad_tau - cur.neg_hess_gt * cur.grad_gamma) / det;
+      } else {
+        dg = cur.grad_gamma / cur.neg_hess_gg;
+        dt = cur.grad_tau / cur.neg_hess_tt;
       }
     }
 
-    /* Interior-point cap on alpha so tau stays positive, then projected
-     * backtracking until the 2D objective does not decrease. */
+    /* Interior-point cap keeps tau_j > 0 (never halves past 0.5*tau in one step), then backtrack
+     * with box projection onto gamma_j in [0, 1] until the 2D objective does not decrease. */
     double alpha = 1.0;
-    if (dt < 0.0) alpha = jg_min(alpha, 0.5 * tau / fabs(dt));
+    if (dt < 0.0) alpha = min_f64(alpha, 0.5 * tau / fabs(dt));
     bool accepted = false;
-    double g_new = gam, t_new = tau, f_new = cur.f;
+    double g_new = gam, t_new = tau, f_new = cur.value;
     for (int32_t bt = 0; bt < cfg->max_backtracks; ++bt) {
       t_new = tau + alpha * dt;
-      g_new = gamma_fixed ? 1.0 : jg_clamp(gam + alpha * dg, 0.0, 1.0);
+      g_new = gamma_fixed ? 1.0 : clamp_f64(gam + alpha * dg, 0.0, 1.0);
       if (t_new > cfg->tau_floor) {
-        jg_judge2d trial;
-        jg_judge_2d(c, j, psi, beta0, g_new, t_new, false, &trial);
-        f_new = trial.f;
-        if (jg_isfinite(f_new) && f_new >= cur.f) {
+        judge_2d_eval trial;
+        judge_eval_2d_objective(ctx, j, psi, beta0, g_new, t_new, false, &trial);
+        f_new = trial.value;
+        if (is_finite_f64(f_new) && f_new >= cur.value) {
           accepted = true;
           break;
         }
@@ -199,76 +244,86 @@ static int32_t step_b_judge(const jg_track_ctx *c, int32_t j, const double *psi,
       alpha *= 0.5;
     }
     if (!accepted) break;
-    const double moved = jg_max(fabs(g_new - gam), fabs(t_new - tau));
+    const double moved = max_f64(fabs(g_new - gam), fabs(t_new - tau));
     gam = g_new;
     tau = t_new;
-    jg_judge_2d(c, j, psi, beta0, gam, tau, true, &cur);
-    if (!jg_isfinite(cur.f)) return JUDGING_ERR_NUMERICAL;
+    /* Re-evaluate gradient and Hessian at the accepted point for the next Newton step. */
+    judge_eval_2d_objective(ctx, j, psi, beta0, gam, tau, true, &cur);
+    if (!is_finite_f64(cur.value)) return STATUS_ERR_NUMERICAL;
     if (moved < cfg->eps_step) break;
   }
   *gamma_j = gam;
   *tau_j = tau;
-  return JUDGING_OK;
+  return STATUS_OK;
 }
 
-/* ---------------------------------------------------------------------------
- * Driver
- * ------------------------------------------------------------------------- */
-int32_t judging_track_fit(const judging_track_data *data, const judging_track_config *config,
-                          bool is_phase1_snapshot, judging_track_fit_result *out, void *scratch,
-                          size_t scratch_bytes) {
-  int32_t st = jg_track_check_shape(data);
-  if (st != JUDGING_OK) return st;
-  st = jg_track_check_config(config);
-  if (st != JUDGING_OK) return st;
+/**
+ * @brief Fit the track ranking joint MAP model via alternating exact Newton.
+ *
+ * @param data               Room observations.
+ * @param config             Model and optimizer hyperparameters.
+ * @param is_phase1_snapshot When true, holds `gamma_j = 1` for judges with
+ *                           fewer than `config->c_min_obs` comparisons.
+ * @param[out] out           Caller-allocated result struct and output arrays.
+ * @param scratch            8-byte aligned caller-provided scratch buffer.
+ * @param scratch_bytes      Size of `scratch` in bytes.
+ * @return A ::status_code value (`STATUS_OK` on success).
+ */
+int32_t track_fit(const track_data *data, const track_config *config, bool is_phase1_snapshot,
+                  track_fit_result *out, void *scratch, size_t scratch_bytes) {
+  int32_t st = track_validate_data_shape(data);
+  if (st != STATUS_OK) return st;
+  st = track_validate_config(config);
+  if (st != STATUS_OK) return st;
   const int32_t n = data->n_projects, nj = data->n_judges;
   if (out == nullptr || (n > 0 && out->theta == nullptr) ||
       (nj > 0 && (out->gamma == nullptr || out->tau == nullptr)))
-    return JUDGING_ERR_INVALID_ARG;
+    return STATUS_ERR_INVALID_ARG;
 
-  const size_t required = judging_track_fit_scratch_bytes(n, nj, data->n_comparisons);
-  if (required == SIZE_MAX) return JUDGING_ERR_SIZE_OVERFLOW;
-  st = jg_check_scratch(scratch, scratch_bytes, required);
-  if (st != JUDGING_OK) return st;
+  const size_t required = track_fit_scratch_bytes(n, nj, data->n_comparisons);
+  if (required == SIZE_MAX) return STATUS_ERR_SIZE_OVERFLOW;
+  st = validate_scratch_buffer(scratch, scratch_bytes, required);
+  if (st != STATUS_OK) return st;
 
-  jg_arena a;
-  fit_mem m;
-  jg_arena_init(&a, scratch);
-  fit_layout(&a, n, nj, data->n_comparisons, &m);
+  scratch_arena arena;
+  track_fit_scratch mem;
+  scratch_arena_init(&arena, scratch);
+  track_fit_scratch_layout(&arena, n, nj, data->n_comparisons, &mem);
 
-  jg_track_ctx c;
-  st = jg_track_ctx_build(data, config, &m.ctx, &c);
-  if (st != JUDGING_OK) return st;
+  track_model_ctx ctx;
+  st = track_model_ctx_init(data, config, &mem.ctx, &ctx);
+  if (st != STATUS_OK) return st;
 
-  /* Initialisation: theta = 0, beta0 = 0, gamma = 1, tau = tau_0. */
+  /* Initialize at theta = 0, beta0 = 0, gamma_j = 1, tau_j = tau_0 = (a_tau - 1) / b_tau. */
   const double tau0 = (config->a_tau - 1.0) / config->b_tau;
-  double *gamma = out->gamma, *tau = out->tau, *psi = m.psi;
-  for (int32_t i = 0; i < c.p; ++i) psi[i] = 0.0;
+  double *gamma = out->gamma, *tau = out->tau, *psi = mem.psi;
+  for (int32_t i = 0; i < ctx.psi_dim; ++i) psi[i] = 0.0;
   for (int32_t j = 0; j < nj; ++j) {
     gamma[j] = 1.0;
     tau[j] = tau0;
   }
-  double obj = jg_track_objective(&c, psi, psi[n], gamma, tau);
-  if (!jg_isfinite(obj)) return JUDGING_ERR_NUMERICAL;
+  double obj = track_map_objective(&ctx, psi, psi[n], gamma, tau);
+  if (!is_finite_f64(obj)) return STATUS_ERR_NUMERICAL;
 
+  /* Alternating exact Newton: Step A updates psi = [theta; beta0], Step B updates (gamma_j, tau_j). */
   int32_t iters = 0;
   bool converged = false;
   for (int32_t t = 0; t < config->max_outer_iters; ++t) {
     ++iters;
-    for (int32_t i = 0; i < n; ++i) m.theta_prev[i] = psi[i];
+    for (int32_t i = 0; i < n; ++i) mem.theta_prev[i] = psi[i];
 
-    st = step_a(&c, gamma, tau, &m, &obj);
-    if (st != JUDGING_OK) return st;
+    st = optimize_psi_newton(&ctx, gamma, tau, &mem, &obj);
+    if (st != STATUS_OK) return st;
 
     for (int32_t j = 0; j < nj; ++j) {
-      st = step_b_judge(&c, j, psi, is_phase1_snapshot, &gamma[j], &tau[j]);
-      if (st != JUDGING_OK) return st;
+      st = optimize_judge_params_newton(&ctx, j, psi, is_phase1_snapshot, &gamma[j], &tau[j]);
+      if (st != STATUS_OK) return st;
     }
-    obj = jg_track_objective(&c, psi, psi[n], gamma, tau);
-    if (!jg_isfinite(obj)) return JUDGING_ERR_NUMERICAL;
+    obj = track_map_objective(&ctx, psi, psi[n], gamma, tau);
+    if (!is_finite_f64(obj)) return STATUS_ERR_NUMERICAL;
 
     double dmax = 0.0;
-    for (int32_t i = 0; i < n; ++i) dmax = jg_max(dmax, fabs(psi[i] - m.theta_prev[i]));
+    for (int32_t i = 0; i < n; ++i) dmax = max_f64(dmax, fabs(psi[i] - mem.theta_prev[i]));
     if (dmax < config->eps_outer) {
       converged = true;
       break;
@@ -281,5 +336,5 @@ int32_t judging_track_fit(const judging_track_data *data, const judging_track_co
   out->outer_iterations = iters;
   out->converged = converged ? 1 : 0;
   out->reserved = 0;
-  return JUDGING_OK;
+  return STATUS_OK;
 }
