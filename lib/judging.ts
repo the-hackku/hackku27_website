@@ -1,4 +1,13 @@
-import judgingWasmPath from "@/native/judging/build/judging.wasm";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
+const JUDGING_WASM_PATH = path.join(
+  process.cwd(),
+  "native",
+  "judging",
+  "build",
+  "judging.wasm",
+);
 
 const WASM_PAGE_BYTES = 65_536;
 const SIZE_MAX_U32 = 0xff_ff_ff_ff;
@@ -202,7 +211,8 @@ function ensureWasm(): Promise<WasmExports> {
   if (!wasmLoadPromise) {
     wasmLoadPromise = (async () => {
       try {
-        const wasmBytes = await Bun.file(judgingWasmPath).arrayBuffer();
+        const fileBuffer = await readFile(JUDGING_WASM_PATH);
+        const wasmBytes = new Uint8Array(fileBuffer);
         const module = new WebAssembly.Module(wasmBytes);
         const instance = new WebAssembly.Instance(module, {});
         const exports = instance.exports as unknown as WasmExports;

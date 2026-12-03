@@ -1,0 +1,362 @@
+"use client";
+
+import { zodResolver } from "@hookform/resolvers/zod";
+import { AlertCircleIcon, SendIcon } from "lucide-react";
+import { useId, useMemo } from "react";
+import { Controller, useForm, useWatch } from "react-hook-form";
+import { AbsentConfirmDialog } from "@/components/judging/AbsentConfirmDialog";
+import { ProjectSummaryCard } from "@/components/judging/ProjectSummaryCard";
+import {
+  EXECUTION_RUBRIC_OPTIONS,
+  type HackathonChallengeDTO,
+  INTEGRATION_RUBRIC_OPTIONS,
+  type JudgingProjectDTO,
+  PAIRWISE_OPTIONS,
+} from "@/components/judging/types";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+  FieldTitle,
+} from "@/components/ui/field";
+import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import {
+  createTrackEvaluationFormSchema,
+  type TrackEvaluationFormValues,
+} from "@/types/schemas/judging";
+
+interface TrackEvaluationFormProps {
+  currentProject: JudgingProjectDTO;
+  previousProject: JudgingProjectDTO | null;
+  participatingChallenges: HackathonChallengeDTO[];
+  isSubmitting: boolean;
+  isMarkingAbsent: boolean;
+  errorMessage: string | null;
+  onSubmitEvaluation(values: TrackEvaluationFormValues): Promise<void>;
+  onMarkAbsent(): Promise<void>;
+}
+
+const ACTIVE_TOGGLE_ITEM_CLASSES =
+  "min-h-12 h-auto w-full flex-col gap-0.5 px-2.5 py-2 text-center whitespace-normal aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground hover:aria-pressed:bg-primary/90 hover:aria-pressed:text-primary-foreground";
+
+export function TrackEvaluationForm({
+  currentProject,
+  previousProject,
+  participatingChallenges,
+  isSubmitting,
+  isMarkingAbsent,
+  errorMessage,
+  onSubmitEvaluation,
+  onMarkAbsent,
+}: TrackEvaluationFormProps) {
+  const noteFieldId = useId();
+  const pairwiseLabelId = useId();
+  const hasPrevious = previousProject !== null;
+
+  const requiredChallengeIds = useMemo(
+    () => participatingChallenges.map((challenge) => challenge.id),
+    [participatingChallenges],
+  );
+
+  const formSchema = useMemo(
+    () => createTrackEvaluationFormSchema(hasPrevious, requiredChallengeIds),
+    [hasPrevious, requiredChallengeIds],
+  );
+
+  const defaultChallengeRatings = useMemo(
+    () => Object.fromEntries(requiredChallengeIds.map((id) => [id, {}])),
+    [requiredChallengeIds],
+  );
+
+  const form = useForm<TrackEvaluationFormValues>({
+    resolver: zodResolver(formSchema),
+    mode: "onChange",
+    defaultValues: {
+      rating: null,
+      challengeRatings: defaultChallengeRatings,
+      comment: "",
+    },
+  });
+
+  const watchedValues = useWatch({ control: form.control });
+  const isComplete = formSchema.safeParse(watchedValues).success;
+  const isBusy = isSubmitting || isMarkingAbsent;
+
+  return (
+    <form
+      onSubmit={form.handleSubmit(onSubmitEvaluation)}
+      className="flex w-full flex-col gap-4">
+      {previousProject !== null ? (
+        <ProjectSummaryCard variant="previous" project={previousProject} />
+      ) : null}
+
+      <ProjectSummaryCard variant="current" project={currentProject} />
+
+      <FieldGroup className="gap-4">
+        {previousProject !== null ? (
+          <Card className="w-full">
+            <CardContent>
+              <Controller
+                control={form.control}
+                name="rating"
+                render={({ field, fieldState }) => (
+                  <FieldSet
+                    aria-labelledby={pairwiseLabelId}
+                    data-invalid={fieldState.invalid ? "true" : undefined}>
+                    <FieldLegend id={pairwiseLabelId}>
+                      Compare to Previous Project
+                    </FieldLegend>
+                    <FieldDescription>
+                      How does{" "}
+                      <span className="font-medium text-foreground">
+                        {currentProject.name}
+                      </span>{" "}
+                      compare overall to{" "}
+                      <span className="font-medium text-foreground">
+                        {previousProject.name}
+                      </span>
+                      ?
+                    </FieldDescription>
+                    <ToggleGroup
+                      variant="outline"
+                      spacing={2}
+                      className="grid w-full grid-cols-2 gap-2 sm:grid-cols-4"
+                      value={
+                        field.value !== null && field.value !== undefined
+                          ? [String(field.value)]
+                          : []
+                      }
+                      onValueChange={(values) => {
+                        if (values.length > 0) {
+                          field.onChange(Number(values[0]));
+                        }
+                      }}>
+                      {PAIRWISE_OPTIONS.map((option) => (
+                        <ToggleGroupItem
+                          key={option.value}
+                          value={String(option.value)}
+                          disabled={isBusy}
+                          className={ACTIVE_TOGGLE_ITEM_CLASSES}>
+                          <span className="text-xs font-semibold sm:text-sm">
+                            {option.label}
+                          </span>
+                          <span className="text-[11px] opacity-80">
+                            {option.shortHint}
+                          </span>
+                        </ToggleGroupItem>
+                      ))}
+                    </ToggleGroup>
+                    {fieldState.error ? (
+                      <FieldError errors={[fieldState.error]} />
+                    ) : null}
+                  </FieldSet>
+                )}
+              />
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {participatingChallenges.length > 0 ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h2 className="text-sm font-semibold tracking-tight">
+                Hackathon Challenge Rubrics
+              </h2>
+              <Badge variant="outline">
+                {participatingChallenges.length}{" "}
+                {participatingChallenges.length === 1
+                  ? "challenge"
+                  : "challenges"}
+              </Badge>
+            </div>
+
+            {participatingChallenges.map((challenge) => (
+              <Card key={challenge.id} className="w-full">
+                <CardHeader>
+                  <Badge variant="secondary">Hackathon Challenge</Badge>
+                  <CardTitle className="text-base font-bold">
+                    {challenge.name}
+                  </CardTitle>
+                  {challenge.description ? (
+                    <CardDescription>{challenge.description}</CardDescription>
+                  ) : null}
+                </CardHeader>
+
+                <CardContent>
+                  <FieldGroup className="gap-5">
+                    <Controller
+                      control={form.control}
+                      name={`challengeRatings.${challenge.id}.integration`}
+                      render={({ field, fieldState }) => (
+                        <Field
+                          data-invalid={
+                            fieldState.invalid ? "true" : undefined
+                          }>
+                          <FieldTitle>Integration (0–3)</FieldTitle>
+                          <ToggleGroup
+                            variant="outline"
+                            spacing={2}
+                            aria-label={`${challenge.name} Integration`}
+                            className="grid w-full grid-cols-2 gap-2 sm:grid-cols-4"
+                            value={
+                              field.value !== undefined
+                                ? [String(field.value)]
+                                : []
+                            }
+                            onValueChange={(values) => {
+                              if (values.length > 0) {
+                                field.onChange(Number(values[0]));
+                              }
+                            }}>
+                            {INTEGRATION_RUBRIC_OPTIONS.map((option) => (
+                              <ToggleGroupItem
+                                key={option.value}
+                                value={String(option.value)}
+                                disabled={isBusy}
+                                className={ACTIVE_TOGGLE_ITEM_CLASSES}>
+                                <span className="text-xs font-bold tabular-nums">
+                                  {option.value}
+                                </span>
+                                <span className="text-xs">{option.label}</span>
+                              </ToggleGroupItem>
+                            ))}
+                          </ToggleGroup>
+                          {fieldState.error ? (
+                            <FieldError errors={[fieldState.error]} />
+                          ) : null}
+                        </Field>
+                      )}
+                    />
+
+                    <Controller
+                      control={form.control}
+                      name={`challengeRatings.${challenge.id}.execution`}
+                      render={({ field, fieldState }) => (
+                        <Field
+                          data-invalid={
+                            fieldState.invalid ? "true" : undefined
+                          }>
+                          <FieldTitle>Execution (0–3)</FieldTitle>
+                          <ToggleGroup
+                            variant="outline"
+                            spacing={2}
+                            aria-label={`${challenge.name} Execution`}
+                            className="grid w-full grid-cols-2 gap-2 sm:grid-cols-4"
+                            value={
+                              field.value !== undefined
+                                ? [String(field.value)]
+                                : []
+                            }
+                            onValueChange={(values) => {
+                              if (values.length > 0) {
+                                field.onChange(Number(values[0]));
+                              }
+                            }}>
+                            {EXECUTION_RUBRIC_OPTIONS.map((option) => (
+                              <ToggleGroupItem
+                                key={option.value}
+                                value={String(option.value)}
+                                disabled={isBusy}
+                                className={ACTIVE_TOGGLE_ITEM_CLASSES}>
+                                <span className="text-xs font-bold tabular-nums">
+                                  {option.value}
+                                </span>
+                                <span className="text-xs">{option.label}</span>
+                              </ToggleGroupItem>
+                            ))}
+                          </ToggleGroup>
+                          {fieldState.error ? (
+                            <FieldError errors={[fieldState.error]} />
+                          ) : null}
+                        </Field>
+                      )}
+                    />
+                  </FieldGroup>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        ) : null}
+
+        <Card size="sm" className="w-full">
+          <CardContent>
+            <Field
+              data-invalid={form.formState.errors.comment ? "true" : undefined}>
+              <FieldLabel htmlFor={noteFieldId}>
+                Private Note (Optional)
+              </FieldLabel>
+              <Textarea
+                id={noteFieldId}
+                placeholder="Optional reminder for your Top-4 podium later..."
+                maxLength={2000}
+                disabled={isBusy}
+                aria-invalid={
+                  form.formState.errors.comment ? "true" : undefined
+                }
+                {...form.register("comment")}
+              />
+              <FieldDescription>
+                Only visible to you and organizers; never shared with teams.
+              </FieldDescription>
+              {form.formState.errors.comment ? (
+                <FieldError errors={[form.formState.errors.comment]} />
+              ) : null}
+            </Field>
+          </CardContent>
+        </Card>
+      </FieldGroup>
+
+      {errorMessage !== null ? (
+        <Alert variant="destructive">
+          <AlertCircleIcon />
+          <AlertTitle>Submission Failed</AlertTitle>
+          <AlertDescription>{errorMessage}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      <div className="flex flex-col gap-2">
+        <Button
+          type="submit"
+          size="lg"
+          className="min-h-12 w-full"
+          disabled={!isComplete || isBusy}>
+          {isSubmitting ? (
+            <>
+              <Spinner data-icon="inline-start" />
+              Submitting Evaluation...
+            </>
+          ) : (
+            <>
+              <SendIcon data-icon="inline-start" />
+              Submit Evaluation
+            </>
+          )}
+        </Button>
+
+        <AbsentConfirmDialog
+          projectName={currentProject.name}
+          location={currentProject.location}
+          disabled={isSubmitting}
+          isPending={isMarkingAbsent}
+          onConfirm={onMarkAbsent}
+        />
+      </div>
+    </form>
+  );
+}

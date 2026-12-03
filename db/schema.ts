@@ -90,6 +90,16 @@ export const judgePanelType = pgEnum("JudgePanelType", [
 ]);
 export type JudgePanelType = (typeof judgePanelType.enumValues)[number];
 
+export const judgingPhase = pgEnum("JudgingPhase", [
+  "NOT_STARTED",
+  "MAIN_EXPO",
+  "PODIUM",
+  "FINALS",
+  "WRAP_UP",
+  "ENDED",
+]);
+export type JudgingPhase = (typeof judgingPhase.enumValues)[number];
+
 // ==========================================
 // Better Auth Core Tables
 // ==========================================
@@ -507,6 +517,7 @@ export const judgeInfo = pgTable(
     isPodiumLocked: boolean().default(false).notNull(),
     isPanel: boolean().default(false).notNull(),
     panelType: judgePanelType(),
+    panelChallengeId: text(),
     panelUserIds: text("panel_user_ids")
       .array()
       .notNull()
@@ -531,6 +542,13 @@ export const judgeInfo = pgTable(
       columns: [table.sponsorAssignmentId],
       foreignColumns: [challenge.id],
       name: "JudgeInfo_sponsorAssignmentId_fkey",
+    })
+      .onUpdate("cascade")
+      .onDelete("set null"),
+    foreignKey({
+      columns: [table.panelChallengeId],
+      foreignColumns: [challenge.id],
+      name: "JudgeInfo_panelChallengeId_fkey",
     })
       .onUpdate("cascade")
       .onDelete("set null"),
@@ -575,6 +593,8 @@ export const project = pgTable(
     challengeIds: text("challenge_ids").array(),
     currentJudgeId: text("current_judge_id"),
     isAbsent: boolean().default(false).notNull(),
+    isDisqualified: boolean().default(false).notNull(),
+    disqualificationReason: text(),
     judgeLockExpiresAt: timestamp({ precision: 3 }),
     createdAt: timestamp({ precision: 3 })
       .default(sql`CURRENT_TIMESTAMP`)
@@ -713,6 +733,21 @@ export const judgePodium = pgTable(
 );
 export type JudgePodiumSelect = typeof judgePodium.$inferSelect;
 export type JudgePodiumInsert = typeof judgePodium.$inferInsert;
+
+export const judgingConfig = pgTable("judgingConfig", {
+  id: text().default("singleton").primaryKey(),
+  phase: judgingPhase().default("NOT_STARTED").notNull(),
+  isPaused: boolean().default(false).notNull(),
+  startedAt: timestamp({ precision: 3 }),
+  phaseStartedAt: timestamp({ precision: 3 }),
+  endedAt: timestamp({ precision: 3 }),
+  updatedAt: timestamp({ precision: 3 })
+    .default(sql`CURRENT_TIMESTAMP`)
+    .$onUpdate(() => /* @__PURE__ */ new Date())
+    .notNull(),
+});
+export type JudgingConfigSelect = typeof judgingConfig.$inferSelect;
+export type JudgingConfigInsert = typeof judgingConfig.$inferInsert;
 
 export const travelReimbursement = pgTable(
   "travelReimbursement",

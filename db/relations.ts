@@ -139,6 +139,11 @@ export const relations = defineRelations(schema, (r) => ({
       to: r.challenge.id,
       alias: "judgeInfo_sponsorAssignmentId_challenge_id",
     }),
+    panelChallenge: r.one.challenge({
+      from: r.judgeInfo.panelChallengeId,
+      to: r.challenge.id,
+      alias: "judgeInfo_panelChallengeId_challenge_id",
+    }),
   },
   judgePodium: {
     project: r.one.project({

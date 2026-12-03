@@ -197,6 +197,7 @@ export const auth = betterAuth({
     customSession(async ({ user, session }) => {
       const typedUser = user as typeof user & {
         isRegistered: boolean;
+        twoFactorEnabled: boolean;
         role: "HACKER" | "MENTOR" | "JUDGE" | "SPONSOR" | "VOLUNTEER" | "ADMIN";
       };
       return {
@@ -204,6 +205,7 @@ export const auth = betterAuth({
           ...session,
           isRegistered: typedUser.isRegistered,
           role: typedUser.role,
+          twoFactorEnabled: typedUser.twoFactorEnabled,
         },
       };
     }),
@@ -268,6 +270,9 @@ export async function hasPermissions(
 ): Promise<boolean> {
   if (!session) {
     unauthorized();
+  }
+  if (session.session.role === "ADMIN" && !session.session.twoFactorEnabled) {
+    throw new Error("Two-factor authentication is required for admin users");
   }
   const data = await auth.api.userHasPermission({
     body: {

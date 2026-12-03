@@ -1,6 +1,7 @@
 "use server";
 
 import { and, arrayContains, eq, isNull, lte, or } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
 import constants from "@/constants";
 import {
   type EventTrack,
@@ -459,6 +460,7 @@ async function acquireLockAndCreateVisit({
           and(
             eq(projectTable.id, candidate.id),
             eq(projectTable.isAbsent, false),
+            eq(projectTable.isDisqualified, false),
             or(
               isNull(projectTable.currentJudgeId),
               lte(projectTable.judgeLockExpiresAt, lockNow),
@@ -504,6 +506,7 @@ async function routeSponsorJudge(
         and(
           arrayContains(projectTable.challengeIds, [sponsorAssignmentId]),
           eq(projectTable.isAbsent, false),
+          eq(projectTable.isDisqualified, false),
         ),
       ),
     db
@@ -706,10 +709,10 @@ async function routeTrackJudge(
     }
   }
 
-  // Eligible set E_j: non-absent, not yet visited by this judge, and unlocked (or lock expired).
+  // Eligible set E_j: non-absent, non-disqualified, not yet visited by this judge, and unlocked (or lock expired).
   const eligible = trackProjects.filter(
     (p) =>
-      !(p.isAbsent || visitedByThisJudge.has(p.id)) &&
+      !(p.isAbsent || p.isDisqualified || visitedByThisJudge.has(p.id)) &&
       (p.currentJudgeId === null ||
         (p.judgeLockExpiresAt !== null && p.judgeLockExpiresAt <= now)),
   );
@@ -794,54 +797,129 @@ async function routeTrackJudge(
   return locked;
 }
 
-export async function getNextProject(): Promise<ProjectSelect> {
+export type NextProjectResult =
+  | {
+      success: true;
+      status: "ASSIGNED";
+      project: ProjectSelect;
+    }
+  | {
+      success: true;
+      status: "PODIUM";
+    }
+  | {
+      success: false;
+      error: string;
+    };
+
+export async function getNextProject(): Promise<NextProjectResult> {
   const judgeInfo = await getAuthenticatedJudge();
 
   if (!judgeInfo.isPresent) {
-    throw new Error("Judge must be checked in as present before judging");
+    return {
+      success: false,
+      error: "You must check in before requesting a project.",
+    };
   }
 
-  /*
-   * If the judge already holds a project lock, return it immediately when active.
-   * If the lease expired but nobody else claimed the table yet, renew it atomically.
-   */
-  if (
-    judgeInfo.currentlyJudgingProject &&
-    !judgeInfo.currentlyJudgingProject.isAbsent
-  ) {
-    const now = new Date();
-    const current = judgeInfo.currentlyJudgingProject;
-    if (current.judgeLockExpiresAt && current.judgeLockExpiresAt > now) {
-      return current;
+  try {
+    const judgingConfig = await db.query.judgingConfig.findFirst({
+      where: {
+        id: "singleton",
+      },
+    });
+    if (!judgingConfig) {
+      return {
+        success: false,
+        error: "Judging configuration not found, please contact a volunteer.",
+      };
     }
-    const [renewed] = await db
-      .update(projectTable)
-      .set({
-        judgeLockExpiresAt: new Date(
-          now.getTime() + constants.judgeLockDuration,
-        ),
-      })
-      .where(
-        and(
-          eq(projectTable.id, current.id),
-          eq(projectTable.currentJudgeId, judgeInfo.id),
-          eq(projectTable.isAbsent, false),
-        ),
-      )
-      .returning();
-    if (renewed) {
-      return renewed;
+    if (judgingConfig.isPaused) {
+      return {
+        success: false,
+        error:
+          "Judging is currently paused. Please wait for an organizer announcement.",
+      };
     }
-  }
+    if (judgingConfig.phase === "PODIUM") {
+      return { success: true, status: "PODIUM" };
+    }
+    if (judgingConfig.phase === "NOT_STARTED") {
+      return {
+        success: false,
+        error:
+          "Judging has not started yet. Please press this button once judging officially begins.",
+      };
+    }
+    if (judgingConfig.phase !== "MAIN_EXPO") {
+      return {
+        success: false,
+        error:
+          "Main expo judging has concluded. Please check with a volunteer for next steps.",
+      };
+    }
 
-  if (judgeInfo.track === null) {
-    if (judgeInfo.sponsorAssignmentId) {
-      return routeSponsorJudge(judgeInfo.id, judgeInfo.sponsorAssignmentId);
+    /*
+     * If the judge already holds a project lock, return it immediately when active.
+     * If the lease expired but nobody else claimed the table yet, renew it atomically.
+     */
+    if (
+      judgeInfo.currentlyJudgingProject &&
+      !judgeInfo.currentlyJudgingProject.isAbsent &&
+      !judgeInfo.currentlyJudgingProject.isDisqualified
+    ) {
+      const now = new Date();
+      const current = judgeInfo.currentlyJudgingProject;
+      if (current.judgeLockExpiresAt && current.judgeLockExpiresAt > now) {
+        return { success: true, status: "ASSIGNED", project: current };
+      }
+      const [renewed] = await db
+        .update(projectTable)
+        .set({
+          judgeLockExpiresAt: new Date(
+            now.getTime() + constants.judgeLockDuration,
+          ),
+        })
+        .where(
+          and(
+            eq(projectTable.id, current.id),
+            eq(projectTable.currentJudgeId, judgeInfo.id),
+            eq(projectTable.isAbsent, false),
+            eq(projectTable.isDisqualified, false),
+          ),
+        )
+        .returning();
+      if (renewed) {
+        return { success: true, status: "ASSIGNED", project: renewed };
+      }
     }
-    throw new Error(
-      "Judge does not have a track or sponsor challenge assigned.",
-    );
-  }
 
-  return routeTrackJudge(judgeInfo.id, judgeInfo.track);
+    let assignedProject: ProjectSelect;
+    if (judgeInfo.track === null) {
+      if (judgeInfo.sponsorAssignmentId) {
+        assignedProject = await routeSponsorJudge(
+          judgeInfo.id,
+          judgeInfo.sponsorAssignmentId,
+        );
+      } else {
+        return {
+          success: false,
+          error: "Judge does not have a track or sponsor challenge assigned.",
+        };
+      }
+    } else {
+      assignedProject = await routeTrackJudge(judgeInfo.id, judgeInfo.track);
+    }
+
+    revalidatePath("/judging");
+    return { success: true, status: "ASSIGNED", project: assignedProject };
+  } catch (err) {
+    return {
+      success: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Could not assign a project right now. Please try again soon.",
+    };
+  }
 }
