@@ -11,7 +11,7 @@ import type { FormConfig } from "@/types/form";
 import {
   participantRegistrationSchema,
   type RegistrationData,
-} from "@/types/schemas/participant";
+} from "@/types/schemas/participantForm";
 import {
   predefinedMajors,
   predefinedMinors,

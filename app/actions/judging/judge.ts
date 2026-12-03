@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import constants from "@/constants";
 import {
@@ -9,16 +9,23 @@ import {
 } from "@/db/schema";
 import { auth, hasPermissions } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
+import {
+  type JudgeProjectInput,
+  judgeProjectInputSchema,
+  type ProjectIdInput,
+  projectIdInputSchema,
+} from "@/types/schemas/judging";
 
-export async function getNextProject() {
+export async function getAuthenticatedJudge() {
+  // Always bypass the session cookie cache on state-changing judging actions.
   const session = await auth.api.getSession({
     headers: await headers(),
     query: { disableCookieCache: true },
   });
+  await hasPermissions(session, { judging: ["participate"] });
   if (!session) {
     throw new Error("Not authenticated");
   }
-  await hasPermissions(session, { judging: ["participate"] });
   const judgeInfo = await db.query.judgeInfo.findFirst({
     where: {
       userId: session.session.userId,
@@ -31,361 +38,220 @@ export async function getNextProject() {
   if (!judgeInfo) {
     throw new Error("Judge info not found");
   }
-  if (judgeInfo.track === null) {
-    if (judgeInfo.sponsorAssignment) {
-      // In a transaction, find the next project that is participating in this challenge, lock it, and return it. Retry if the lock fails. If n retries fail, error and inform client to try again soon.
-    } else {
+  return judgeInfo;
+}
+
+export async function renewProjectLock(input: ProjectIdInput) {
+  const { projectId } = projectIdInputSchema.parse(input);
+  const judgeInfo = await getAuthenticatedJudge();
+
+  const judgeLockExpiresAt = await db.transaction(async (tx) => {
+    const activeVisit = await tx.query.projectVisit.findFirst({
+      where: {
+        currentProjectId: projectId,
+        judgeId: judgeInfo.id,
+        status: "BUSY",
+      },
+    });
+    if (!activeVisit) {
+      throw new Error("Active project visit not found");
+    }
+
+    const nextExpiry = new Date(Date.now() + constants.judgeLockDuration);
+    const [renewed] = await tx
+      .update(projectTable)
+      .set({
+        judgeLockExpiresAt: nextExpiry,
+      })
+      .where(
+        and(
+          eq(projectTable.id, projectId),
+          eq(projectTable.currentJudgeId, judgeInfo.id),
+          eq(projectTable.isAbsent, false),
+        ),
+      )
+      .returning({ judgeLockExpiresAt: projectTable.judgeLockExpiresAt });
+
+    if (!renewed) {
       throw new Error(
-        "Judge does not have a track or sponsor challenge assigned.",
+        "Could not renew lock: project is no longer locked by this judge or is absent",
       );
     }
-  }
-  if (judgeInfo.currentlyJudgingProject) {
-    return judgeInfo.currentlyJudgingProject;
-  }
-  // TODO: In a transaction, use the algorithm to find the next project for this judge, lock it, and return it. Retry if the lock fails. If n retries fail, error and inform client to try again soon.
+    return renewed.judgeLockExpiresAt;
+  });
+
+  return { success: true, judgeLockExpiresAt };
 }
 
-// export async function startJudgingProject({
-//   projectId,
-// }: {
-//   projectId: string;
-// }) {
-//   const session = await auth.api.getSession({
-//     headers: await headers(),
-//     query: { disableCookieCache: true },
-//   });
-//   if (!session) {
-//     throw new Error("Not authenticated");
-//   }
-//   await hasPermissions(session, { judging: ["participate"] });
-//   const judgeInfo = await db.query.judgeInfo.findFirst({
-//     where: {
-//       userId: session.session.userId,
-//     },
-//   });
-//   if (!judgeInfo) {
-//     throw new Error("Judge info not found");
-//   }
-//   if (judgeInfo.track === null) {
-//     throw new Error("Judge does not have a track assigned");
-//   }
-//   const project = await db.query.project.findFirst({
-//     where: {
-//       id: projectId,
-//     },
-//   });
-//   if (!project) {
-//     throw new Error("Project not found");
-//   }
-//   if (project.isAbsent) {
-//     throw new Error("Project is marked as absent");
-//   }
-//   if (project.track !== judgeInfo.track) {
-//     throw new Error("Judge is not assigned to the project's track");
-//   }
-//   if (
-//     project.currentJudgeId !== null &&
-//     project.judgeLockExpiresAt &&
-//     project.judgeLockExpiresAt > new Date()
-//   ) {
-//     throw new Error("Project is currently locked by another judge");
-//   }
-//   const result = await db.transaction(async (tx) => {
-//     const projectResult = await tx
-//       .update(projectTable)
-//       .set({
-//         currentJudgeId: session.session.userId,
-//         judgeLockExpiresAt: new Date(Date.now() + constants.judgeLockDuration),
-//       })
-//       .where(
-//         and(
-//           eq(projectTable.id, projectId),
-//           isNull(projectTable.currentJudgeId),
-//         ),
-//       )
-//       .returning({
-//         id: projectTable.id,
-//         currentJudgeId: projectTable.currentJudgeId,
-//         judgeLockExpiresAt: projectTable.judgeLockExpiresAt,
-//       });
-//     if (projectResult[0].currentJudgeId !== session.session.userId) {
-//       tx.rollback();
-//       return false;
-//     }
-//     await tx.insert(projectVisitTable).values({
-//       previousProjectId: null,
-//       currentProjectId: projectId,
-//       judgeId: session.session.userId,
-//     });
-//   });
-//   if (!result) {
-//     throw new Error(
-//       "Failed to lock project for judging. It may be locked by another judge.",
-//     );
-//   }
-// }
+export async function markProjectAbsent(input: ProjectIdInput) {
+  const { projectId } = projectIdInputSchema.parse(input);
+  const judgeInfo = await getAuthenticatedJudge();
 
-export async function unlockProject({ projectId }: { projectId: string }) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  if (!session) {
-    throw new Error("Not authenticated");
-  }
-  await hasPermissions(session, { judging: ["participate"] });
-  const judgeInfo = await db.query.judgeInfo.findFirst({
-    where: {
-      userId: session.session.userId,
-    },
-  });
-  if (!judgeInfo) {
-    throw new Error("Judge info not found");
-  }
-  const project = await db.query.project.findFirst({
-    where: {
-      id: projectId,
-    },
-  });
-  if (!project) {
-    throw new Error("Project not found");
-  }
-  if (project.currentJudgeId !== session.session.userId) {
-    throw new Error("Judge is not assigned to this project");
-  }
-  const projectVisit = await db.query.projectVisit.findFirst({
-    where: {
-      currentProjectId: projectId,
-      judgeId: session.session.userId,
-    },
-  });
-  if (!projectVisit) {
-    throw new Error("Project visit not found");
-  }
-  if (projectVisit.status !== "BUSY") {
-    throw new Error("Project visit not in a busy state");
-  }
-  await db.transaction(async (tx) => {
-    await tx
-      .update(projectTable)
-      .set({
-        currentJudgeId: null,
-        judgeLockExpiresAt: null,
-      })
-      .where(eq(projectTable.id, projectId));
-    await tx
-      .update(projectVisitTable)
-      .set({
-        status: "COMPLETED",
-      })
-      .where(eq(projectVisitTable.currentProjectId, projectId));
-  });
-}
-
-export async function markProjectAbsent({ projectId }: { projectId: string }) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  if (!session) {
-    throw new Error("Not authenticated");
-  }
-  await hasPermissions(session, { judging: ["participate"] });
-  const judgeInfo = await db.query.judgeInfo.findFirst({
-    where: {
-      userId: session.session.userId,
-    },
-  });
-  if (!judgeInfo) {
-    throw new Error("Judge info not found");
-  }
-  const project = await db.query.project.findFirst({
-    where: {
-      id: projectId,
-    },
-  });
-  if (!project) {
-    throw new Error("Project not found");
-  }
-  if (project.isAbsent) {
-    throw new Error("Project is already marked as absent");
-  }
-  if (project.currentJudgeId !== session.session.userId) {
-    throw new Error("Judge is not assigned to this project");
-  }
-  const projectVisit = await db.query.projectVisit.findFirst({
-    where: {
-      currentProjectId: projectId,
-      judgeId: session.session.userId,
-    },
-  });
-  if (!projectVisit) {
-    throw new Error("Project visit not found");
-  }
-  if (projectVisit.status !== "BUSY") {
-    throw new Error("Project visit not in a busy state");
-  }
-  // TODO: Discuss whether just one judge can mark a project as absent, or if two judges need to mark it as absent before it is considered absent
-  await db.transaction(async (tx) => {
-    await tx
-      .update(projectTable)
-      .set({
-        currentJudgeId: null,
-        judgeLockExpiresAt: null,
-        isAbsent: true,
-      })
-      .where(eq(projectTable.id, projectId));
-    await tx
+  const isAbsent = await db.transaction(async (tx) => {
+    const [updatedVisit] = await tx
       .update(projectVisitTable)
       .set({
         status: "ABSENT",
       })
-      .where(eq(projectVisitTable.currentProjectId, projectId));
+      .where(
+        and(
+          eq(projectVisitTable.currentProjectId, projectId),
+          eq(projectVisitTable.judgeId, judgeInfo.id),
+          eq(projectVisitTable.status, "BUSY"),
+        ),
+      )
+      .returning({ id: projectVisitTable.id });
+
+    if (!updatedVisit) {
+      throw new Error("Active project visit not found");
+    }
+
+    // Two-strike rule: pause routing only after 2 distinct judges report the table absent.
+    const absentVisits = await tx
+      .select({ judgeId: projectVisitTable.judgeId })
+      .from(projectVisitTable)
+      .where(
+        and(
+          eq(projectVisitTable.currentProjectId, projectId),
+          eq(projectVisitTable.status, "ABSENT"),
+        ),
+      );
+    const shouldPauseProject =
+      new Set(absentVisits.map((visit) => visit.judgeId)).size >= 2;
+
+    // Only clear currentJudgeId if this judge still holds the lock so we never evict another judge.
+    const [released] = await tx
+      .update(projectTable)
+      .set({
+        currentJudgeId: null,
+        judgeLockExpiresAt: null,
+        ...(shouldPauseProject ? { isAbsent: true } : {}),
+      })
+      .where(
+        and(
+          eq(projectTable.id, projectId),
+          eq(projectTable.currentJudgeId, judgeInfo.id),
+        ),
+      )
+      .returning({ id: projectTable.id });
+
+    // If our lock had already expired, still persist isAbsent when the 2nd strike lands.
+    if (!released && shouldPauseProject) {
+      await tx
+        .update(projectTable)
+        .set({ isAbsent: true })
+        .where(eq(projectTable.id, projectId));
+    }
+
+    return shouldPauseProject;
   });
+
+  return { success: true, isAbsent };
 }
 
-export async function judgeProject({
-  previousProjectId,
-  currentProjectId,
-  rating,
-  comment,
-  challengeRatings,
-}: {
-  previousProjectId: string | null;
-  currentProjectId: string;
-  rating: number | null;
-  comment: string | null;
-  challengeRatings: Record<string, number> | null;
-}) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  if (!session) {
-    throw new Error("Not authenticated");
-  }
-  await hasPermissions(session, { judging: ["participate"] });
-  const judgeInfo = await db.query.judgeInfo.findFirst({
-    where: {
-      userId: session.session.userId,
-    },
-  });
-  if (!judgeInfo) {
-    throw new Error("Judge info not found");
-  }
+export async function judgeProject(input: JudgeProjectInput) {
+  const { currentProjectId, rating, comment, challengeRatings } =
+    judgeProjectInputSchema.parse(input);
+  const judgeInfo = await getAuthenticatedJudge();
+
   if (judgeInfo.track === null) {
     throw new Error("Judge does not have a track assigned");
   }
-  const currentProject = await db.query.project.findFirst({
-    where: {
-      id: currentProjectId,
-    },
-  });
-  if (!currentProject) {
-    throw new Error("Current project not found");
-  }
-  if (currentProject.currentJudgeId !== session.session.userId) {
-    throw new Error("Judge is not assigned to this current project");
-  }
-  if (currentProject.track !== judgeInfo.track) {
-    throw new Error("Judge is not assigned to the current project's track");
-  }
-  const projectVisit = await db.query.projectVisit.findFirst({
-    where: {
-      currentProjectId,
-      judgeId: session.session.userId,
-    },
-  });
-  if (!projectVisit) {
-    throw new Error("Project visit not found");
-  }
-  if (projectVisit.status !== "BUSY") {
-    throw new Error("Project visit not in a busy state");
-  }
-  if (previousProjectId) {
-    // TODO: This should attempt to find the most recent project visit for this judge that wasn't an absent project, and ensure that the previousProjectId matches that project. This is to prevent a judge from skipping projects and judging them out of order.
-    const previousProject = await db.query.projectVisit.findFirst({
+
+  const previousProjectId = await db.transaction(async (tx) => {
+    const currentProject = await tx.query.project.findFirst({
       where: {
-        currentProjectId: previousProjectId,
-        judgeId: session.session.userId,
+        id: currentProjectId,
       },
     });
-    if (!previousProject) {
-      throw new Error("Previous project visit not found");
+    if (!currentProject) {
+      throw new Error("Current project not found");
     }
-    if (previousProject.status !== "COMPLETED") {
-      throw new Error("Previous project visit not in a completed state");
+    if (currentProject.track !== judgeInfo.track) {
+      throw new Error("Judge is not assigned to the current project's track");
     }
-  }
-  await db.transaction(async (tx) => {
+
+    if (challengeRatings) {
+      const validChallengeIds = new Set(currentProject.challengeIds ?? []);
+      for (const challengeId of Object.keys(challengeRatings)) {
+        if (!validChallengeIds.has(challengeId)) {
+          throw new Error(
+            `Project is not entered in challenge "${challengeId}"`,
+          );
+        }
+      }
+    }
+
+    const activeVisit = await tx.query.projectVisit.findFirst({
+      where: {
+        currentProjectId,
+        judgeId: judgeInfo.id,
+        status: "BUSY",
+        type: "TRACK",
+      },
+    });
+    if (!activeVisit) {
+      throw new Error("Active track visit not found for this project");
+    }
+
+    /*
+     * Derive the comparison baseline on the server from the judge's most recent
+     * COMPLETED track visit so absent tables never break the comparison chain.
+     */
+    const previousVisit = await tx.query.projectVisit.findFirst({
+      where: {
+        judgeId: judgeInfo.id,
+        status: "COMPLETED",
+        type: "TRACK",
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+    });
+    const derivedPreviousProjectId = previousVisit?.currentProjectId ?? null;
+
+    if (derivedPreviousProjectId === null && rating !== null) {
+      throw new Error("First judged project cannot have a comparison rating");
+    }
+    if (derivedPreviousProjectId !== null && rating === null) {
+      throw new Error(
+        "Comparison rating is required after the first judged project",
+      );
+    }
+
+    await tx
+      .update(projectVisitTable)
+      .set({
+        status: "COMPLETED",
+        previousProjectId: derivedPreviousProjectId,
+        rating,
+        comment: comment ?? null,
+        challengeRatings: challengeRatings ?? null,
+      })
+      .where(
+        and(
+          eq(projectVisitTable.id, activeVisit.id),
+          eq(projectVisitTable.judgeId, judgeInfo.id),
+          eq(projectVisitTable.status, "BUSY"),
+        ),
+      );
+
+    // Release the table lock in the same transaction so submit + release stay atomic.
     await tx
       .update(projectTable)
       .set({
         currentJudgeId: null,
         judgeLockExpiresAt: null,
       })
-      .where(eq(projectTable.id, currentProjectId));
-    await tx
-      .update(projectVisitTable)
-      .set({
-        status: "COMPLETED",
-        previousProjectId,
-        rating,
-        comment,
-        challengeRatings,
-      })
-      .where(eq(projectVisitTable.currentProjectId, currentProjectId));
-  });
-}
+      .where(
+        and(
+          eq(projectTable.id, currentProjectId),
+          eq(projectTable.currentJudgeId, judgeInfo.id),
+        ),
+      );
 
-export async function getJudgePodium() {
-  const session = await auth.api.getSession({
-    headers: await headers(),
+    return derivedPreviousProjectId;
   });
-  if (!session) {
-    throw new Error("Not authenticated");
-  }
-  await hasPermissions(session, { judging: ["participate"] });
-  const judgeInfo = await db.query.judgeInfo.findFirst({
-    where: {
-      userId: session.session.userId,
-    },
-    with: {
-      judgePodiums: {
-        with: {
-          project: {
-            columns: {
-              id: true,
-              name: true,
-              location: true,
-            },
-          },
-        },
-      },
-    },
-  });
-  if (!judgeInfo) {
-    throw new Error("Judge info not found");
-  }
-  return judgeInfo.judgePodiums;
-}
 
-export async function generateJudgePodium() {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  if (!session) {
-    throw new Error("Not authenticated");
-  }
-  await hasPermissions(session, { judging: ["participate"] });
-  const judgeInfo = await db.query.judgeInfo.findFirst({
-    where: {
-      userId: session.session.userId,
-    },
-  });
-  if (!judgeInfo) {
-    throw new Error("Judge info not found");
-  }
-  // TODO: Implement the logic to generate a judge podium based on the judge's visits and ratings.
+  return { success: true, previousProjectId };
 }

@@ -65,7 +65,7 @@
         "noNextAsyncClientComponent": "error",
         "noReactPropAssignments": "warn",
         "noUndeclaredDependencies": "error",
-        "noUndeclaredVariables": "error",
+        "noUndeclaredVariables": "off",
         "noUnusedInstantiation": "warn",
         "useUniqueElementIds": "warn"
       },

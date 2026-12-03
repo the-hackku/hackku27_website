@@ -504,6 +504,7 @@ export const judgeInfo = pgTable(
     track: eventTrack(),
     sponsorAssignmentId: text(),
     isPresent: boolean().default(false).notNull(),
+    isPodiumLocked: boolean().default(false).notNull(),
     isPanel: boolean().default(false).notNull(),
     panelType: judgePanelType(),
     panelUserIds: text("panel_user_ids")

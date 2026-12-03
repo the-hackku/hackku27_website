@@ -98,7 +98,7 @@ export const relations = defineRelations(schema, (r) => ({
     creator: r.one.user({
       from: r.organization.creatorId,
       to: r.user.id,
-      alias: "organization_creatorId_user_id",
+      alias: "organization_id_user_id_via_creatorId",
     }),
     project: r.one.project({
       alias: "project_teamId_organization_id",

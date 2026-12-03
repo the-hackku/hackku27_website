@@ -8,7 +8,7 @@ import {
 } from "@/db/schema";
 import { auth } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
-import type { RegistrationData } from "@/types/schemas/participant";
+import type { RegistrationData } from "@/types/schemas/participantForm";
 
 export async function registerUser(data: RegistrationData, resumeUrl?: string) {
   // Authenticate the user.

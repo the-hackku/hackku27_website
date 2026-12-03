@@ -4,7 +4,7 @@ import { RegistrationForm } from "@/components/forms/RegistrationForm";
 import constants from "@/constants";
 import { auth } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
-import type { RegistrationData } from "@/types/schemas/participant";
+import type { RegistrationData } from "@/types/schemas/participantForm";
 
 export async function Register() {
   const session = await auth.api.getSession({
