@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -168,7 +169,7 @@ export function BlogListTable({ blogs, capabilities }: BlogListTableProps) {
           ) : null}
         </Empty>
       ) : (
-        <div className="overflow-x-auto rounded-lg border bg-card">
+        <Card className="py-0">
           <Table>
             <TableHeader>
               <TableRow>
@@ -218,13 +219,13 @@ export function BlogListTable({ blogs, capabilities }: BlogListTableProps) {
                   </TableCell>
                   <TableCell>
                     {blog.published ? (
-                      <Badge variant="default" className="gap-1.5">
-                        <GlobeIcon className="size-3" />
+                      <Badge variant="default">
+                        <GlobeIcon data-icon="inline-start" />
                         Published
                       </Badge>
                     ) : (
-                      <Badge variant="secondary" className="gap-1.5">
-                        <FilePenLineIcon className="size-3" />
+                      <Badge variant="secondary">
+                        <FilePenLineIcon data-icon="inline-start" />
                         Draft
                       </Badge>
                     )}
@@ -297,7 +298,7 @@ export function BlogListTable({ blogs, capabilities }: BlogListTableProps) {
               ))}
             </TableBody>
           </Table>
-        </div>
+        </Card>
       )}
 
       <BlogMetadataDialog

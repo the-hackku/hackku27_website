@@ -10,7 +10,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { normalizeStaticValue, type Value } from "platejs";
-import { useId, useRef, useState, useTransition } from "react";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { saveBlogPost } from "@/app/actions/blog";
 import { ThumbnailUploader } from "@/components/admin/blog/ThumbnailUploader";
@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/card";
 import {
   Field,
+  FieldContent,
   FieldDescription,
   FieldGroup,
   FieldLabel,
@@ -75,7 +76,27 @@ export function BlogEditorWorkspace({
       ? (initialBlog.content as Value)
       : DEFAULT_BLOG_VALUE,
   );
+  const lastSavedContentJsonRef = useRef<string>(
+    JSON.stringify(contentRef.current),
+  );
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [isPending, startTransition] = useTransition();
+
+  useEffect(() => {
+    if (!hasUnsavedChanges) {
+      return;
+    }
+
+    function handleBeforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [hasUnsavedChanges]);
 
   const previewSlug = title.trim()
     ? slugifyTitle(title)
@@ -106,6 +127,8 @@ export function BlogEditorWorkspace({
       setBlogId(result.data.id);
       setSlug(result.data.slug);
       setPublished(result.data.published);
+      lastSavedContentJsonRef.current = JSON.stringify(contentRef.current);
+      setHasUnsavedChanges(false);
 
       toast.success(wasNew ? "Blog post created." : "Blog post saved.");
 
@@ -130,13 +153,13 @@ export function BlogEditorWorkspace({
             All Posts
           </Button>
           {published ? (
-            <Badge variant="default" className="gap-1.5">
-              <GlobeIcon className="size-3" />
+            <Badge variant="default">
+              <GlobeIcon data-icon="inline-start" />
               Published
             </Badge>
           ) : (
-            <Badge variant="secondary" className="gap-1.5">
-              <FilePenLineIcon className="size-3" />
+            <Badge variant="secondary">
+              <FilePenLineIcon data-icon="inline-start" />
               Draft
             </Badge>
           )}
@@ -193,7 +216,10 @@ export function BlogEditorWorkspace({
                 <Input
                   id={titleId}
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    setHasUnsavedChanges(true);
+                  }}
                   maxLength={200}
                   disabled={!canSave || isPending}
                   placeholder="HackKU 2027 Registration Is Open!"
@@ -211,7 +237,10 @@ export function BlogEditorWorkspace({
                 <Textarea
                   id={descriptionId}
                   value={description}
-                  onChange={(e) => setDescription(e.target.value)}
+                  onChange={(e) => {
+                    setDescription(e.target.value);
+                    setHasUnsavedChanges(true);
+                  }}
                   rows={3}
                   maxLength={1000}
                   disabled={!canSave || isPending}
@@ -223,16 +252,19 @@ export function BlogEditorWorkspace({
                 <Switch
                   id={publishedId}
                   checked={published}
-                  onCheckedChange={setPublished}
+                  onCheckedChange={(checked) => {
+                    setPublished(checked);
+                    setHasUnsavedChanges(true);
+                  }}
                   disabled={!canSave || isPending}
                 />
-                <div className="flex flex-col gap-0.5">
+                <FieldContent>
                   <FieldLabel htmlFor={publishedId}>Published</FieldLabel>
                   <FieldDescription>
                     When enabled, this post is visible on the public blog after
                     saving.
                   </FieldDescription>
-                </div>
+                </FieldContent>
               </Field>
             </FieldGroup>
 
@@ -240,7 +272,10 @@ export function BlogEditorWorkspace({
               <FieldLabel>Thumbnail</FieldLabel>
               <ThumbnailUploader
                 value={thumbnail}
-                onChange={setThumbnail}
+                onChange={(url) => {
+                  setThumbnail(url);
+                  setHasUnsavedChanges(true);
+                }}
                 disabled={!canSave || isPending}
               />
             </Field>
@@ -253,6 +288,12 @@ export function BlogEditorWorkspace({
         readOnly={!canSave}
         onChange={(value) => {
           contentRef.current = value;
+          if (
+            !hasUnsavedChanges &&
+            JSON.stringify(value) !== lastSavedContentJsonRef.current
+          ) {
+            setHasUnsavedChanges(true);
+          }
         }}
       />
     </div>

@@ -1,20 +1,44 @@
 import { z } from "zod";
 
+const MAX_BLOG_CONTENT_BYTES = 1_000_000; // 1 MB
+
+function checkAllowedStorageUrl(value: string): boolean {
+  if (
+    process.env.NODE_ENV === "development" &&
+    value.startsWith("/uploads/") &&
+    !value.includes("..")
+  ) {
+    return true;
+  }
+
+  try {
+    const parsed = new URL(value);
+    return (
+      parsed.protocol === "https:" &&
+      parsed.hostname.endsWith(".blob.vercel-storage.com")
+    );
+  } catch {
+    return false;
+  }
+}
+
 const optionalThumbnailSchema = z
   .string()
   .trim()
   .refine(
     (val) => {
-      if (val === "" || val.startsWith("/uploads/")) {
+      if (val === "") {
         return true;
       }
-      return z.string().url().safeParse(val).success;
+      return checkAllowedStorageUrl(val);
     },
-    { message: "Thumbnail must be a valid URL" },
+    { message: "Thumbnail must be an uploaded storage URL" },
   )
   .nullable()
   .optional()
   .transform((val) => (val === "" ? null : val));
+
+export const isAllowedStorageUrl = checkAllowedStorageUrl;
 
 export const saveBlogPostSchema = z.object({
   id: z.string().trim().min(1).optional(),
@@ -31,7 +55,13 @@ export const saveBlogPostSchema = z.object({
   thumbnail: optionalThumbnailSchema,
   content: z
     .array(z.record(z.string(), z.unknown()))
-    .min(1, "Blog content cannot be empty"),
+    .min(1, "Blog content cannot be empty")
+    .refine(
+      (val) =>
+        new TextEncoder().encode(JSON.stringify(val)).byteLength <=
+        MAX_BLOG_CONTENT_BYTES,
+      { message: "Blog content exceeds the 1MB size limit" },
+    ),
   published: z.boolean().default(false),
 });
 

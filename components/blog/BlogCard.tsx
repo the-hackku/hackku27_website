@@ -1,9 +1,9 @@
 import { CalendarIcon, ImageIcon, UserIcon } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
+import { BlogThumbnail } from "@/components/blog/BlogThumbnail";
+import { AspectRatio } from "@/components/ui/aspect-ratio";
 import {
   Card,
-  CardContent,
   CardDescription,
   CardFooter,
   CardHeader,
@@ -22,22 +22,21 @@ export function BlogCard({ blog }: { blog: PublicBlogCardItem }) {
     <Link
       href={`/blog/${blog.slug}`}
       className="group block h-full rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      <Card className="flex h-full flex-col overflow-hidden transition-shadow duration-200 group-hover:shadow-md">
-        <div className="relative aspect-video w-full overflow-hidden bg-muted">
+      <Card className="flex h-full flex-col pt-0 transition-shadow duration-200 group-hover:shadow-md">
+        <AspectRatio ratio={16 / 9} className="overflow-hidden bg-muted">
           {blog.thumbnail ? (
-            <Image
+            <BlogThumbnail
               src={blog.thumbnail}
               alt={blog.title}
-              fill
               sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-              className="object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+              className="transition-transform duration-300 group-hover:scale-[1.02]"
             />
           ) : (
             <div className="flex size-full items-center justify-center text-muted-foreground/50">
               <ImageIcon className="size-10" />
             </div>
           )}
-        </div>
+        </AspectRatio>
 
         <CardHeader className="flex-1">
           <CardTitle className="line-clamp-2 text-lg leading-snug group-hover:underline">
@@ -49,8 +48,6 @@ export function BlogCard({ blog }: { blog: PublicBlogCardItem }) {
             </CardDescription>
           ) : null}
         </CardHeader>
-
-        <CardContent className="hidden" />
 
         <CardFooter className="flex items-center justify-between gap-2 border-t pt-3 text-muted-foreground text-xs">
           <span className="flex min-w-0 items-center gap-1.5 truncate">

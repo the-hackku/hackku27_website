@@ -1,10 +1,20 @@
 "use client";
 
 import { ImageIcon, Trash2Icon, UploadIcon } from "lucide-react";
-import Image from "next/image";
 import { useRef } from "react";
+import { BlogThumbnail } from "@/components/blog/BlogThumbnail";
 import { useUploadFile } from "@/components/hooks/use-upload-file";
+import { AspectRatio } from "@/components/ui/aspect-ratio";
 import { Button } from "@/components/ui/button";
+import { Card, CardFooter } from "@/components/ui/card";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
 
 interface ThumbnailUploaderProps {
@@ -50,17 +60,16 @@ export function ThumbnailUploader({
       />
 
       {value ? (
-        <div className="relative overflow-hidden rounded-lg border bg-muted/30">
-          <div className="relative aspect-video w-full">
-            <Image
+        <Card size="sm" className="gap-0 bg-muted/30 py-0">
+          <AspectRatio ratio={16 / 9} className="w-full overflow-hidden">
+            <BlogThumbnail
+              key={value}
               src={value}
               alt="Blog thumbnail preview"
-              fill
               unoptimized
-              className="object-cover"
             />
-          </div>
-          <div className="flex items-center justify-end gap-2 border-t bg-background/95 p-2">
+          </AspectRatio>
+          <CardFooter className="justify-end gap-2 border-t bg-background/95 p-2">
             <Button
               type="button"
               variant="outline"
@@ -83,31 +92,35 @@ export function ThumbnailUploader({
               <Trash2Icon data-icon="inline-start" />
               Remove
             </Button>
-          </div>
-        </div>
+          </CardFooter>
+        </Card>
       ) : (
-        <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-muted/20 px-4 py-6 text-center">
-          <ImageIcon className="size-8 text-muted-foreground" />
-          <div className="flex flex-col gap-0.5">
-            <p className="font-medium text-sm">No thumbnail uploaded</p>
-            <p className="text-muted-foreground text-xs">
+        <Empty className="gap-3 border bg-muted/20 px-4 py-6">
+          <EmptyHeader className="gap-1">
+            <EmptyMedia variant="icon">
+              <ImageIcon />
+            </EmptyMedia>
+            <EmptyTitle className="text-sm">No thumbnail uploaded</EmptyTitle>
+            <EmptyDescription className="text-xs">
               Recommended 16:9 image (PNG, JPG, WebP)
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={disabled || isUploading}
-            onClick={() => inputRef.current?.click()}>
-            {isUploading ? (
-              <Spinner data-icon="inline-start" />
-            ) : (
-              <UploadIcon data-icon="inline-start" />
-            )}
-            {isUploading ? `Uploading ${progress}%` : "Upload thumbnail"}
-          </Button>
-        </div>
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={disabled || isUploading}
+              onClick={() => inputRef.current?.click()}>
+              {isUploading ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <UploadIcon data-icon="inline-start" />
+              )}
+              {isUploading ? `Uploading ${progress}%` : "Upload thumbnail"}
+            </Button>
+          </EmptyContent>
+        </Empty>
       )}
     </div>
   );

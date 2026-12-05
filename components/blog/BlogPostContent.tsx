@@ -22,7 +22,7 @@ export function BlogPostContent({ content }: BlogPostContentProps) {
     <EditorStatic
       editor={editor}
       variant="none"
-      className="text-base leading-relaxed"
+      className="text-base leading-relaxed [&>*:first-child]:mt-0 [&>*:first-child]:pt-0"
     />
   );
 }

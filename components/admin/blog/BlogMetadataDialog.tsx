@@ -17,6 +17,7 @@ import {
 import {
   Field,
   FieldDescription,
+  FieldError,
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
@@ -80,11 +81,13 @@ function BlogMetadataForm({
             required
             maxLength={200}
             disabled={isPending}
+            aria-invalid={Boolean(state.error) || undefined}
             placeholder="Enter post title..."
           />
           <FieldDescription>
             Changing the title also updates the post URL slug.
           </FieldDescription>
+          {state.error ? <FieldError>{state.error}</FieldError> : null}
         </Field>
 
         <Field>

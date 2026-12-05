@@ -2,8 +2,11 @@
 
 import type { CodeDrawingType } from "@platejs/code-drawing";
 import { renderCodeDrawing } from "@platejs/code-drawing";
+import { AlertCircleIcon } from "lucide-react";
 import Image from "next/image";
 import { useEffect, useState } from "react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Spinner } from "@/components/ui/spinner";
 
 interface DiagramRendererProps {
   code: string;
@@ -17,11 +20,11 @@ export function DiagramRenderer({ code, drawingType }: DiagramRendererProps) {
   useEffect(() => {
     let cancelled = false;
 
-    if (!code.trim()) {
+    if (!code.trim() || drawingType !== "Mermaid") {
       return;
     }
 
-    renderCodeDrawing(drawingType, code)
+    renderCodeDrawing("Mermaid", code)
       .then((url) => {
         if (!cancelled) {
           setImageUrl(url);
@@ -46,18 +49,33 @@ export function DiagramRenderer({ code, drawingType }: DiagramRendererProps) {
     return null;
   }
 
+  if (drawingType !== "Mermaid") {
+    return (
+      <Alert variant="destructive">
+        <AlertCircleIcon />
+        <AlertTitle>Unsupported diagram type</AlertTitle>
+        <AlertDescription>
+          Only Mermaid diagrams are supported.
+        </AlertDescription>
+      </Alert>
+    );
+  }
+
   if (error) {
     return (
-      <div className="rounded-md border border-destructive/30 bg-destructive/5 p-4 text-destructive text-sm">
-        Failed to render {drawingType} diagram: {error}
-      </div>
+      <Alert variant="destructive">
+        <AlertCircleIcon />
+        <AlertTitle>Failed to render {drawingType} diagram</AlertTitle>
+        <AlertDescription>{error}</AlertDescription>
+      </Alert>
     );
   }
 
   if (!imageUrl) {
     return (
-      <div className="flex min-h-32 items-center justify-center text-muted-foreground text-sm">
-        Rendering {drawingType} diagram...
+      <div className="flex min-h-32 items-center justify-center gap-2 text-muted-foreground text-sm">
+        <Spinner />
+        <span>Rendering {drawingType} diagram...</span>
       </div>
     );
   }
