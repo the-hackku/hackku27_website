@@ -1,4 +1,5 @@
 import { defineRelations } from "drizzle-orm";
+
 // biome-ignore lint/performance/noNamespaceImport: All schemas will be used throughout the project
 import * as schema from "./schema";
 
@@ -61,6 +62,16 @@ export const relations = defineRelations(schema, (r) => ({
     }),
     auditLogs: r.many.auditLog({
       alias: "AuditLog_actorId_user_id",
+    }),
+    authoredBlogs: r.many.blogs({
+      from: r.user.id,
+      to: r.blogs.authorId,
+      alias: "blogs_authorId_user_id",
+    }),
+    lastEditedBlogs: r.many.blogs({
+      from: r.user.id,
+      to: r.blogs.lastEditorId,
+      alias: "blogs_lastEditorId_user_id",
     }),
   },
   checkin: {
@@ -358,6 +369,19 @@ export const relations = defineRelations(schema, (r) => ({
       from: r.judgingResult.submittedByUserId,
       to: r.user.id,
       alias: "JudgingResult_submittedByUserId_user_id",
+    }),
+  },
+  blogs: {
+    author: r.one.user({
+      from: r.blogs.authorId,
+      to: r.user.id,
+      alias: "blogs_authorId_user_id",
+      optional: false,
+    }),
+    lastEditor: r.one.user({
+      from: r.blogs.lastEditorId,
+      to: r.user.id,
+      alias: "blogs_lastEditorId_user_id",
     }),
   },
 }));
