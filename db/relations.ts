@@ -1,6 +1,7 @@
 import { defineRelations } from "drizzle-orm";
 import {
   account,
+  blogs,
   checkin,
   event,
   infoPageContent,
@@ -24,6 +25,7 @@ import {
 
 const schema = {
   account,
+  blogs,
   checkin,
   event,
   infoPageContent,
@@ -102,6 +104,16 @@ export const relations = defineRelations(schema, (r) => ({
       alias: "travelReimbursement_userId_user_id",
     }),
     twoFactors: r.many.twoFactor(),
+    authoredBlogs: r.many.blogs({
+      from: r.user.id,
+      to: r.blogs.authorId,
+      alias: "blogs_authorId_user_id",
+    }),
+    lastEditedBlogs: r.many.blogs({
+      from: r.user.id,
+      to: r.blogs.lastEditorId,
+      alias: "blogs_lastEditorId_user_id",
+    }),
   },
   checkin: {
     userAdmin: r.one.user({
@@ -277,6 +289,19 @@ export const relations = defineRelations(schema, (r) => ({
       from: r.twoFactor.userId,
       to: r.user.id,
       optional: false,
+    }),
+  },
+  blogs: {
+    author: r.one.user({
+      from: r.blogs.authorId,
+      to: r.user.id,
+      alias: "blogs_authorId_user_id",
+      optional: false,
+    }),
+    lastEditor: r.one.user({
+      from: r.blogs.lastEditorId,
+      to: r.user.id,
+      alias: "blogs_lastEditorId_user_id",
     }),
   },
 }));

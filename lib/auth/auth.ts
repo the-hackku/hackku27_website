@@ -265,8 +265,9 @@ export const auth = betterAuth({
 export async function hasPermissions(
   session: Awaited<ReturnType<typeof auth.api.getSession>>,
   resources: PermissionMap,
+  throwOnFailure = true,
 ): Promise<boolean> {
-  if (!session) {
+  if (!session && throwOnFailure) {
     unauthorized();
   }
   const data = await auth.api.userHasPermission({
@@ -278,5 +279,8 @@ export async function hasPermissions(
   if (data.success) {
     return data.success;
   }
-  forbidden();
+  if (throwOnFailure) {
+    forbidden();
+  }
+  return false;
 }

@@ -46,5 +46,8 @@ yarn-error.log*
 # log files
 *.log
 
+# local dev uploads
+public/uploads/
+
 # personal
 todo.md

@@ -718,3 +718,41 @@ export const ticket = pgTable(
 );
 export type TicketSelect = typeof ticket.$inferSelect;
 export type TicketInsert = typeof ticket.$inferInsert;
+
+// ==========================================
+// Blog Tables
+// ==========================================
+
+export const blogs = pgTable(
+  "blogs",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    slug: text("slug").notNull().unique(),
+    title: text("title").notNull(),
+    description: text("description").notNull(),
+    thumbnail: text("thumbnail"),
+    content: jsonb("content").$type<unknown[]>().notNull(),
+    published: boolean("published").default(false).notNull(),
+    authorId: text("author_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict", onUpdate: "cascade" }),
+    lastEditorId: text("last_editor_id").references(() => user.id, {
+      onDelete: "set null",
+      onUpdate: "cascade",
+    }),
+    createdAt: timestamp("created_at", { precision: 3 }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { precision: 3 })
+      .defaultNow()
+      .$onUpdate(() => /* @__PURE__ */ new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("blogs_authorId_idx").on(table.authorId),
+    index("blogs_lastEditorId_idx").on(table.lastEditorId),
+    index("blogs_published_createdAt_idx").on(table.published, table.createdAt),
+  ],
+);
+export type BlogSelect = typeof blogs.$inferSelect;
+export type BlogInsert = typeof blogs.$inferInsert;
