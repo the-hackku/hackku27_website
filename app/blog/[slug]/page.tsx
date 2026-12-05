@@ -213,7 +213,7 @@ async function BlogPostArticle({
             <BlogThumbnail
               src={post.thumbnail}
               alt={post.title}
-              priority
+              preload
               sizes="(max-width: 1024px) 100vw, 1152px"
             />
           </div>

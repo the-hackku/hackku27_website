@@ -15,6 +15,7 @@ import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { deleteBlogPost, toggleBlogPublished } from "@/app/actions/blog";
 import { BlogMetadataDialog } from "@/components/admin/blog/BlogMetadataDialog";
+import { BlogPagination } from "@/components/blog/BlogPagination";
 import { ShareBlogDialog } from "@/components/blog/ShareBlogDialog";
 import {
   AlertDialog,
@@ -65,6 +66,8 @@ interface BlogListTableProps {
   capabilities: BlogCapabilities;
 }
 
+const ADMIN_POSTS_PER_PAGE = 10;
+
 const dateFormatter = new Intl.DateTimeFormat("en-US", {
   dateStyle: "medium",
   timeStyle: "short",
@@ -72,12 +75,24 @@ const dateFormatter = new Intl.DateTimeFormat("en-US", {
 
 export function BlogListTable({ blogs, capabilities }: BlogListTableProps) {
   const router = useRouter();
+  const [currentPage, setCurrentPage] = useState(1);
   const [editingBlog, setEditingBlog] = useState<BlogMetadataTarget | null>(
     null,
   );
   const [sharingBlog, setSharingBlog] = useState<AdminBlogRow | null>(null);
   const [deletingBlog, setDeletingBlog] = useState<AdminBlogRow | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(blogs.length / ADMIN_POSTS_PER_PAGE),
+  );
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * ADMIN_POSTS_PER_PAGE;
+  const visibleBlogs = blogs.slice(
+    startIndex,
+    startIndex + ADMIN_POSTS_PER_PAGE,
+  );
 
   function handleTogglePublish(blog: AdminBlogRow) {
     startTransition(async () => {
@@ -184,7 +199,7 @@ export function BlogListTable({ blogs, capabilities }: BlogListTableProps) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {blogs.map((blog) => (
+              {visibleBlogs.map((blog) => (
                 <TableRow
                   key={blog.id}
                   className={
@@ -300,6 +315,22 @@ export function BlogListTable({ blogs, capabilities }: BlogListTableProps) {
           </Table>
         </Card>
       )}
+
+      {totalPages > 1 ? (
+        <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
+          <p className="text-muted-foreground text-xs tabular-nums">
+            Showing {startIndex + 1}–
+            {Math.min(startIndex + ADMIN_POSTS_PER_PAGE, blogs.length)} of{" "}
+            {blogs.length} posts
+          </p>
+          <BlogPagination
+            currentPage={safePage}
+            totalPages={totalPages}
+            onPageChange={setCurrentPage}
+            className="mx-0 w-auto"
+          />
+        </div>
+      ) : null}
 
       <BlogMetadataDialog
         blog={editingBlog}
