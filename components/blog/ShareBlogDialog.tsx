@@ -1,9 +1,16 @@
 "use client";
 
-import { CheckIcon, CopyIcon, DownloadIcon, Share2Icon } from "lucide-react";
+import {
+  CheckIcon,
+  CopyIcon,
+  DownloadIcon,
+  InfoIcon,
+  Share2Icon,
+} from "lucide-react";
 import encodeQR from "qr";
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,7 +20,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group";
 import {
   Select,
   SelectContent,
@@ -180,6 +192,7 @@ export function ShareBlogDialog({
           type="button"
           variant="outline"
           size="sm"
+          className="h-7 text-sm"
           onClick={() => setOpen(true)}>
           <Share2Icon data-icon="inline-start" />
           Share
@@ -197,35 +210,39 @@ export function ShareBlogDialog({
 
           <FieldGroup>
             {!published ? (
-              <p className="rounded-md border bg-muted/50 px-3 py-2 text-muted-foreground text-xs">
-                This post is currently a draft and will return 404 until
-                published.
-              </p>
+              <Alert>
+                <InfoIcon />
+                <AlertDescription>
+                  This post is currently a draft and will return 404 until
+                  published.
+                </AlertDescription>
+              </Alert>
             ) : null}
 
             <Field>
               <FieldLabel htmlFor={urlInputId}>Post URL</FieldLabel>
-              <div className="flex items-center gap-2">
-                <Input
+              <InputGroup>
+                <InputGroupInput
                   id={urlInputId}
                   value={shareUrl}
                   readOnly
-                  className="min-w-0 flex-1 font-mono text-xs"
+                  className="font-mono text-xs"
                   onFocus={(e) => e.currentTarget.select()}
                 />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleCopy}>
-                  {copied ? (
-                    <CheckIcon data-icon="inline-start" />
-                  ) : (
-                    <CopyIcon data-icon="inline-start" />
-                  )}
-                  {copied ? "Copied" : "Copy"}
-                </Button>
-              </div>
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    variant="secondary"
+                    size="xs"
+                    onClick={handleCopy}>
+                    {copied ? (
+                      <CheckIcon data-icon="inline-start" />
+                    ) : (
+                      <CopyIcon data-icon="inline-start" />
+                    )}
+                    {copied ? "Copied" : "Copy"}
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
             </Field>
 
             {showQrCode && qrDataUri ? (

@@ -51,10 +51,14 @@ function createDebouncedCodeDrawingRenderer(
       lastRequestId += 1;
       const requestId = lastRequestId;
 
-      if (!code?.trim() || !drawingType) {
+      if (!code?.trim() || drawingType !== 'Mermaid') {
         setImage('');
         setLoading(false);
-        setError(null);
+        setError(
+          drawingType && drawingType !== 'Mermaid'
+            ? 'Only Mermaid diagrams are supported.'
+            : null
+        );
         return;
       }
 
@@ -62,10 +66,7 @@ function createDebouncedCodeDrawingRenderer(
       setError(null);
 
       try {
-        const imageData = await renderCodeDrawing(
-          drawingType as CodeDrawingType,
-          code
-        );
+        const imageData = await renderCodeDrawing('Mermaid', code);
 
         if (lastRequestId === requestId) {
           setImage(imageData);
@@ -389,7 +390,9 @@ function CodeDrawingToolbar({
             <SelectValue />
           </SelectTrigger>
           <SelectContent className="z-[100]">
-            {CODE_DRAWING_TYPE_ARRAY.map((item) => (
+            {CODE_DRAWING_TYPE_ARRAY.filter(
+              (item) => item.value === 'Mermaid'
+            ).map((item) => (
               <SelectItem key={item.value} value={item.value}>
                 {item.label}
               </SelectItem>

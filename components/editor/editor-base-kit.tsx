@@ -11,7 +11,6 @@ import { BaseIndentKit } from "./plugins/indent-base-kit";
 import { BaseLineHeightKit } from "./plugins/line-height-base-kit";
 import { BaseLinkKit } from "./plugins/link-base-kit";
 import { BaseListKit } from "./plugins/list-base-kit";
-import { MarkdownKit } from "./plugins/markdown-kit";
 import { BaseMathKit } from "./plugins/math-base-kit";
 import { BaseMediaKit } from "./plugins/media-base-kit";
 import { BaseTableKit } from "./plugins/table-base-kit";
@@ -36,6 +35,5 @@ export const BaseEditorKit = [
   ...BaseIndentKit,
   ...BaseAlignKit,
   ...BaseLineHeightKit,
-  ...MarkdownKit,
   ...BaseFootnoteKit,
 ];

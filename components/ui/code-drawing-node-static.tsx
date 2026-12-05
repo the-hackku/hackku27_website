@@ -1,9 +1,25 @@
 import type { CodeDrawingType, TCodeDrawingElement } from "@platejs/code-drawing";
 import { VIEW_MODE } from "@platejs/code-drawing";
+import dynamic from "next/dynamic";
 import type { SlateElementProps } from "platejs/static";
 import { SlateElement } from "platejs/static";
-import { DiagramRenderer } from "@/components/blog/DiagramRenderer";
+import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
+
+const DiagramRenderer = dynamic(
+  () =>
+    import("@/components/blog/DiagramRenderer").then(
+      (mod) => mod.DiagramRenderer,
+    ),
+  {
+    loading: () => (
+      <div className="flex min-h-32 items-center justify-center gap-2 text-muted-foreground text-sm">
+        <Spinner />
+        <span>Loading diagram...</span>
+      </div>
+    ),
+  },
+);
 
 export function CodeDrawingElementStatic({
   children,

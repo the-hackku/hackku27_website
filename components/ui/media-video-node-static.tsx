@@ -25,7 +25,12 @@ export function VideoElementStatic(
               controls
             />
           </div>
-          {caption && <figcaption>{NodeApi.string(caption[0])}</figcaption>}
+          {Array.isArray(caption) &&
+            caption.length > 0 &&
+            caption[0] &&
+            NodeApi.string(caption[0]).trim() && (
+              <figcaption>{NodeApi.string(caption[0])}</figcaption>
+            )}
         </figure>
       </div>
       {props.children}

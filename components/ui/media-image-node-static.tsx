@@ -30,14 +30,17 @@ export function ImageElementStatic(
               src={url}
             />
           </div>
-          {caption && (
-            <figcaption
-              className="mx-auto mt-2 h-[24px] max-w-full"
-              style={{ textAlign: 'center' }}
-            >
-              {NodeApi.string(caption[0])}
-            </figcaption>
-          )}
+          {Array.isArray(caption) &&
+            caption.length > 0 &&
+            caption[0] &&
+            NodeApi.string(caption[0]).trim() && (
+              <figcaption
+                className="mx-auto mt-2 h-[24px] max-w-full"
+                style={{ textAlign: 'center' }}
+              >
+                {NodeApi.string(caption[0])}
+              </figcaption>
+            )}
         </div>
       </figure>
       {props.children}

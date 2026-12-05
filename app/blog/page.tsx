@@ -14,7 +14,7 @@ import { db } from "@/lib/db";
 async function getPublishedBlogs() {
   "use cache";
   cacheTag("blogs");
-  cacheLife("hours");
+  cacheLife("weeks");
 
   return await db.query.blogs.findMany({
     where: { published: true },
@@ -42,7 +42,7 @@ async function getPublishedBlogs() {
 export const metadata: Metadata = {
   title: "Blog | HackKU",
   description:
-    "Announcements, engineering stories, and updates from the HackKU team.",
+    "Announcements, engineering stories, and updates from the HackKU organizing team.",
 };
 
 export default async function BlogIndexPage() {

@@ -4,8 +4,9 @@ import type { SlateElementProps } from 'platejs/static';
 
 import { type VariantProps, cva } from 'class-variance-authority';
 import { SlateElement } from 'platejs/static';
+import { HeadingAnchorLink } from '@/components/blog/HeadingAnchorLink';
 
-const headingVariants = cva('relative mb-1', {
+const headingVariants = cva('group relative mb-1', {
   variants: {
     variant: {
       h1: 'mt-[1.6em] pb-1 font-bold font-heading text-4xl',
@@ -33,6 +34,7 @@ export function HeadingElementStatic({
       {/* Bookmark anchor for TOC internal links */}
       {!!id && <span id={id} className="scroll-mt-28" />}
       {props.children}
+      {!!id && <HeadingAnchorLink id={id} />}
     </SlateElement>
   );
 }

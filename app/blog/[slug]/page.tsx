@@ -1,21 +1,23 @@
 import {
   ArrowLeftIcon,
   CalendarIcon,
-  ChevronDownIcon,
-  ListTreeIcon,
+  ClockIcon,
+  HistoryIcon,
   UserIcon,
 } from "lucide-react";
 import type { Metadata } from "next";
 import { cacheLife, cacheTag } from "next/cache";
-import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { BlogPostContent } from "@/components/blog/BlogPostContent";
+import { BlogThumbnail } from "@/components/blog/BlogThumbnail";
+import { MobileTableOfContents } from "@/components/blog/MobileTableOfContents";
 import { ScrollToTopButton } from "@/components/blog/ScrollToTopButton";
 import { ShareBlogDialog } from "@/components/blog/ShareBlogDialog";
 import { TableOfContents } from "@/components/blog/TableOfContents";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { db } from "@/lib/db";
@@ -35,6 +37,16 @@ const HEADING_TYPES: Record<string, number> = {
 
 const NON_ALPHANUMERIC_REGEX = /[^a-z0-9]+/g;
 const EDGE_HYPHEN_REGEX = /^-+|-+$/g;
+const WHITESPACE_REGEX = /\s+/;
+
+function estimateReadMinutes(nodes: unknown[]): number {
+  const text = nodes.map(extractNodeText).join(" ").trim();
+  if (!text) {
+    return 1;
+  }
+  const words = text.split(WHITESPACE_REGEX).filter(Boolean).length;
+  return Math.max(1, Math.round(words / 200));
+}
 
 function extractNodeText(node: unknown): string {
   if (!node || typeof node !== "object") {
@@ -103,14 +115,15 @@ function prepareContentWithHeadings(content: unknown[]) {
   };
 }
 
-const dateFormatter = new Intl.DateTimeFormat("en-US", {
-  dateStyle: "long",
+const dateTimeFormatter = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "medium",
+  timeStyle: "short",
 });
 
 async function getPublishedBlogSlugs() {
   "use cache";
   cacheTag("blogs");
-  cacheLife("hours");
+  cacheLife("weeks");
 
   return await db.query.blogs.findMany({
     where: { published: true },
@@ -124,7 +137,7 @@ async function getPublishedBlogBySlug(slug: string) {
   "use cache";
   cacheTag("blogs");
   cacheTag(`blog-${slug}`);
-  cacheLife("hours");
+  cacheLife("weeks");
 
   return await db.query.blogs.findFirst({
     where: {
@@ -171,17 +184,17 @@ async function BlogPostArticle({
     notFound();
   }
 
-  const { contentWithIds, headings } = prepareContentWithHeadings(
-    Array.isArray(post.content) ? post.content : [],
-  );
+  const rawContent = Array.isArray(post.content) ? post.content : [];
+  const { contentWithIds, headings } = prepareContentWithHeadings(rawContent);
+  const readMinutes = estimateReadMinutes(rawContent);
   const hasToc = headings.length > 0;
 
   return (
     <article
       className={
         hasToc
-          ? "container mx-auto max-w-6xl px-4 py-6 sm:py-10"
-          : "container mx-auto max-w-5xl px-4 py-6 sm:py-10"
+          ? "container mx-auto -mt-14 max-w-6xl px-4 pt-0 pb-6 sm:mt-0 sm:py-10"
+          : "container mx-auto -mt-14 max-w-5xl px-4 pt-0 pb-6 sm:mt-0 sm:py-10"
       }>
       <div className="mb-6">
         <Button
@@ -194,75 +207,96 @@ async function BlogPostArticle({
         </Button>
       </div>
 
-      <header className="flex flex-col gap-4">
-        <h1 className="break-words font-bold text-2xl tracking-tight sm:text-4xl">
+      <header className="flex flex-col gap-5">
+        {post.thumbnail ? (
+          <div className="relative h-72 w-full overflow-hidden rounded-xl border bg-muted sm:h-96 lg:h-[26rem]">
+            <BlogThumbnail
+              src={post.thumbnail}
+              alt={post.title}
+              priority
+              sizes="(max-width: 1024px) 100vw, 1152px"
+            />
+          </div>
+        ) : null}
+
+        <h1 className="break-words font-bold text-3xl leading-tight tracking-tight sm:text-5xl">
           {post.title}
         </h1>
 
         {post.description ? (
-          <p className="max-w-3xl text-base text-muted-foreground sm:text-lg">
+          <p className="max-w-3xl text-lg text-muted-foreground/80 leading-relaxed sm:text-xl">
             {post.description}
           </p>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-muted-foreground text-sm">
-          <span className="flex items-center gap-1.5">
-            <UserIcon className="size-4 shrink-0" />
-            {post.author?.name ?? "HackKU"}
-          </span>
-          <time
-            dateTime={post.createdAt.toISOString()}
-            className="flex items-center gap-1.5 tabular-nums">
-            <CalendarIcon className="size-4 shrink-0" />
-            {dateFormatter.format(post.createdAt)}
-          </time>
-          <ShareBlogDialog slug={post.slug} title={post.title} />
-        </div>
-
-        {post.thumbnail ? (
-          <div className="relative mt-2 aspect-video w-full overflow-hidden rounded-xl border bg-muted">
-            <Image
-              src={post.thumbnail}
-              alt={post.title}
-              fill
-              priority
-              sizes="(max-width: 1024px) 100vw, 1152px"
-              className="object-cover"
+        <div className="flex flex-col gap-2.5 text-muted-foreground text-sm">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span className="flex items-center gap-1.5 font-medium text-foreground">
+              <UserIcon className="size-4 shrink-0 text-muted-foreground" />
+              {post.author?.name ?? "HackKU Organizing Team"}
+            </span>
+            <Separator
+              orientation="vertical"
+              className="hidden h-3.5 sm:block"
             />
+            <span className="flex items-center gap-1.5 tabular-nums">
+              <ClockIcon className="size-4 shrink-0" />~{readMinutes} min read
+            </span>
+            <Separator
+              orientation="vertical"
+              className="hidden h-3.5 sm:block"
+            />
+            <ShareBlogDialog slug={post.slug} title={post.title} />
           </div>
-        ) : null}
+
+          <div className="flex flex-col gap-1 text-muted-foreground/80 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+            <time
+              dateTime={post.createdAt.toISOString()}
+              className="flex items-center gap-1.5 tabular-nums">
+              <CalendarIcon className="size-3.5 shrink-0" />
+              <span>Published: {dateTimeFormatter.format(post.createdAt)}</span>
+            </time>
+            <Separator
+              orientation="vertical"
+              className="hidden h-3.5 sm:block"
+            />
+            <time
+              dateTime={post.updatedAt.toISOString()}
+              className="flex items-center gap-1.5 tabular-nums">
+              <HistoryIcon className="size-3.5 shrink-0" />
+              <span>Updated: {dateTimeFormatter.format(post.updatedAt)}</span>
+            </time>
+          </div>
+        </div>
       </header>
 
       <Separator className="my-6 sm:my-8" />
 
       {hasToc ? (
-        <details className="mb-6 rounded-xl border bg-card p-4 shadow-xs lg:hidden">
-          <summary className="flex cursor-pointer list-none items-center justify-between font-semibold text-sm">
-            <span className="flex items-center gap-2">
-              <ListTreeIcon className="size-4" />
-              On this page
-            </span>
-            <ChevronDownIcon className="size-4 text-muted-foreground" />
-          </summary>
-          <div className="mt-3 border-t pt-3">
-            <TableOfContents headings={headings} />
-          </div>
-        </details>
+        <MobileTableOfContents>
+          <TableOfContents headings={headings} />
+        </MobileTableOfContents>
       ) : null}
 
       <div
         className={
           hasToc
-            ? "grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_260px]"
+            ? "grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_240px] lg:gap-5"
             : "block"
         }>
-        <div className="min-w-0 overflow-x-auto rounded-xl border bg-card p-4 shadow-xs sm:p-8 lg:p-10">
-          <BlogPostContent content={contentWithIds} />
-        </div>
+        <Card className="min-w-0 py-0">
+          <CardContent className="overflow-x-auto p-5 sm:p-8">
+            <BlogPostContent content={contentWithIds} />
+          </CardContent>
+        </Card>
 
         {hasToc ? (
-          <aside className="sticky top-28 hidden max-h-[calc(100vh-8rem)] overflow-y-auto rounded-xl border bg-card p-5 shadow-xs lg:block">
-            <TableOfContents headings={headings} />
+          <aside className="sticky top-28 hidden lg:block">
+            <Card className="max-h-[calc(100vh-8rem)] overflow-y-auto py-0">
+              <CardContent className="p-5">
+                <TableOfContents headings={headings} />
+              </CardContent>
+            </Card>
           </aside>
         ) : null}
       </div>
