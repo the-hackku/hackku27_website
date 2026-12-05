@@ -9,7 +9,7 @@ interface BlogThumbnailProps {
   src: string;
   alt: string;
   sizes?: string;
-  priority?: boolean;
+  preload?: boolean;
   unoptimized?: boolean;
   className?: string;
 }
@@ -18,7 +18,7 @@ export function BlogThumbnail({
   src,
   alt,
   sizes,
-  priority = false,
+  preload = false,
   unoptimized = false,
   className,
 }: BlogThumbnailProps) {
@@ -36,7 +36,8 @@ export function BlogThumbnail({
         src={src}
         alt={alt}
         fill
-        priority={priority}
+        preload={preload}
+        loading="lazy"
         unoptimized={unoptimized}
         sizes={sizes}
         onLoad={() => setLoaded(true)}

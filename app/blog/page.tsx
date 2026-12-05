@@ -1,7 +1,7 @@
 import { NewspaperIcon } from "lucide-react";
 import type { Metadata } from "next";
 import { cacheLife, cacheTag } from "next/cache";
-import { BlogCard } from "@/components/blog/BlogCard";
+import { PaginatedBlogGrid } from "@/components/blog/PaginatedBlogGrid";
 import {
   Empty,
   EmptyDescription,
@@ -72,11 +72,7 @@ export default async function BlogIndexPage() {
           </EmptyHeader>
         </Empty>
       ) : (
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-          {posts.map((post) => (
-            <BlogCard key={post.id} blog={post} />
-          ))}
-        </div>
+        <PaginatedBlogGrid posts={posts} />
       )}
     </section>
   );
