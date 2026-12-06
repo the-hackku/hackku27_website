@@ -3,8 +3,10 @@ import { cacheLife, cacheTag } from "next/cache";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { BlogPostView } from "@/components/blog/BlogPostView";
+import { JsonLd } from "@/components/JsonLd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { db } from "@/lib/db";
+import { buildBlogPostingJsonLd, buildBreadcrumbJsonLd } from "@/lib/utils";
 
 interface BlogPostPageProps {
   params: Promise<{ slug: string }>;
@@ -75,18 +77,38 @@ async function BlogPostArticle({
   }
 
   return (
-    <BlogPostView
-      post={{
-        slug: post.slug,
-        title: post.title,
-        description: post.description,
-        thumbnail: post.thumbnail,
-        content: Array.isArray(post.content) ? post.content : [],
-        authorName: post.author?.name ?? "HackKU Organizing Team",
-        createdAt: post.createdAt,
-        updatedAt: post.updatedAt,
-      }}
-    />
+    <>
+      <JsonLd
+        data={buildBlogPostingJsonLd({
+          slug: post.slug,
+          title: post.title,
+          description: post.description,
+          image: post.thumbnail,
+          datePublished: post.createdAt,
+          dateModified: post.updatedAt,
+          authorName: post.author?.name,
+        })}
+      />
+      <JsonLd
+        data={buildBreadcrumbJsonLd([
+          { name: "Home", path: "/" },
+          { name: "Blog", path: "/blog" },
+          { name: post.title, path: `/blog/${post.slug}` },
+        ])}
+      />
+      <BlogPostView
+        post={{
+          slug: post.slug,
+          title: post.title,
+          description: post.description,
+          thumbnail: post.thumbnail,
+          content: Array.isArray(post.content) ? post.content : [],
+          authorName: post.author?.name ?? "HackKU Organizing Team",
+          createdAt: post.createdAt,
+          updatedAt: post.updatedAt,
+        }}
+      />
+    </>
   );
 }
 
