@@ -12,6 +12,7 @@ interface BlogThumbnailProps {
   preload?: boolean;
   unoptimized?: boolean;
   className?: string;
+  onImageLoad?(dimensions: { width: number; height: number }): void;
 }
 
 export function BlogThumbnail({
@@ -21,6 +22,7 @@ export function BlogThumbnail({
   preload = false,
   unoptimized = false,
   className,
+  onImageLoad,
 }: BlogThumbnailProps) {
   const [loaded, setLoaded] = useState(false);
 
@@ -37,10 +39,16 @@ export function BlogThumbnail({
         alt={alt}
         fill
         preload={preload}
-        loading="lazy"
+        loading={preload ? "eager" : "lazy"}
         unoptimized={unoptimized}
         sizes={sizes}
-        onLoad={() => setLoaded(true)}
+        onLoad={(event) => {
+          setLoaded(true);
+          onImageLoad?.({
+            width: event.currentTarget.naturalWidth,
+            height: event.currentTarget.naturalHeight,
+          });
+        }}
         onError={() => setLoaded(true)}
         className={cn(
           "object-cover transition-opacity duration-300",

@@ -2,7 +2,9 @@
 
 import * as React from 'react';
 
-import * as ToolbarPrimitive from '@radix-ui/react-toolbar';
+import { Toggle } from '@base-ui/react/toggle';
+import { ToggleGroup } from '@base-ui/react/toggle-group';
+import { Toolbar as ToolbarPrimitive } from '@base-ui/react/toolbar';
 import { type VariantProps, cva } from 'class-variance-authority';
 import { ChevronDown } from 'lucide-react';
 
@@ -34,9 +36,9 @@ export function Toolbar({
 export function ToolbarToggleGroup({
   className,
   ...props
-}: React.ComponentProps<typeof ToolbarPrimitive.ToolbarToggleGroup>) {
+}: React.ComponentProps<typeof ToggleGroup>) {
   return (
-    <ToolbarPrimitive.ToolbarToggleGroup
+    <ToggleGroup
       className={cn('flex items-center', className)}
       {...props}
     />
@@ -69,7 +71,7 @@ export function ToolbarSeparator({
 
 // From toggleVariants
 const toolbarButtonVariants = cva(
-  "inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium text-sm outline-none transition-[color,box-shadow] hover:bg-muted hover:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-checked:bg-accent aria-checked:text-accent-foreground aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  "inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium text-sm outline-none transition-[color,box-shadow] hover:bg-muted hover:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-pressed:bg-accent aria-pressed:text-accent-foreground data-pressed:bg-accent data-pressed:text-accent-foreground aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {
     defaultVariants: {
       size: 'default',
@@ -107,7 +109,7 @@ const dropdownArrowVariants = cva(
       },
       variant: {
         default:
-          'bg-transparent hover:bg-muted hover:text-muted-foreground aria-checked:bg-accent aria-checked:text-accent-foreground',
+          'bg-transparent hover:bg-muted hover:text-muted-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground data-pressed:bg-accent data-pressed:text-accent-foreground',
         outline:
           'border border-input border-l-0 bg-transparent hover:bg-accent hover:text-accent-foreground',
       },
@@ -119,8 +121,8 @@ type ToolbarButtonProps = {
   isDropdown?: boolean;
   pressed?: boolean;
 } & Omit<
-  React.ComponentPropsWithoutRef<typeof ToolbarToggleItem>,
-  'asChild' | 'value'
+  React.ComponentPropsWithoutRef<typeof ToolbarPrimitive.Button>,
+  'value'
 > &
   VariantProps<typeof toolbarButtonVariants>;
 
@@ -134,36 +136,34 @@ export const ToolbarButton = withTooltip(function ToolbarButtonContent({
   ...props
 }: ToolbarButtonProps) {
   return typeof pressed === 'boolean' ? (
-    <ToolbarToggleGroup disabled={props.disabled} value="single" type="single">
-      <ToolbarToggleItem
-        className={cn(
-          toolbarButtonVariants({
-            size,
-            variant,
-          }),
-          isDropdown && 'justify-between gap-1 pr-1',
-          className
-        )}
-        value={pressed ? 'single' : ''}
-        {...props}
-      >
-        {isDropdown ? (
-          <>
-            <div className="flex flex-1 items-center gap-2 whitespace-nowrap">
-              {children}
-            </div>
-            <div>
-              <ChevronDown
-                className="size-3.5 text-muted-foreground"
-                data-icon
-              />
-            </div>
-          </>
-        ) : (
-          children
-        )}
-      </ToolbarToggleItem>
-    </ToolbarToggleGroup>
+    <ToolbarPrimitive.Button
+      render={<Toggle pressed={pressed} />}
+      className={cn(
+        toolbarButtonVariants({
+          size,
+          variant,
+        }),
+        isDropdown && 'justify-between gap-1 pr-1',
+        className
+      )}
+      {...props}
+    >
+      {isDropdown ? (
+        <>
+          <div className="flex flex-1 items-center gap-2 whitespace-nowrap">
+            {children}
+          </div>
+          <div>
+            <ChevronDown
+              className="size-3.5 text-muted-foreground"
+              data-icon
+            />
+          </div>
+        </>
+      ) : (
+        children
+      )}
+    </ToolbarPrimitive.Button>
   ) : (
     <ToolbarPrimitive.Button
       className={cn(
@@ -193,10 +193,7 @@ export function ToolbarSplitButton({
   );
 }
 
-type ToolbarSplitButtonPrimaryProps = Omit<
-  React.ComponentPropsWithoutRef<typeof ToolbarToggleItem>,
-  'value'
-> &
+type ToolbarSplitButtonPrimaryProps = React.ComponentPropsWithoutRef<'span'> &
   VariantProps<typeof toolbarButtonVariants>;
 
 export function ToolbarSplitButtonPrimary({
@@ -214,7 +211,7 @@ export function ToolbarSplitButtonPrimary({
           variant,
         }),
         'rounded-r-none',
-        'group-data-[pressed=true]:bg-accent group-data-[pressed=true]:text-accent-foreground',
+        'group-data-pressed:bg-accent group-data-pressed:text-accent-foreground',
         className
       )}
       {...props}
@@ -245,7 +242,7 @@ export function ToolbarSplitButtonSecondary({
           size,
           variant,
         }),
-        'group-data-[pressed=true]:bg-accent group-data-[pressed=true]:text-accent-foreground',
+        'group-data-pressed:bg-accent group-data-pressed:text-accent-foreground',
         className
       )}
       onClick={handleClick}
@@ -262,12 +259,12 @@ export function ToolbarToggleItem({
   size = 'sm',
   variant,
   ...props
-}: React.ComponentProps<typeof ToolbarPrimitive.ToggleItem> &
+}: React.ComponentProps<typeof Toggle> &
   VariantProps<typeof toolbarButtonVariants>) {
   return (
-    <ToolbarPrimitive.ToggleItem
+    <ToolbarPrimitive.Button
+      render={<Toggle {...props} />}
       className={cn(toolbarButtonVariants({ size, variant }), className)}
-      {...props}
     />
   );
 }

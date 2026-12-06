@@ -1,7 +1,7 @@
 "use client";
 
 import { ImageIcon, Trash2Icon, UploadIcon } from "lucide-react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { BlogThumbnail } from "@/components/blog/BlogThumbnail";
 import { useUploadFile } from "@/components/hooks/use-upload-file";
 import { AspectRatio } from "@/components/ui/aspect-ratio";
@@ -29,8 +29,13 @@ export function ThumbnailUploader({
   disabled = false,
 }: ThumbnailUploaderProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const [dimensions, setDimensions] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
   const { isUploading, progress, uploadFile } = useUploadFile({
     onUploadComplete: (file) => {
+      setDimensions(null);
       onChange(file.url);
     },
   });
@@ -67,31 +72,40 @@ export function ThumbnailUploader({
               src={value}
               alt="Blog thumbnail preview"
               unoptimized
+              onImageLoad={setDimensions}
             />
           </AspectRatio>
-          <CardFooter className="justify-end gap-2 border-t bg-background/95 p-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={disabled || isUploading}
-              onClick={() => inputRef.current?.click()}>
-              {isUploading ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <UploadIcon data-icon="inline-start" />
-              )}
-              {isUploading ? `Uploading ${progress}%` : "Replace"}
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              disabled={disabled || isUploading}
-              onClick={() => onChange(null)}>
-              <Trash2Icon data-icon="inline-start" />
-              Remove
-            </Button>
+          <CardFooter className="justify-between gap-2 border-t bg-background/95 px-2.5 py-2 [.border-t]:pt-2">
+            <span className="text-muted-foreground text-xs tabular-nums">
+              {dimensions ? `${dimensions.width} × ${dimensions.height}` : ""}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={disabled || isUploading}
+                onClick={() => inputRef.current?.click()}>
+                {isUploading ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <UploadIcon data-icon="inline-start" />
+                )}
+                {isUploading ? `Uploading ${progress}%` : "Replace"}
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={disabled || isUploading}
+                onClick={() => {
+                  setDimensions(null);
+                  onChange(null);
+                }}>
+                <Trash2Icon data-icon="inline-start" />
+                Remove
+              </Button>
+            </div>
           </CardFooter>
         </Card>
       ) : (
