@@ -6,8 +6,10 @@ import { SpeedInsights } from "@vercel/speed-insights/next";
 import DoodleBackground from "@/components/DoodleBackground";
 import Footer from "@/components/Footer";
 import HeaderWrapper from "@/components/HeaderWrapper";
+import { JsonLd } from "@/components/JsonLd";
 import { Toaster } from "@/components/ui/sonner";
 import { getDoodleImages } from "@/lib/getDoodles";
+import { buildSiteJsonLd, getSiteBaseUrl } from "@/lib/utils";
 import Providers from "@/providers/ProgressBarProvider";
 
 const robotoMono = Roboto_Mono({
@@ -17,7 +19,7 @@ const robotoMono = Roboto_Mono({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.BETTER_AUTH_URL ?? "http://localhost:3000"),
+  metadataBase: new URL(getSiteBaseUrl()),
   title: "HackKU27",
   description:
     "The Official Website for HackKU 2027. Join us for a weekend of innovation, coding, and creativity at the University of Kansas!",
@@ -35,6 +37,7 @@ export default async function RootLayout({
     <html lang="en" suppressHydrationWarning className={robotoMono.className}>
       <head>
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <JsonLd data={buildSiteJsonLd()} />
       </head>
       <body className="antialiased min-h-screen flex flex-col">
         <Providers>

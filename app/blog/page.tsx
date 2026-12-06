@@ -2,6 +2,7 @@ import { NewspaperIcon } from "lucide-react";
 import type { Metadata } from "next";
 import { cacheLife, cacheTag } from "next/cache";
 import { PaginatedBlogGrid } from "@/components/blog/PaginatedBlogGrid";
+import { JsonLd } from "@/components/JsonLd";
 import {
   Empty,
   EmptyDescription,
@@ -10,6 +11,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { db } from "@/lib/db";
+import { buildBlogIndexJsonLd } from "@/lib/utils";
 
 async function getPublishedBlogs() {
   "use cache";
@@ -50,6 +52,13 @@ export default async function BlogIndexPage() {
 
   return (
     <section className="container mx-auto max-w-6xl px-4 py-6 sm:py-10">
+      <JsonLd
+        data={buildBlogIndexJsonLd({
+          name: "HackKU Blog",
+          description:
+            "Announcements, engineering stories, and updates from the HackKU organizing team.",
+        })}
+      />
       <div className="mb-8 flex flex-col gap-2 sm:mb-10">
         <h1 className="font-bold text-3xl tracking-tight sm:text-4xl">
           HackKU Blog
