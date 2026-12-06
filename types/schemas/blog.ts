@@ -129,6 +129,9 @@ export interface InitialBlogEditorData {
   thumbnail: string | null;
   content: unknown[];
   published: boolean;
+  authorName?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface PublicBlogCardItem {

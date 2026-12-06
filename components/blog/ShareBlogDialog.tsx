@@ -192,7 +192,6 @@ export function ShareBlogDialog({
           type="button"
           variant="outline"
           size="sm"
-          className="h-7 text-sm"
           onClick={() => setOpen(true)}>
           <Share2Icon data-icon="inline-start" />
           Share

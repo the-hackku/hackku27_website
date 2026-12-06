@@ -2,9 +2,13 @@
 
 import {
   ArrowLeftIcon,
+  CheckIcon,
+  CircleDotIcon,
   ExternalLinkIcon,
+  EyeIcon,
   FilePenLineIcon,
   GlobeIcon,
+  PencilIcon,
   SaveIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -14,6 +18,7 @@ import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { saveBlogPost } from "@/app/actions/blog";
 import { ThumbnailUploader } from "@/components/admin/blog/ThumbnailUploader";
+import { BlogPostView } from "@/components/blog/BlogPostView";
 import { ShareBlogDialog } from "@/components/blog/ShareBlogDialog";
 import { PlateEditor } from "@/components/editor/plate-editor";
 import { Badge } from "@/components/ui/badge";
@@ -48,11 +53,13 @@ const DEFAULT_BLOG_VALUE: Value = normalizeStaticValue([
 
 interface BlogEditorWorkspaceProps {
   initialBlog?: InitialBlogEditorData | null;
+  currentAuthorName?: string;
   canSave: boolean;
 }
 
 export function BlogEditorWorkspace({
   initialBlog,
+  currentAuthorName = "HackKU Organizing Team",
   canSave,
 }: BlogEditorWorkspaceProps) {
   const router = useRouter();
@@ -80,6 +87,7 @@ export function BlogEditorWorkspace({
     JSON.stringify(contentRef.current),
   );
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [isPreview, setIsPreview] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   useEffect(() => {
@@ -163,6 +171,17 @@ export function BlogEditorWorkspace({
               Draft
             </Badge>
           )}
+          {hasUnsavedChanges || !blogId ? (
+            <Badge variant="outline">
+              <CircleDotIcon data-icon="inline-start" />
+              Unsaved
+            </Badge>
+          ) : (
+            <Badge variant="secondary">
+              <CheckIcon data-icon="inline-start" />
+              Saved
+            </Badge>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -188,6 +207,25 @@ export function BlogEditorWorkspace({
 
           <Button
             type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setIsPreview((prev) => !prev)}>
+            {isPreview ? (
+              <>
+                <PencilIcon data-icon="inline-start" />
+                Edit
+              </>
+            ) : (
+              <>
+                <EyeIcon data-icon="inline-start" />
+                Preview
+              </>
+            )}
+          </Button>
+
+          <Button
+            type="button"
+            size="sm"
             disabled={!canSave || isPending}
             onClick={handleSave}>
             {isPending ? (
@@ -200,102 +238,120 @@ export function BlogEditorWorkspace({
         </div>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Post Details</CardTitle>
-          <CardDescription>
-            Configure the title, summary, cover thumbnail, and visibility for
-            this post.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-            <FieldGroup>
-              <Field>
-                <FieldLabel htmlFor={titleId}>Title</FieldLabel>
-                <Input
-                  id={titleId}
-                  value={title}
-                  onChange={(e) => {
-                    setTitle(e.target.value);
-                    setHasUnsavedChanges(true);
-                  }}
-                  maxLength={200}
-                  disabled={!canSave || isPending}
-                  placeholder="HackKU 2027 Registration Is Open!"
-                />
-                <FieldDescription>
-                  Public URL:{" "}
-                  <code className="rounded bg-muted px-1 py-0.5 text-xs">
-                    /blog/{previewSlug}
-                  </code>
-                </FieldDescription>
-              </Field>
+      {isPreview ? (
+        <BlogPostView
+          isPreview
+          post={{
+            slug: previewSlug,
+            title: title.trim() || "Untitled Post",
+            description: description.trim(),
+            thumbnail,
+            content: contentRef.current,
+            authorName: initialBlog?.authorName ?? currentAuthorName,
+            createdAt: initialBlog?.createdAt ?? new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          }}
+        />
+      ) : (
+        <>
+          <Card>
+            <CardHeader>
+              <CardTitle>Post Details</CardTitle>
+              <CardDescription>
+                Configure the title, summary, cover thumbnail, and visibility
+                for this post.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+                <FieldGroup>
+                  <Field>
+                    <FieldLabel htmlFor={titleId}>Title</FieldLabel>
+                    <Input
+                      id={titleId}
+                      value={title}
+                      onChange={(e) => {
+                        setTitle(e.target.value);
+                        setHasUnsavedChanges(true);
+                      }}
+                      maxLength={200}
+                      disabled={!canSave || isPending}
+                      placeholder="HackKU 2027 Registration Is Open!"
+                    />
+                    <FieldDescription>
+                      Public URL:{" "}
+                      <code className="rounded bg-muted px-1 py-0.5 text-xs">
+                        /blog/{previewSlug}
+                      </code>
+                    </FieldDescription>
+                  </Field>
 
-              <Field>
-                <FieldLabel htmlFor={descriptionId}>Description</FieldLabel>
-                <Textarea
-                  id={descriptionId}
-                  value={description}
-                  onChange={(e) => {
-                    setDescription(e.target.value);
-                    setHasUnsavedChanges(true);
-                  }}
-                  rows={3}
-                  maxLength={1000}
-                  disabled={!canSave || isPending}
-                  placeholder="A concise summary displayed on the public blog grid..."
-                />
-              </Field>
+                  <Field>
+                    <FieldLabel htmlFor={descriptionId}>Description</FieldLabel>
+                    <Textarea
+                      id={descriptionId}
+                      value={description}
+                      onChange={(e) => {
+                        setDescription(e.target.value);
+                        setHasUnsavedChanges(true);
+                      }}
+                      rows={3}
+                      maxLength={1000}
+                      disabled={!canSave || isPending}
+                      placeholder="A concise summary displayed on the public blog grid..."
+                    />
+                  </Field>
 
-              <Field orientation="horizontal">
-                <Switch
-                  id={publishedId}
-                  checked={published}
-                  onCheckedChange={(checked) => {
-                    setPublished(checked);
-                    setHasUnsavedChanges(true);
-                  }}
-                  disabled={!canSave || isPending}
-                />
-                <FieldContent>
-                  <FieldLabel htmlFor={publishedId}>Published</FieldLabel>
-                  <FieldDescription>
-                    When enabled, this post is visible on the public blog after
-                    saving.
-                  </FieldDescription>
-                </FieldContent>
-              </Field>
-            </FieldGroup>
+                  <Field orientation="horizontal">
+                    <Switch
+                      id={publishedId}
+                      checked={published}
+                      onCheckedChange={(checked) => {
+                        setPublished(checked);
+                        setHasUnsavedChanges(true);
+                      }}
+                      disabled={!canSave || isPending}
+                    />
+                    <FieldContent>
+                      <FieldLabel htmlFor={publishedId}>Published</FieldLabel>
+                      <FieldDescription>
+                        When enabled, this post is visible on the public blog
+                        after saving.
+                      </FieldDescription>
+                    </FieldContent>
+                  </Field>
+                </FieldGroup>
 
-            <Field>
-              <FieldLabel>Thumbnail</FieldLabel>
-              <ThumbnailUploader
-                value={thumbnail}
-                onChange={(url) => {
-                  setThumbnail(url);
-                  setHasUnsavedChanges(true);
-                }}
-                disabled={!canSave || isPending}
-              />
-            </Field>
-          </div>
-        </CardContent>
-      </Card>
+                <Field>
+                  <FieldLabel>Thumbnail</FieldLabel>
+                  <ThumbnailUploader
+                    value={thumbnail}
+                    onChange={(url) => {
+                      setThumbnail(url);
+                      setHasUnsavedChanges(true);
+                    }}
+                    disabled={!canSave || isPending}
+                  />
+                </Field>
+              </div>
+            </CardContent>
+          </Card>
 
-      <PlateEditor
-        initialValue={contentRef.current}
-        readOnly={!canSave}
-        onChange={(value) => {
-          contentRef.current = value;
-          if (
-            !hasUnsavedChanges &&
-            JSON.stringify(value) !== lastSavedContentJsonRef.current
-          ) {
-            setHasUnsavedChanges(true);
-          }
-        }}
-      />
+          <PlateEditor
+            initialValue={contentRef.current}
+            readOnly={!canSave}
+            onChange={(value) => {
+              contentRef.current = value;
+              if (
+                !hasUnsavedChanges &&
+                JSON.stringify(value) !== lastSavedContentJsonRef.current
+              ) {
+                setHasUnsavedChanges(true);
+              }
+            }}
+          />
+        </>
+      )}
     </div>
   );
 }

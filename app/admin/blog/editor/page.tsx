@@ -38,6 +38,15 @@ async function AdminBlogEditorContent({
         thumbnail: true,
         content: true,
         published: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+      with: {
+        author: {
+          columns: {
+            name: true,
+          },
+        },
       },
     });
 
@@ -53,6 +62,9 @@ async function AdminBlogEditorContent({
       thumbnail: post.thumbnail,
       content: Array.isArray(post.content) ? post.content : [],
       published: post.published,
+      authorName: post.author?.name ?? "HackKU Organizing Team",
+      createdAt: post.createdAt.toISOString(),
+      updatedAt: post.updatedAt.toISOString(),
     };
 
     return <BlogEditorWorkspace initialBlog={initialBlog} canSave />;
@@ -60,7 +72,20 @@ async function AdminBlogEditorContent({
 
   await hasPermissions(session, { blog_posts: ["create"] });
 
-  return <BlogEditorWorkspace initialBlog={null} canSave />;
+  const currentUser = session
+    ? await db.query.user.findFirst({
+        where: { id: session.session.userId },
+        columns: { name: true },
+      })
+    : null;
+
+  return (
+    <BlogEditorWorkspace
+      initialBlog={null}
+      currentAuthorName={currentUser?.name ?? "HackKU Organizing Team"}
+      canSave
+    />
+  );
 }
 
 function AdminBlogEditorSkeleton() {
