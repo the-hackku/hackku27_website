@@ -25,6 +25,7 @@ import {
   user as userTable,
   verification as verificationTable,
 } from "@/db/schema";
+import { devSeedLogin } from "@/lib/auth/dev-seed-login";
 import { ac, roles } from "@/lib/auth/permissions";
 import { db } from "@/lib/db";
 import { resend } from "@/lib/resend";
@@ -198,7 +199,7 @@ export const auth = betterAuth({
       const typedUser = user as typeof user & {
         isRegistered: boolean;
         twoFactorEnabled: boolean;
-        role: "HACKER" | "MENTOR" | "JUDGE" | "SPONSOR" | "VOLUNTEER" | "ADMIN";
+        role: "hacker" | "mentor" | "judge" | "sponsor" | "volunteer" | "admin";
       };
       return {
         session: {
@@ -227,6 +228,7 @@ export const auth = betterAuth({
     organization({
       allowUserToCreateOrganization: true,
     }),
+    ...(process.env.NODE_ENV === "development" ? [devSeedLogin()] : []),
   ],
   onAPIError: {
     errorURL: "/auth-error",
@@ -271,7 +273,7 @@ export async function hasPermissions(
   if (!session) {
     unauthorized();
   }
-  if (session.session.role === "ADMIN" && !session.session.twoFactorEnabled) {
+  if (session.session.role === "admin" && !session.session.twoFactorEnabled) {
     throw new Error("Two-factor authentication is required for admin users");
   }
   const data = await auth.api.userHasPermission({

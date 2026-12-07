@@ -4,10 +4,10 @@ This document explains how HackKU judging works: first as a high-level overview 
 
 | Concern | Source of truth |
 | :--- | :--- |
-| Judge-facing actions (lock, visit, absent, submit) | [`app/actions/judging/judge.ts`](../app/actions/judging/judge.ts) |
-| Admin actions | [`app/actions/judging/admin.ts`](../app/actions/judging/admin.ts) (empty) |
-| Tables | [`db/schema.ts`](../db/schema.ts): `judgeInfo`, `challenge`, `project`, `projectVisit`, `judgePodium` |
-| Lock lease length | `judgeLockDuration` in [`constants.ts`](../constants.ts) |
+| Judge-facing actions (check-in, lock, visit, flag, submit, podium, finals, sponsor winner) | [`app/actions/judging/judge.ts`](../app/actions/judging/judge.ts), [`nextProject.ts`](../app/actions/judging/nextProject.ts), [`podium.ts`](../app/actions/judging/podium.ts), [`finals.ts`](../app/actions/judging/finals.ts) |
+| Admin actions | [`app/actions/judging/admin/`](../app/actions/judging/admin/) (`dashboard.ts`, `lifecycle.ts`, `judges.ts`, `projects.ts`, `challenges.ts`, `panels.ts`, `analysis.ts`, `rehearsal.ts`) |
+| Tables | [`db/schema.ts`](../db/schema.ts): `judgingConfig`, `judgeInfo`, `challenge`, `project`, `projectVisit`, `projectFlag`, `judgePodium`, `judgingResult`, `auditLog` |
+| Timers | `judgeLockDuration` (10 min) and `pitchCountdownDuration` (5 min) in [`constants.ts`](../constants.ts) |
 | Permissions | `judging` resource in [`lib/auth/permissions.ts`](../lib/auth/permissions.ts); see [auth.md](./auth.md) |
 
 
@@ -38,35 +38,42 @@ The software never picks a winner on its own. Its goal is that **the true winner
 | **Podium** | A judge's personal Top 4 among the projects they visited. |
 | **Finalist** | A project advanced to Phase 3. |
 
-## Timeline
+## Timeline & Lifecycle
+
+The system tracks six explicit lifecycle phases in `judgingConfig.phase` (`NOT_STARTED`, `CHECK_IN`, `MAIN_EXPO`, `PODIUM`, `FINALS`, `ENDED`), plus a global `isPaused` toggle for active phases. Organizers can also reopen `FINALS` from `ENDED` if needed.
 
 ```mermaid
 flowchart LR
-    P1["Phase 1<br/>Main Expo<br/>100 min"] --> P2["Phase 2<br/>Top-4 Podium<br/>5 min"]
-    P2 --> P3["Phase 3<br/>Finals<br/>30 min"]
-    P3 --> P4["Phase 4<br/>Wrap-Up<br/>10 min"]
+    P0["Check-In<br/>(CHECK_IN)"] --> P1["Phase 1<br/>Main Expo<br/>(MAIN_EXPO, 100 min)"]
+    P1 --> P2["Phase 2<br/>Top-4 Podium<br/>(PODIUM, 5 min)"]
+    P2 --> P3["Phase 3<br/>Finals<br/>(FINALS, 40 min)"]
+    P3 --> P4["Phase 4<br/>Wrap-Up<br/>(ENDED, 10 min)"]
 ```
 
 | Phase | Duration | Participants | What happens |
 | :--- | :--- | :--- | :--- |
-| **1. Main Expo** | 100 min | Track judges, sponsors | Judges are routed table to table (about 5 min pitch plus 1 min walk) and compare each project to the one before. Sponsors visit their challenge entrants through the table locking but with no scoring. |
-| **2. Top-4 Podium** | 5 min | Track judges | Each judge drags their 4 favorite visited projects onto a podium. The system computes the shortlists. |
-| **3. Finals** | 40 min | Track panels, challenge panels | A fresh 3-person panel per room visits that room's 4 to 5 finalists and picks 1st to 3rd. Separate challenge panels visit the finalists for each Hackathon Challenge (4 finalists, or 6 for challenges with 25+ total entries). |
-| **4. Wrap-Up** | 10 min | Organizers | Confirm winners, resolve disqualification flags, finalize ceremony slides. |
+| **0. Check-In (`CHECK_IN`)** | Pre-expo | Judges, organizers | Judges check in via `/judging`. Self check-in requires a US IP (`x-vercel-ip-country` header, bypassed in local dev and Rehearsal Mode); non-US or late arrivals require manual organizer check-in. Self check-in closes once `MAIN_EXPO` begins. |
+| **1. Main Expo (`MAIN_EXPO`)** | 100 min | Track judges, sponsors | Judges are routed table to table (about 5 min pitch plus 1 min walk) and compare each project to the one before. Sponsors visit their challenge entrants through the table locking with no scoring. |
+| **2. Top-4 Podium (`PODIUM`)** | 5 min | Track judges | Each judge drags their 4 favorite visited projects onto a podium (with their private notes visible on each card) and locks in their rankings. The system computes the shortlists. |
+| **3. Finals (`FINALS`)** | 40 min | Track panels, challenge panels | A fresh panel per room visits that room's 4 to 5 finalists and picks 1st to 3rd. Separate challenge panels visit the finalists for each Hackathon Challenge (4 finalists, or 6 for challenges with 25+ total entries). |
+| **4. Wrap-Up (`ENDED`)** | 10 min | Organizers | Confirm winners, resolve flags and disqualifications, finalize ceremony slides. Ending judging requires typing `"end judging"` to prevent accidental lockouts. |
 
 ## What Each Participant Sees
 
 **Track judges**
 
-1. Tap to receive a table. Only that table is locked to them.
-2. After the pitch, starting from their second table, tap one of four buttons: **Much Worse**, **Slightly Worse**, **Slightly Better**, **Much Better** compared with the table they just left. A one-line private note is optional.
-3. If the team entered a Hackathon Challenge, answer two quick factual toggles (see [Challenge Rubric](#challenge-rubric)).
-4. Tap **Done**. The next table is assigned.
-5. When the expo ends, drag a Top 4 onto the podium.
+1. During `CHECK_IN`, tap to check in and confirm readiness.
+2. During `MAIN_EXPO`, tap to receive a table. Only that table is locked to them. An optional **5-minute pitch countdown timer** (`pitchCountdownDuration`) vibrates their device (when supported) when time is up.
+3. If an issue arises at the table, tap **Flag Project** to report `ABSENT`, `TABLE_OCCUPIED`, `CHALLENGE_MISMATCH`, `INAPPROPRIATE`, or `SUSPECTED_CHEATING` with an optional note.
+4. After the pitch, starting from their second table, tap one of four buttons: **Much Worse**, **Slightly Worse**, **Slightly Better**, **Much Better** compared with the table they just left. A one-line private note is optional.
+5. If the team entered a Hackathon Challenge, answer two quick factual toggles (see [Challenge Rubric](#challenge-rubric)).
+6. Tap **Done**. The next table is assigned.
+7. During `PODIUM`, drag a Top 4 onto the podium (reviewing their own private notes on each project card) and confirm submission.
+8. During `FINALS`, judges assigned to a Finals panel get the interactive **Finals Panel Workspace** (panel leaders route the panel table-to-table and submit final winners after visiting every finalist; non-leader members see a live read-only sync of their panel's table and progress); all other judges see a Thank You screen with their submitted Top-4 rankings.
 
-**Sponsors** see only the teams that entered their challenge and a single **Next Project** button. There is nothing to score.
+**Sponsors** see only the teams that entered their challenge and a single **Next Project** button during `MAIN_EXPO` (no scoring). During `PODIUM` and `FINALS`, assigned sponsor judges can select and update their challenge's 1st place winner anytime before judging ends (`ENDED`).
 
-**Organizers** get an admin dashboard that warns before the expo if a challenge has too many entrants for its sponsor representatives, resolves absent teams, and handles the Phase 4 checks.
+**Organizers** get an auto-refreshing admin dashboard (30s interval) to manage lifecycle phases, check capacity warnings, check judges in/out or edit assignments (individually or in batches), assign/edit table locations, prioritize under-visited projects, review and clear project flags or disqualify projects, manage Finals panels, inspect audit logs, and run a full **Demo / Rehearsal Mode** before the event.
 
 ## Fairness Guarantees
 
@@ -75,11 +82,11 @@ flowchart LR
 | A harsh or generous judge skews scores | Judges give **relative** judgments between two tables, so a judge's personal baseline cancels out; a global order-drift term ($\beta_0$) removes recency bias, and per-judge reliability weights ($\gamma_j \in [0, 1]$) downweight noisy or inverted judges. |
 | One room is judged more generously than the other | Rankings are computed **within each room only**. Cross-room comparison is done by humans in the finals. |
 | Challenge scores tie at 5.0 | Challenges use a 4-level (0–3) **factual rubric** instead of a 1 to 5 star scale, adjusted for judge leniency via room-pooled BLUP. |
-| Two judges stand at the same table | Table locks. |
-| A team is never seen | A 3-view minimum floor (first priority), followed by a 35-minute post-minimum anti-starvation rule. |
-| An absent team stalls the room | Two independent absent reports pause routing to that table. |
+| Two judges stand at the same table | Atomic conditional table locks. |
+| A team is never seen | A 3-view minimum floor (Tier 1), followed by a 35-minute post-minimum anti-starvation rule (Tier 0), plus organizer project prioritization. |
+| An absent or occupied table stalls a judge | Flagging `ABSENT`, `TABLE_OCCUPIED`, or `INAPPROPRIATE` immediately skips the table and releases the lock while logging a flag for organizers to investigate. |
 | A judge compared two great projects only indirectly | The Top-4 podium links non-adjacent tables. |
-| A tech-less entry wins a tech challenge | Two judges flagging an entry triggers an organizer check. |
+| Suspected cheating or a project not fitting a challenge | Flagging `SUSPECTED_CHEATING` or `CHALLENGE_MISMATCH` alerts organizers with the judge's reason without skipping the project, so the judge can still finish evaluating. |
 
 ---
 
@@ -97,9 +104,10 @@ stateDiagram-v2
     Free --> Locked: acquire (judge assigned)
     Locked --> Free: Done tapped
     Locked --> Free: lease expires (10 min)
-    Locked --> Free: absent report recorded
-    Free --> Paused: 2nd distinct absent report
-    Paused --> Free: organizer clears absent flag
+    Locked --> Free: skipping flag (ABSENT / TABLE_OCCUPIED / INAPPROPRIATE)
+    Locked --> Locked: non-skipping flag (SUSPECTED_CHEATING / CHALLENGE_MISMATCH)
+    Free --> Disqualified: organizer disqualifies project
+    Disqualified --> Free: organizer restores project
 ```
 
 The lease (`judgeLockDuration`, currently 10 minutes) is roughly twice the expected 5-minute pitch, so a judge who forgets to tap **Done** does not strand a table for the rest of the expo.
@@ -126,7 +134,7 @@ A judge's **previous project** is their most recent `COMPLETED` visit. It must b
 
 ### Choosing the Next Table
 
-Let `E_j` be judge *j*'s **eligible set**: projects in the judge's track that are not absent, not currently locked, and not yet visited by *j*. For project *p* at time *t*:
+Let `E_j` be judge *j*'s **eligible set**: projects in the judge's track matching the current mode (`isDemo = judgingConfig.isRehearsal`) that are not absent, not disqualified, not currently locked, and not yet visited by *j*. For project *p* at time *t*:
 
 * $v_p$ = number of completed visits.
 * $w_p = t - \text{last visit time}$ (measured from expo start if never visited).
@@ -135,20 +143,24 @@ The router picks the next table by strict priority:
 
 ```mermaid
 flowchart TD
-    A["Judge taps Next"] --> B{"Any eligible project with<br/>fewer than 3 views?"}
+    A["Judge taps Next"] --> P{"Any eligible prioritized<br/>project?"}
+    P -- yes --> P1["Priority Tier: pick smallest v_p,<br/>ties broken randomly"]
+    P -- no --> B{"Any eligible project with<br/>fewer than 3 views?"}
     B -- yes --> B1["Tier 1: pick smallest v_p,<br/>ties by largest w_p then score"]
     B -- no --> C{"Any eligible project with<br/>v_p >= 3 and wait >= 35 min?"}
     C -- yes --> C1["Tier 0: pick largest w_p"]
     C -- no --> D["Tier 2: pick highest value score"]
-    B1 --> E["Atomic lock acquire"]
+    P1 --> E["Atomic lock acquire<br/>(+ decrement priority quota)"]
+    B1 --> E
     C1 --> E
     D --> E
     E -- "lost the race" --> A
     E -- won --> F["Visit created: BUSY"]
 ```
 
-1. **Tier 1, minimum views (first priority):** every eligible project gets at least 3 views before anti-starvation or contender steering runs. Pick the smallest $v_p$, tie-breaking by largest $w_p$, then by Tier 2 value score.
-2. **Tier 0, post-minimum anti-starvation (second priority):** once all eligible projects have $v_p \ge 3$, any eligible team that has waited 35 minutes or more since its last visit goes next, longest wait first. Putting anti-starvation *after* the 3-view floor at 35 minutes keeps max wait times bounded (~43 min) while letting Tier 2 handle ~75–83% of all post-minimum visits.
+0. **Priority Tier (organizer override):** organizers can mark any project as prioritized (`isPrioritized = true`), either **permanently** (`priorityVisitsRemaining = null`) or for a **fixed visit budget** (`priorityVisitsRemaining = k`). Eligible prioritized projects are routed before all standard tiers, ordered by fewest completed visits first (with random tie-breaking so multiple prioritized projects distribute evenly across judges). When a visit-limited prioritized project is locked, `priorityVisitsRemaining` is atomically decremented in SQL; when it hits `0`, `isPrioritized` is cleared automatically.
+1. **Tier 1, minimum views (first standard priority):** every eligible project gets at least 3 views before anti-starvation or contender steering runs. Pick the smallest $v_p$, tie-breaking by largest $w_p$, then by Tier 2 value score.
+2. **Tier 0, post-minimum anti-starvation (second standard priority):** once all eligible projects have $v_p \ge 3$, any eligible team that has waited 35 minutes or more since its last visit goes next, longest wait first. Putting anti-starvation *after* the 3-view floor at 35 minutes keeps max wait times bounded (~43 min) while letting Tier 2 handle ~75–83% of all post-minimum visits.
 3. **Tier 2, information value:** once the floor and anti-starvation checks are clear, send judges where an extra comparison teaches the model the most.
 
 If the best candidate is taken by another judge between selection and lock, the router falls through to the next candidate. If the eligible set is empty (everything locked), the judge sees a short wait state and the router retries. No new assignments are made after $t_{\text{end}} - 6$ minutes, so every visit finishes before the expo closes.
@@ -176,13 +188,20 @@ Because the model is refit periodically (about once a minute is plenty; $\hat\ph
 
 A chain of comparisons only ranks two projects relative to each other if there is a path of comparisons between them. The comparison graph (projects as nodes, comparisons as edges) must be **connected within each room**. The 3-view floor makes this very likely, and the router can verify it with a union-find structure. If the graph is split into components, prefer candidates that bridge two components before using Tier 2.
 
-### Absent Teams
+### Project Flags & Absent Teams
 
-* A judge who arrives at an empty table taps **Absent**. The visit becomes `ABSENT`, the lock is released, and the visit does **not** count as a view.
-* The project is paused (`isAbsent = true`) only after **two distinct judges** report it. One report is weak evidence: a judge may simply be at the wrong table.
-* Organizers can clear the flag if the team returns.
+While locked to a table during `MAIN_EXPO`, a judge can submit a flag (`projectFlag`) with an optional reason. Flags are divided into **skipping** and **non-skipping** types:
 
-If a single judge is wrong about 10% of the time and errors are independent, the chance that at least 2 of 3 visiting judges are wrong is $3(0.1)^2(0.9)+(0.1)^3 = 0.028$, so requiring two reports cuts false pauses by roughly a factor of three.
+| Flag Type | Skips Project? | Visit & Lock Behavior | Purpose |
+| :--- | :---: | :--- | :--- |
+| `ABSENT` | Yes | Marks the visit `ABSENT` (does not count as a view) and releases the table lock. | Team is not at their table. |
+| `TABLE_OCCUPIED` | Yes | Deletes the `BUSY` visit and releases the table lock. | Someone other than a judge/organizer is occupying the table; alerts organizers to investigate. |
+| `INAPPROPRIATE` | Yes | Deletes the `BUSY` visit and releases the table lock. | Project violates code of conduct / rules. |
+| `CHALLENGE_MISMATCH` | **No** | Keeps the `BUSY` visit and lock active so the judge can finish evaluating. | Project does not fit one or more of its entered challenges. |
+| `SUSPECTED_CHEATING` | **No** | Keeps the `BUSY` visit and lock active so the judge can finish evaluating. | Judge suspects pre-built work, plagiarism, or rule violations. |
+
+* Flagging a project **never** automatically pauses or disqualifies it. All flags surface immediately in the admin dashboard's Projects tab (with filter controls and per-project flag lists) so organizers can investigate, clear individual or all flags, or disqualify/restore the project.
+* In the flag dialog, the UI explicitly informs the judge whether the selected flag type will skip the project or keep them on the current project.
 
 ### Capacity
 
@@ -353,23 +372,36 @@ with $\lambda_u = 2.0$ and $\lambda_v = 1.0$, solved directly via Cholesky on th
 
 A team that entered several challenges is rated on each separately, so one visit can record several rubric answers.
 
-### Disqualification Flag
+### Challenge Fit & Disqualification
 
-If **two or more distinct judges** rate an entry's Integration as `0` (None / Superficial) for a challenge, the entry is flagged for an organizer check before prizes are announced. As with absent reports, requiring agreement filters out a single judge's misjudgment: with a 10% independent false-flag rate per judge, two or more flags from three judges happen only about 2.8% of the time by chance.
+If a judge believes a project does not legitimately fit one of its entered challenges, they report a `CHALLENGE_MISMATCH` flag (optionally specifying which challenge and why). Organizers review `CHALLENGE_MISMATCH` flags in the Projects tab and can remove a project from a specific challenge in the Challenges tab or disqualify the project altogether.
 
 ## Phase 3: Finals
 
+Finals is budgeted for **40 minutes** operationally (not enforced as a hard timer in code). All judging views remain strictly authenticated — there is no public/unauthenticated judging directory.
+
 ### Track Finals
 
-A panel of fresh evaluators (organizers or judges who have not seen these projects) visits the room's 4 to 5 finalists and decides 1st, 2nd, and 3rd. The panel moves as a unit and takes one lock per table.
+A panel of fresh evaluators (organizers or judges who have not seen these projects) visits the room's 4 to 5 finalists and selects **1st, 2nd, and 3rd place**. The panel moves as a unit and takes one lock per table (`projectVisit.type = "FINALS"`).
 
 ### Challenge Finals
 
-A small challenge panel visits the finalists for each Hackathon Challenge—4 finalists (2 per room) for challenges under 25 total entries, or 6 finalists (3 per room) for challenges with 25 or more total entries—and picks the winner. Sponsor Challenge winners are decided by the sponsor and are outside this system.
+A small challenge panel visits the finalists for each Hackathon Challenge—4 finalists (2 per room) for challenges under 25 total entries, or 6 finalists (3 per room) for challenges with 25 or more total entries—and selects the **1st place winner**.
+
+### Sponsor Challenge Winners
+
+Assigned sponsor judges select their **1st place winner** in-app during either the `PODIUM` or `FINALS` phase and may update their choice anytime before judging ends (`ENDED`).
+
+### Panelist Flow & Multi-Panel Handling
+
+* **Leader vs. Member:** The panel leader (`panelUserIds[0]`) controls table routing (**Next Finalist Table**, **Done & Release Table**, **Mark Absent**) and winner submission. Non-leader members see a live, auto-refreshing read-only view of the panel's current table, finalist checklist, and submitted winners.
+* **Required In-App Visits:** Winner selection is locked until the panel has visited every finalist in the app (marked `COMPLETED` or `ABSENT` via `projectVisit`). Once unlocked, the leader can submit and update placements anytime during `FINALS` until `ENDED`.
+* **Multi-Panel Judges:** Judges assigned to multiple panels get a **Panel Switcher** at the top of `/judging` showing each panel's role (`Leader` vs. `Member`) and live status, defaulting to the first panel they lead (or have actively locked). A leader of multiple panels cannot hold two active table locks simultaneously.
+* **Admin Multi-Panel Warning:** When an admin adds a judge who is already assigned to another panel, the UI alerts them that assigning a judge to multiple panels may slow down the rate at which finals can progress.
 
 ### Finals Scheduling
 
-A project can be a finalist for its track **and** several challenges, so panels compete for the same tables. Panels claim tables through the same lock router, picking the unlocked, unvisited finalist with the **most remaining demand** (the most other panels still needing it), which is the standard most-constrained-first heuristic for this kind of open-shop scheduling.
+A project can be a finalist for its track **and** several challenges, so panels compete for the same tables. Panels claim tables through the same lock router (`requestNextFinalsProject`), picking the unlocked, unvisited finalist with the **most remaining demand** (the most other panels still needing it), which is the standard most-constrained-first heuristic for this kind of open-shop scheduling.
 
 With visit time $\tau$ (5 minute pitch plus 1 minute walk gives $\tau = 6$), a panel $\pi$ needing tables $F_\pi$ and a table $t$ needed by $d_t$ panels, the finals cannot finish before
 
@@ -381,20 +413,61 @@ $$
 
 Organizers confirm each panel's result, resolve disqualification flags, and finalize slides. Admin tooling should show the track results, each challenge's results, and every flagged entry in one place.
 
+## Admin Operations & Rehearsal Mode
+
+### Admin Dashboard (`/admin/judging`)
+
+The admin dashboard fetches a single consistent snapshot via `getJudgingAdminDashboardData()` (running the WASM track/challenge solvers once per refresh) and auto-refreshes every **30 seconds** with a visible countdown timer (reset on manual refresh). It is organized into seven tabs:
+
+* **Overview & Lifecycle:** Phase controls (`NOT_STARTED` → `CHECK_IN` → `MAIN_EXPO` → `PODIUM` → `FINALS` → `ENDED`, plus Pause/Resume and Reopen Finals), room & sponsor capacity warnings, live visit/podium metrics, and Rehearsal Mode controls.
+* **Judges:** Checked-In and All Judges tables (defaulting to Not Checked In), Judge Details dialog (visit history, submitted podium, panel memberships, edit track/sponsor assignment, toggle presence, profile creation), and batch actions (**Check In**, **Check Out**, **Create Profile**).
+* **Projects:** Track and status/flag/priority filters, **Auto-Assign Tables** (assigns sequential table codes per track), Project Details dialog (edit table location, permanent or visit-limited prioritization, review/clear individual or all flags, disqualify/restore), and batch actions (**Disqualify**, **Clear All Flags**).
+* **Challenges:** Challenge management (creating new challenges locks once `CHECK_IN` starts) and Challenge Details dialog listing entered projects with confirmed removal.
+* **Results & Finalists:** Collapsible per-track rankings ($\hat\theta_p$, $q_p$, shortlist cutoff) and individually collapsible Hackathon Challenge BLUP rankings with size-adaptive finalist caps (Top 2 vs. Top 3 per room).
+* **Finals Panels:** One panel per track (`GENERAL`, `THEME`) and per Hackathon Challenge, with a Manage Members dialog and panel leader designation (`panelUserIds[0]`).
+* **Logs:** Live view of the generic `auditLog` table filtered to `"judging"` (or `"judging_rehearsal"` during Rehearsal Mode).
+
+### Demo / Rehearsal Mode
+
+Organizers can run an end-to-end dry run with judges before the live expo:
+
+* **Entry condition:** Can be started during `NOT_STARTED` or `CHECK_IN`, provided **zero comparisons** have been recorded yet (`projectVisit.rating IS NOT NULL`).
+* **Synthetic data & isolation:** Starting rehearsal seeds 32 synthetic `isDemo: true` projects (16 `GENERAL`, 16 `THEME`) with realistic names, table locations, and random entries across existing Hackathon Challenges (calibrated so some challenges cross the 25-entry Top-3 threshold while others stay below for Top-2). All judge routing, podiums, rankings, and admin views strictly filter by `project.isDemo === judgingConfig.isRehearsal` so real projects never appear during rehearsal and demo projects never appear during live judging.
+* **Rehearsal judges:** Anyone with `judging:participate` can join rehearsal. Admins can also add any registered user as a temporary rehearsal judge (`judgeInfo.isDemo = true`) without modifying their global `user.role`. Geolocation check-in restrictions are bypassed in Rehearsal Mode, and admins have a **Simulate Visit** tool to generate realistic visits on demand.
+* **Audit logs & clean reset:** When starting rehearsal, the organizer chooses whether to keep or discard `"judging_rehearsal"` audit logs after exiting (`judgingConfig.keepRehearsalLogs`). Exiting rehearsal requires typing `"reset rehearsal"` and atomically deletes all demo projects, demo visits, demo podiums, demo flags, demo judge profiles, and rehearsal panels, resets real judges' `isPresent` / `isPodiumLocked` state while preserving their track/sponsor assignments, and returns `judgingConfig` to `NOT_STARTED`.
+
 ---
 
 ## Data Model Reference
 
-### `judgeInfo`
+### `judgingConfig`
 
-One row per judge or sponsor representative (unique on `userId`).
+Singleton row (`id = "singleton"`) holding global judging state.
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
-| `userId` | `string` | Foreign key to `user`. |
+| `phase` | `JudgingPhase` | `NOT_STARTED`, `CHECK_IN`, `MAIN_EXPO`, `PODIUM`, `FINALS`, or `ENDED`. |
+| `isPaused` | `boolean` | Temporarily pauses judge actions during active phases. |
+| `isRehearsal` | `boolean` | Whether Demo / Rehearsal Mode is active. |
+| `keepRehearsalLogs` | `boolean` | Whether to retain `"judging_rehearsal"` audit logs after exiting rehearsal. |
+| `expoStartedAt` / `expoEndsAt` | `timestamp?` | Main Expo timing bounds. |
+
+### `judgeInfo`
+
+One row per judge, sponsor representative, or Finals panel (`userId` is unique for individual judges; panel rows have `isPanel = true`).
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `userId` | `string?` | Foreign key to `user` (null for panel rows). |
 | `track` | `EventTrack?` | `GENERAL` or `THEME`. Required for track judges. |
 | `sponsorAssignment` | `string?` | Foreign key to `challenge`. Set for sponsor representatives. |
-| `isPresent` | `boolean` | Whether the judge has checked in. Only present judges should be routed. |
+| `isPresent` | `boolean` | Whether the judge has checked in. Only present judges are routed. |
+| `isPodiumLocked` | `boolean` | Whether the judge has finalized their Phase 2 podium. |
+| `isDemo` | `boolean` | `true` for temporary rehearsal-only judge profiles (deleted on rehearsal exit). |
+| `isPanel` | `boolean` | `true` for Finals panel records. |
+| `panelType` | `EventTrack?` | Track for track-finals panels (`null` for challenge panels). |
+| `panelChallengeId` | `string?` | Foreign key to `challenge` for challenge-finals panels. |
+| `panelUserIds` | `string[]?` | Ordered member user IDs (`panelUserIds[0]` is the panel leader). |
 
 ### `challenge`
 
@@ -409,23 +482,39 @@ One row per judge or sponsor representative (unique on `userId`).
 | :--- | :--- | :--- |
 | `track` | `EventTrack?` | The room the team is judged in. |
 | `challengeIds` | `string[]?` | Challenges the team entered. |
-| `location` | `string?` | Table location. |
+| `location` | `string?` | Table location (e.g., `G-01`, `T-12`). |
 | `currentJudgeId` | `string?` | Lock holder. |
 | `judgeLockExpiresAt` | `timestamp?` | Lock lease expiry. |
 | `isAbsent` | `boolean` | Routing is paused for this table. |
+| `isDisqualified` | `boolean` | Excluded from routing and rankings. |
+| `disqualificationReason` | `string?` | Optional organizer note for disqualification. |
+| `isPrioritized` | `boolean` | Routes the project ahead of standard tiers. |
+| `priorityVisitsRemaining` | `integer?` | Remaining prioritized locks (`null` = permanent priority until cleared). |
+| `isDemo` | `boolean` | `true` for synthetic Rehearsal Mode projects. |
 
 ### `projectVisit`
+
+Unique on `(judgeId, currentProjectId)`.
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
 | `judgeId` | `string` | The visiting judge. |
 | `currentProjectId` | `string` | The visited project. |
-| `previousProjectId` | `string?` | The comparison baseline (null for a judge's first table). |
+| `previousProjectId` | `string?` | The comparison baseline (derived server-side; null for a judge's first table). |
 | `rating` | `integer?` | Comparison result, `-2`, `-1`, `+1`, `+2`. |
-| `comment` | `string?` | Private note. |
-| `challengeRatings` | `json?` | Rubric answers keyed by challenge ID. |
-| `type` | `ProjectVisitType` | `TRACK` or `SPONSOR`. |
+| `comment` | `string?` | Private note (surfaced to the judge on podium cards). |
+| `challengeRatings` | `json?` | Map of `challengeId -> { integration: 0..3, execution: 0..3 }`. |
+| `type` | `ProjectVisitType` | `TRACK`, `SPONSOR`, or `FINALS`. |
 | `status` | `ProjectVisitStatus` | `BUSY`, `COMPLETED`, or `ABSENT`. |
+
+### `projectFlag`
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `projectId` / `judgeId` | `string` | Flagged project and reporting judge. |
+| `type` | `ProjectFlagType` | `ABSENT`, `TABLE_OCCUPIED`, `CHALLENGE_MISMATCH`, `INAPPROPRIATE`, or `SUSPECTED_CHEATING`. |
+| `reason` | `string?` | Optional judge explanation. |
+| `createdAt` | `timestamp` | When the flag was submitted. |
 
 ### `judgePodium`
 
@@ -434,26 +523,48 @@ One row per judge or sponsor representative (unique on `userId`).
 | `judgeId` / `projectId` | `string` | The judge and the project they ranked. |
 | `rank` | `integer` | 1 to 4. Unique per judge, and a project may appear once per judge. |
 
+### `judgingResult`
+
+Stores final placements submitted by Track Finals panels (1st–3rd), Hackathon Challenge panels (1st), and Sponsor judges (1st).
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `type` | `JudgingResultType` | `TRACK`, `CHALLENGE`, or `SPONSOR`. |
+| `track` | `EventTrack?` | `GENERAL` or `THEME` (set for `TRACK` results). |
+| `challengeId` | `string?` | Foreign key to `challenge` (set for `CHALLENGE` and `SPONSOR` results). |
+| `projectId` | `string` | Winning project (cascades on delete). |
+| `rank` | `integer` | `1`, `2`, or `3` for `TRACK`; `1` for `CHALLENGE` and `SPONSOR`. |
+| `submittedByUserId` | `string?` | Panel leader or sponsor judge who submitted the result. |
+| `isDemo` | `boolean` | `true` for Rehearsal Mode results (cleaned up on rehearsal exit). |
+
+### `auditLog`
+
+Generic append-only audit trail supporting any subsystem via `type` (judging uses `"judging"` and `"judging_rehearsal"`).
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `type` | `string` | Subsystem/namespace (`"judging"`, `"judging_rehearsal"`, etc.). |
+| `action` | `string` | Action identifier (e.g., `FLAG_PROJECT`, `CHANGE_PHASE`, `DISQUALIFY_PROJECT`). |
+| `actorId` | `string?` | User who performed the action. |
+| `targetType` / `targetId` | `string?` | Affected entity type and ID. |
+| `summary` | `string` | Human-readable description shown in the Logs tab. |
+| `metadata` | `json?` | Structured payload for debugging and audits. |
+
 ### Needed but not yet modelled
 
 | Need | Why |
 | :--- | :--- |
-| Finals visit types and results | `ProjectVisitType` has only `TRACK` and `SPONSOR`; finals need their own types plus a table recording each panel's 1st, 2nd, and 3rd. |
-| Panels | Finals evaluators are groups, not single judges. |
-| Phase and timer configuration | Phase start and end times drive the router cutoffs. |
-| Ranking snapshots | Caching $\hat\theta$, $q_p$, and shortlists keeps the router and dashboard fast and auditable. |
-| Visit uniqueness | A unique index on (`judgeId`, `currentProjectId`) would prevent duplicate visits. |
-| Rubric shape | `challengeRatings` is typed `Record<string, number>`, but each challenge needs two values (`integration`, `execution`). |
+| Persisted ranking snapshots | Currently rankings are computed on-demand via WASM (~milliseconds per fit); persisting snapshots is optional if we later want historical ranking curves or offline audit exports. |
 
 ## Authorization
 
 | Role | Grant | Used for |
 | :--- | :--- | :--- |
-| `judge` | `judging:participate` | Lock, visit, absent, and submit actions. |
-| `volunteer` | `judging:view` | Read-only monitoring. |
-| `admin` | `judging:manage`, `judging:view` | Dashboard, overrides, shortlists. |
+| `judge` | `judging:participate` | Check-in, lock, visit, flag, submit, and podium actions. |
+| `volunteer`, `writer` | `judging:view` | Read-only monitoring. |
+| `admin` | `judging:participate`, `judging:manage`, `judging:view` | Full dashboard, lifecycle, overrides, panels, rehearsal, and judge participation. |
 
-Every action follows the standard guard order from [auth.md](./auth.md#enforcing-access-in-code). Sponsor roles (`bronze_sponsor`, `silver_sponsor`, `gold_sponsor`) currently hold no `judging` grant, so sponsor routing has no permission to use yet.
+Every action follows the standard guard order from [auth.md](./auth.md#enforcing-access-in-code) and passes `disableCookieCache: true` for state-changing and admin/judge paths. During Rehearsal Mode, any user explicitly added as a temporary rehearsal judge (`judgeInfo.isDemo = true`) is also allowed to access the judge workspace without altering their global role. Sponsor roles (`bronze_sponsor`, `silver_sponsor`, `gold_sponsor`) currently hold no `judging` grant, so sponsor routing is not yet wired to sponsor accounts.
 
 ## Native Ranking Engine (C23 / WebAssembly)
 
@@ -488,39 +599,21 @@ The statistical solvers described in [Ranking Model](#ranking-model) and [Challe
 
 | Piece | Status |
 | :--- | :--- |
-| Schema (`judgeInfo`, `challenge`, `project`, `projectVisit`, `judgePodium`) | Done |
-| Lock, unlock, absent, and submit actions | Prototype, with defects below |
-| Router, ranking model, shortlists | Not started |
-| Podium, finals, and Phase 4 flows | Not started |
-| Admin actions and dashboard | Not started (`admin.ts` is empty) |
-
-### Defects in `judge.ts`
-
-| Severity | Issue | Location |
-| :--- | :--- | :--- |
-| **Critical** | Updates to `project` and `projectVisit` have **no `where` clause** in `startJudgingProject`, `unlockProject`, `markProjectAbsent`, and `judgeProject`. Each call locks, unlocks, or marks absent **every project** and rewrites **every visit** to `COMPLETED` or `ABSENT`. | [L58](../app/actions/judging/judge.ts#L58), [L110](../app/actions/judging/judge.ts#L110), [L164](../app/actions/judging/judge.ts#L164), [L249](../app/actions/judging/judge.ts#L249) |
-| **Critical** | `judgeProject` updates the visit with `where currentProjectId` only, so it overwrites every judge's visit to that project. It must also filter by `judgeId` and `status = BUSY`. | [L253-L261](../app/actions/judging/judge.ts#L253-L261) |
-| High | The lock check is read-then-write, so two judges can acquire the same table at once. Use the atomic conditional update described in [Table Locks](#table-locks). | [L50-L67](../app/actions/judging/judge.ts#L50-L67) |
-| High | `judgeProject` requires the **previous** project to still be locked by the judge, but it was released when that judge finished it. The check fails for every judge after their first table. | [L244-L246](../app/actions/judging/judge.ts#L244-L246) |
-| High | `judgeProject` never sets `status = COMPLETED`, and it releases the lock, so a following `unlockProject` call fails its ownership check. The two actions are not composable; merge "submit" and "release" into one transaction. | [L248-L262](../app/actions/judging/judge.ts#L248-L262) |
-| High | One report marks a project absent immediately (the `TODO` asks about two). Under the 2-strike rule, derive absence from the count of distinct judges with `ABSENT` visits. | [L162-L172](../app/actions/judging/judge.ts#L162-L172) |
-| Medium | `previousProjectId` is supplied by the client. Derive it on the server from the judge's last `COMPLETED` visit. | [L175-L187](../app/actions/judging/judge.ts#L175-L187) |
-| Medium | No Zod validation of `rating` or `challengeRatings`, contrary to the repo's action conventions. | [L175-L187](../app/actions/judging/judge.ts#L175-L187) |
-| Medium | Sessions are read without `disableCookieCache`, which the auth rules require for state-changing requests. | [L18-L20](../app/actions/judging/judge.ts#L18-L20) |
-| Medium | `challenge` has no entry in `db/relations.ts` and `judgeInfo` has no relation to it, so `db.query.challenge` and relational joins do not work. `project.challengeIds` is a plain array with no referential integrity. | `db/relations.ts` |
-| Low | The sponsor flow is unreachable: `startJudgingProject` requires `judgeInfo.track`, and sponsor roles lack `judging:participate`. | [L33-L35](../app/actions/judging/judge.ts#L33-L35) |
-| Low | `isPresent` is never checked, and `startJudgingProject` always writes `type = TRACK` by default. | [L24-L35](../app/actions/judging/judge.ts#L24-L35) |
+| Schema & relations (`judgingConfig`, `judgeInfo`, `challenge`, `project`, `projectVisit`, `projectFlag`, `judgePodium`, `judgingResult`, `auditLog`) | Done |
+| Native C23 / WebAssembly ranking & BLUP engine (`native/judging/`) | Done |
+| Judge check-in (with geolocation check), atomic table locking, routing (Priority, Tier 1, Tier 0, Tier 2 + connectivity), and visit submission | Done |
+| Judge workspace UI (pitch countdown timer, skipping & non-skipping flags, comparison & challenge rubric, podium with notes) | Done |
+| Finals panelist workflow (most-constrained-first table locking, Leader vs. Member views, multi-panel switcher, required in-app finalist visits, 1st–3rd Track & 1st Challenge winner submission) | Done |
+| Sponsor winner selection (1st place selectable & editable during `PODIUM` and `FINALS`) | Done (sponsor role permission grants pending) |
+| Admin actions (`app/actions/judging/admin/*`) and auto-refreshing Admin Dashboard (lifecycle, judges, projects, challenges, results & submitted winners, Finals panels with multi-panel warning, audit logs, batch actions, table assignment, prioritization) | Done |
+| Demo / Rehearsal Mode (synthetic projects, temporary rehearsal judges, visit simulation, isolated audit logs, full reset) | Done |
+| CSV/ZIP results export | Not started |
 
 ## Open Questions
 
 | # | Question |
 | :--- | :--- |
-| 1 | **Finals duration and panel size:** 25 or 30 minutes, and 3 or 5 panelists? Can a 6-table challenge panel fit? |
-| 2 | **Panel decision rule:** consensus discussion, or each member submits a full ranking aggregated by Borda count? |
-| 3 | **Sponsor Challenge winners:** chosen by the sponsor outside the app, or recorded here? |
-| 4 | **Flagged entries:** should an entry flagged for `Superficial / None` be removed from challenge finals before Phase 3, or only reviewed in Phase 4? |
-| 5 | **Sponsor permissions:** which role and grant do sponsor representatives use for routing? |
-| 6 | **Absent-team recovery:** how do the 2 absent strikes interact with a team that returns after the flag is set? |
+| 1 | **Post-event exports:** do we want CSV exports of final rankings, visits, and winners for post-event records? |
 
 ## References and Inspirations
 

@@ -5,7 +5,6 @@ import {
   ArrowRightIcon,
   CheckCircle2Icon,
 } from "lucide-react";
-import type { JudgingProjectDTO } from "@/components/judging/types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,6 +15,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
+import type { JudgingProjectDTO } from "@/types/components/judging";
 
 interface JudgingWaitingCardProps {
   isFirstProject: boolean;

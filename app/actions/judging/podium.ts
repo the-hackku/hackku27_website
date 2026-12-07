@@ -193,6 +193,7 @@ export interface PodiumProjectItem {
   name: string;
   location: string | null;
   description: string;
+  comment: string | null;
 }
 
 export type JudgePodiumWorkspaceData =
@@ -277,7 +278,10 @@ export async function getJudgePodiumWorkspaceData(): Promise<JudgePodiumWorkspac
       const p = visit.currentProject;
       if (!seenProjectIds.has(p.id)) {
         seenProjectIds.add(p.id);
-        visitedProjects.push(p);
+        visitedProjects.push({
+          ...p,
+          comment: visit.comment,
+        });
       }
     }
 
@@ -467,10 +471,24 @@ export async function updateJudgePodium(
   }
 }
 
-export async function submitJudgePodium(): Promise<
+export async function submitJudgePodium(
+  input?: UpdateJudgePodiumInput,
+): Promise<
   { success: true; isPodiumLocked: true } | { success: false; error: string }
 > {
   const judgeInfo = await getAuthenticatedJudge();
+
+  let providedProjectIds: string[] | null = null;
+  if (input !== undefined) {
+    const parsed = updateJudgePodiumInputSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message ?? "Invalid podium rankings",
+      };
+    }
+    providedProjectIds = parsed.data.projectIds;
+  }
 
   try {
     const judgingConfig = await db.query.judgingConfig.findFirst({
@@ -506,25 +524,16 @@ export async function submitJudgePodium(): Promise<
     }
 
     await db.transaction(async (tx) => {
-      const [completedVisits, currentPodium] = await Promise.all([
-        tx
-          .select({ currentProjectId: projectVisitTable.currentProjectId })
-          .from(projectVisitTable)
-          .where(
-            and(
-              eq(projectVisitTable.judgeId, judgeInfo.id),
-              eq(projectVisitTable.status, "COMPLETED"),
-              eq(projectVisitTable.type, "TRACK"),
-            ),
+      const completedVisits = await tx
+        .select({ currentProjectId: projectVisitTable.currentProjectId })
+        .from(projectVisitTable)
+        .where(
+          and(
+            eq(projectVisitTable.judgeId, judgeInfo.id),
+            eq(projectVisitTable.status, "COMPLETED"),
+            eq(projectVisitTable.type, "TRACK"),
           ),
-        tx
-          .select({
-            projectId: judgePodiumTable.projectId,
-            rank: judgePodiumTable.rank,
-          })
-          .from(judgePodiumTable)
-          .where(eq(judgePodiumTable.judgeId, judgeInfo.id)),
-      ]);
+        );
 
       const visitedProjectIds = new Set(
         completedVisits.map((visit) => visit.currentProjectId),
@@ -534,16 +543,51 @@ export async function submitJudgePodium(): Promise<
       if (expectedPodiumSize === 0) {
         throw new Error("You have no completed project visits to submit");
       }
-      if (currentPodium.length !== expectedPodiumSize) {
-        throw new Error(
-          `Podium must have exactly ${expectedPodiumSize} ranked project${expectedPodiumSize === 1 ? "" : "s"} before submitting`,
-        );
-      }
-      for (const entry of currentPodium) {
-        if (!visitedProjectIds.has(entry.projectId)) {
+
+      if (providedProjectIds !== null) {
+        if (providedProjectIds.length !== expectedPodiumSize) {
           throw new Error(
-            "Podium contains a project you have not completed judging",
+            `Podium must have exactly ${expectedPodiumSize} ranked project${expectedPodiumSize === 1 ? "" : "s"} before submitting`,
           );
+        }
+        for (const projectId of providedProjectIds) {
+          if (!visitedProjectIds.has(projectId)) {
+            throw new Error(
+              "Podium contains a project you have not completed judging",
+            );
+          }
+        }
+
+        await tx
+          .delete(judgePodiumTable)
+          .where(eq(judgePodiumTable.judgeId, judgeInfo.id));
+        await tx.insert(judgePodiumTable).values(
+          providedProjectIds.map((projectId, index) => ({
+            judgeId: judgeInfo.id,
+            projectId,
+            rank: index + 1,
+          })),
+        );
+      } else {
+        const currentPodium = await tx
+          .select({
+            projectId: judgePodiumTable.projectId,
+            rank: judgePodiumTable.rank,
+          })
+          .from(judgePodiumTable)
+          .where(eq(judgePodiumTable.judgeId, judgeInfo.id));
+
+        if (currentPodium.length !== expectedPodiumSize) {
+          throw new Error(
+            `Podium must have exactly ${expectedPodiumSize} ranked project${expectedPodiumSize === 1 ? "" : "s"} before submitting`,
+          );
+        }
+        for (const entry of currentPodium) {
+          if (!visitedProjectIds.has(entry.projectId)) {
+            throw new Error(
+              "Podium contains a project you have not completed judging",
+            );
+          }
         }
       }
 

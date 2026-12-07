@@ -19,6 +19,10 @@ export async function Register() {
     where: { id: session.session.userId },
   });
 
+  if (user && user.role.toLowerCase() !== "hacker") {
+    redirect("/profile");
+  }
+
   const participant = user?.isRegistered;
 
   if (participant) {

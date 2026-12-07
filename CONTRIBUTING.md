@@ -3,6 +3,7 @@
 > [!WARNING]
 > **Bun version**: Use Bun v1.4. Many issues are caused by a mismatched Bun version.
 > You can find the command to install Bun on your device on the [official Bun.js website](https://bun.com).
+> For Windows/Mac devices, the Docker Desktop installer can be found on the [official Docker website](https://www.docker.com/get-started/)
 
 ## 1. Clone and install
 
@@ -69,6 +70,12 @@ bun run db:dev
 ```
 
 This applies all migrations to the database defined in .env. Run this after schema changes before running the server.
+
+```bash
+bun run db:seed
+```
+
+This seeds the database with synthetic but believable data in addition to seeding accounts. See [auth.md](./docs/auth.md#5-development-seed-login-bypass) for information about seeding accounts.
 
 ## 6. Start the development server
 

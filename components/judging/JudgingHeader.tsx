@@ -1,11 +1,13 @@
+import { JudgingPhaseIcon } from "@/components/judging/JudgingPhaseIcon";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
+import type { JudgingPhase } from "@/db/schema";
 import {
   formatPhaseLabel,
   formatTrackLabel,
   type JudgeIdentityDTO,
   type JudgingWorkspaceMode,
-} from "@/components/judging/types";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
+} from "@/types/components/judging";
 
 interface JudgingHeaderProps {
   judge: JudgeIdentityDTO;
@@ -22,12 +24,25 @@ export function JudgingHeader({
     ? `Sponsor · ${judge.sponsorChallenge.name}`
     : formatTrackLabel(judge.track);
 
+  const phaseForBadge: JudgingPhase =
+    mode === "PODIUM"
+      ? "PODIUM"
+      : mode === "FINALS_PANEL"
+        ? "FINALS"
+        : mode === "THANK_YOU" || mode === "SPONSOR_COMPLETE"
+          ? "ENDED"
+          : "MAIN_EXPO";
+
   const phaseLabel =
     mode === "PODIUM"
       ? formatPhaseLabel("PODIUM")
-      : mode === "SPONSOR_COMPLETE"
-        ? "Expo Complete"
-        : formatPhaseLabel("MAIN_EXPO");
+      : mode === "FINALS_PANEL"
+        ? formatPhaseLabel("FINALS")
+        : mode === "SPONSOR_COMPLETE"
+          ? "Expo Complete"
+          : mode === "THANK_YOU"
+            ? "Judging Complete"
+            : formatPhaseLabel("MAIN_EXPO");
 
   return (
     <Card size="sm" className="w-full">
@@ -37,7 +52,10 @@ export function JudgingHeader({
           <Badge variant="secondary">{assignmentLabel}</Badge>
         </div>
         <div className="flex items-center gap-2">
-          <Badge variant="outline">{phaseLabel}</Badge>
+          <Badge variant="outline">
+            <JudgingPhaseIcon phase={phaseForBadge} data-icon="inline-start" />
+            {phaseLabel}
+          </Badge>
           <span className="text-xs font-medium text-muted-foreground tabular-nums">
             {completedCount} visited
           </span>

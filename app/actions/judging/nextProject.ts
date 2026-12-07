@@ -1,6 +1,6 @@
 "use server";
 
-import { and, arrayContains, eq, isNull, lte, or } from "drizzle-orm";
+import { and, arrayContains, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import constants from "@/constants";
 import {
@@ -88,6 +88,49 @@ function orderedLogisticFisherInfo(delta: number, tau0: number): number {
 // Order-independent key so (A, B) and (B, A) map to the same comparison pair.
 function pairKey(a: string, b: string): string {
   return a < b ? `${a}:${b}` : `${b}:${a}`;
+}
+
+function isActivelyPrioritized(project: ProjectSelect): boolean {
+  return (
+    project.isPrioritized &&
+    (project.priorityVisitsRemaining === null ||
+      project.priorityVisitsRemaining > 0)
+  );
+}
+
+function liftPrioritizedCandidates(
+  orderedCandidates: readonly ProjectSelect[],
+  getVisitCount: (projectId: string) => number,
+): ProjectSelect[] {
+  const prioritized: ProjectSelect[] = [];
+  const normal: ProjectSelect[] = [];
+  for (const project of orderedCandidates) {
+    if (isActivelyPrioritized(project)) {
+      prioritized.push(project);
+    } else {
+      normal.push(project);
+    }
+  }
+  if (prioritized.length === 0) {
+    return [...orderedCandidates];
+  }
+
+  // Distribute multiple prioritized projects fairly by fewest visits first, shuffling ties.
+  const buckets = new Map<number, ProjectSelect[]>();
+  for (const project of prioritized) {
+    const count = getVisitCount(project.id);
+    const list = buckets.get(count);
+    if (list) {
+      list.push(project);
+    } else {
+      buckets.set(count, [project]);
+    }
+  }
+  const orderedPrioritized = Array.from(buckets.entries())
+    .sort(([a], [b]) => a - b)
+    .flatMap(([, list]) => shuffleInPlace(list));
+
+  return [...orderedPrioritized, ...normal];
 }
 
 // Fisher-Yates shuffle for unbiased uniform random ordering.
@@ -455,6 +498,8 @@ async function acquireLockAndCreateVisit({
         .set({
           currentJudgeId: judgeId,
           judgeLockExpiresAt: lockExpiresAt,
+          isPrioritized: sql`CASE WHEN ${projectTable.isPrioritized} AND ${projectTable.priorityVisitsRemaining} IS NOT NULL AND ${projectTable.priorityVisitsRemaining} <= 1 THEN false ELSE ${projectTable.isPrioritized} END`,
+          priorityVisitsRemaining: sql`CASE WHEN ${projectTable.isPrioritized} AND ${projectTable.priorityVisitsRemaining} IS NOT NULL THEN CASE WHEN ${projectTable.priorityVisitsRemaining} <= 1 THEN NULL ELSE ${projectTable.priorityVisitsRemaining} - 1 END ELSE ${projectTable.priorityVisitsRemaining} END`,
         })
         .where(
           and(
@@ -494,6 +539,7 @@ async function acquireLockAndCreateVisit({
 async function routeSponsorJudge(
   judgeId: string,
   sponsorAssignmentId: string,
+  isRehearsal: boolean,
 ): Promise<ProjectSelect> {
   const now = new Date();
 
@@ -505,6 +551,7 @@ async function routeSponsorJudge(
       .where(
         and(
           arrayContains(projectTable.challengeIds, [sponsorAssignmentId]),
+          eq(projectTable.isDemo, isRehearsal),
           eq(projectTable.isAbsent, false),
           eq(projectTable.isDisqualified, false),
         ),
@@ -574,9 +621,12 @@ async function routeSponsorJudge(
     }
   }
 
-  const orderedCandidates = Array.from(buckets.entries())
-    .sort(([a], [b]) => a - b)
-    .flatMap(([, list]) => shuffleInPlace(list));
+  const orderedCandidates = liftPrioritizedCandidates(
+    Array.from(buckets.entries())
+      .sort(([a], [b]) => a - b)
+      .flatMap(([, list]) => shuffleInPlace(list)),
+    (id) => sponsorVisitCountByProject.get(id) ?? 0,
+  );
 
   const locked = await acquireLockAndCreateVisit({
     candidates: orderedCandidates,
@@ -596,13 +646,22 @@ async function routeSponsorJudge(
 async function routeTrackJudge(
   judgeId: string,
   track: EventTrack,
+  isRehearsal: boolean,
 ): Promise<ProjectSelect> {
   const now = new Date();
   const nowMs = now.getTime();
 
   // Fetch all projects and visits for this room in parallel (2 SQL queries total).
   const [trackProjects, trackVisits] = await Promise.all([
-    db.select().from(projectTable).where(eq(projectTable.track, track)),
+    db
+      .select()
+      .from(projectTable)
+      .where(
+        and(
+          eq(projectTable.track, track),
+          eq(projectTable.isDemo, isRehearsal),
+        ),
+      ),
     db
       .select({
         currentProjectId: projectVisitTable.currentProjectId,
@@ -782,8 +841,13 @@ async function routeTrackJudge(
     }
   }
 
+  const prioritizedOrdered = liftPrioritizedCandidates(
+    orderedCandidates,
+    (id) => completedViewCount.get(id) ?? 0,
+  );
+
   const locked = await acquireLockAndCreateVisit({
-    candidates: orderedCandidates,
+    candidates: prioritizedOrdered,
     judgeId,
     visitType: "TRACK",
     previousProjectId,
@@ -844,11 +908,14 @@ export async function getNextProject(): Promise<NextProjectResult> {
     if (judgingConfig.phase === "PODIUM") {
       return { success: true, status: "PODIUM" };
     }
-    if (judgingConfig.phase === "NOT_STARTED") {
+    if (
+      judgingConfig.phase === "NOT_STARTED" ||
+      judgingConfig.phase === "CHECK_IN"
+    ) {
       return {
         success: false,
         error:
-          "Judging has not started yet. Please press this button once judging officially begins.",
+          "Main expo judging has not started yet. Please press this button once organizers announce that judging has begun.",
       };
     }
     if (judgingConfig.phase !== "MAIN_EXPO") {
@@ -865,6 +932,7 @@ export async function getNextProject(): Promise<NextProjectResult> {
      */
     if (
       judgeInfo.currentlyJudgingProject &&
+      judgeInfo.currentlyJudgingProject.isDemo === judgingConfig.isRehearsal &&
       !judgeInfo.currentlyJudgingProject.isAbsent &&
       !judgeInfo.currentlyJudgingProject.isDisqualified
     ) {
@@ -900,6 +968,7 @@ export async function getNextProject(): Promise<NextProjectResult> {
         assignedProject = await routeSponsorJudge(
           judgeInfo.id,
           judgeInfo.sponsorAssignmentId,
+          judgingConfig.isRehearsal,
         );
       } else {
         return {
@@ -908,7 +977,11 @@ export async function getNextProject(): Promise<NextProjectResult> {
         };
       }
     } else {
-      assignedProject = await routeTrackJudge(judgeInfo.id, judgeInfo.track);
+      assignedProject = await routeTrackJudge(
+        judgeInfo.id,
+        judgeInfo.track,
+        judgingConfig.isRehearsal,
+      );
     }
 
     revalidatePath("/judging");

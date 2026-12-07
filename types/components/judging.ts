@@ -34,13 +34,65 @@ export interface PodiumProjectDTO {
   name: string;
   location: string | null;
   description: string;
+  comment?: string | null;
+}
+
+export interface JudgeFinalsPanelDTO {
+  id: string;
+  label: string;
+  isLeader: boolean;
+}
+
+export interface FinalsPanelFinalistDTO {
+  id: string;
+  name: string;
+  description: string;
+  repoURL: string;
+  location: string | null;
+  track: EventTrack | null;
+  visitStatus: "UNVISITED" | "BUSY" | "COMPLETED" | "ABSENT";
+}
+
+export interface FinalsPanelWinnerDTO {
+  rank: number;
+  projectId: string;
+  projectName: string;
+  location: string | null;
+}
+
+export interface FinalsPanelStateDTO {
+  id: string;
+  label: string;
+  panelType: "GENERAL" | "THEME" | "CHALLENGE" | null;
+  challengeId: string | null;
+  isLeader: boolean;
+  leaderName: string;
+  memberNames: string[];
+  finalists: FinalsPanelFinalistDTO[];
+  currentProject: JudgingProjectDTO | null;
+  visitedCount: number;
+  totalFinalists: number;
+  allVisited: boolean;
+  maxPlacements: number;
+  submittedWinners: FinalsPanelWinnerDTO[];
+}
+
+export interface SponsorCandidateProjectDTO {
+  id: string;
+  name: string;
+  description: string;
+  location: string | null;
+  track: EventTrack | null;
+  visitedByJudge: boolean;
 }
 
 export type JudgingWorkspaceMode =
   | "WAITING"
   | "ACTIVE_PROJECT"
   | "PODIUM"
-  | "SPONSOR_COMPLETE";
+  | "SPONSOR_COMPLETE"
+  | "FINALS_PANEL"
+  | "THANK_YOU";
 
 export const PAIRWISE_OPTIONS: ReadonlyArray<{
   value: ComparisonRatingInput;
@@ -104,8 +156,8 @@ export function formatPhaseLabel(phase: JudgingPhase): string {
       return "Phase 2 · Top-4 Podium";
     case "FINALS":
       return "Phase 3 · Finals";
-    case "WRAP_UP":
-      return "Phase 4 · Wrap-Up";
+    case "CHECK_IN":
+      return "Check-In Open";
     case "ENDED":
       return "Judging Ended";
   }

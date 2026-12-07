@@ -1,5 +1,4 @@
 import { ExternalLinkIcon, MapPinIcon } from "lucide-react";
-import type { JudgingProjectDTO } from "@/components/judging/types";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -9,6 +8,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import type { JudgingProjectDTO } from "@/types/components/judging";
 
 interface ProjectSummaryCardProps {
   variant: "current" | "previous";

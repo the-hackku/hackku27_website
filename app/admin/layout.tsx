@@ -8,21 +8,19 @@ export default async function AdminLayout({
 }: {
   children: React.ReactNode;
 }) {
-  try {
-    // Check if the user is an admin
-    const session = await auth.api.getSession({
-      headers: await headers(),
-    });
-    if (!session) {
-      // Redirect to sign-in page if not authorized
-      redirect("/signin");
-    } else if (session.session.role !== "ADMIN") {
-      // Redirect to sign-in page if not authorized
-      forbidden();
-    }
-  } catch {
+  // Check if the user is an admin
+  const session = await auth.api.getSession({
+    headers: await headers(),
+  });
+  if (!session) {
     // Redirect to sign-in page if not authorized
     redirect("/signin");
+  } else if (
+    session.session.role !== "admin" &&
+    session.session.role !== "volunteer"
+  ) {
+    // Redirect to sign-in page if not authorized
+    forbidden();
   }
 
   // If authorized, render the children

@@ -1,11 +1,10 @@
 import { ShieldAlertIcon } from "lucide-react";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { forbidden, redirect, unauthorized } from "next/navigation";
 import { Suspense } from "react";
 import { JudgeCheckInCard } from "@/components/judging/JudgeCheckInCard";
 import { JudgingSkeleton } from "@/components/judging/JudgingSkeleton";
-import type { JudgeIdentityDTO } from "@/components/judging/types";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   Empty,
@@ -14,33 +13,61 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import { auth } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
+import type { JudgeIdentityDTO } from "@/types/components/judging";
 
 async function JudgeCheckInContent() {
+  const requestHeaders = await headers();
   const session = await auth.api.getSession({
-    headers: await headers(),
+    headers: requestHeaders,
     query: { disableCookieCache: true },
   });
-  await hasPermissions(session, { judging: ["participate"] });
   if (!session) {
-    return null;
+    unauthorized();
   }
 
-  const judgeInfo = await db.query.judgeInfo.findFirst({
-    where: {
-      userId: session.session.userId,
-    },
-    with: {
-      user: {
-        columns: {
-          name: true,
-          email: true,
-        },
+  const [permResult, judgeInfo, judgingConfig] = await Promise.all([
+    auth.api.userHasPermission({
+      body: {
+        userId: session.session.userId,
+        permissions: { judging: ["participate"] },
       },
-      sponsorAssignment: true,
-    },
-  });
+    }),
+    db.query.judgeInfo.findFirst({
+      where: {
+        userId: session.session.userId,
+      },
+      with: {
+        user: {
+          columns: {
+            name: true,
+            email: true,
+          },
+        },
+        sponsorAssignment: true,
+      },
+    }),
+    db.query.judgingConfig.findFirst({
+      where: {
+        id: "singleton",
+      },
+    }),
+  ]);
+
+  const isRehearsal = judgingConfig?.isRehearsal ?? false;
+  const isRehearsalDemoJudge = isRehearsal && Boolean(judgeInfo?.isDemo);
+  if (!(permResult.success || isRehearsalDemoJudge)) {
+    forbidden();
+  }
+
+  const country =
+    requestHeaders.get("x-vercel-ip-country")?.trim().toUpperCase() ?? null;
+  const isOutsideUS = isRehearsal
+    ? false
+    : process.env.NODE_ENV === "development"
+      ? country !== null && country !== "US"
+      : country !== "US";
 
   if (!judgeInfo) {
     return (
@@ -84,7 +111,16 @@ async function JudgeCheckInContent() {
     isPodiumLocked: judgeInfo.isPodiumLocked,
   };
 
-  return <JudgeCheckInCard judge={judge} />;
+  const phase = judgingConfig?.phase ?? "NOT_STARTED";
+
+  return (
+    <JudgeCheckInCard
+      judge={judge}
+      phase={phase}
+      isGeoBlocked={isOutsideUS}
+      isRehearsal={isRehearsal}
+    />
+  );
 }
 
 export const metadata: Metadata = {

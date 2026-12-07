@@ -59,6 +59,9 @@ export const relations = defineRelations(schema, (r) => ({
     judgeInfo: r.one.judgeInfo({
       alias: "judgeInfo_userId_user_id",
     }),
+    auditLogs: r.many.auditLog({
+      alias: "AuditLog_actorId_user_id",
+    }),
   },
   checkin: {
     userAdmin: r.one.user({
@@ -207,6 +210,30 @@ export const relations = defineRelations(schema, (r) => ({
     judgePodiums: r.many.judgePodium({
       alias: "JudgePodium_projectId_project_id",
     }),
+    flags: r.many.projectFlag({
+      alias: "ProjectFlag_projectId_project_id",
+    }),
+  },
+  projectFlag: {
+    project: r.one.project({
+      from: r.projectFlag.projectId,
+      to: r.project.id,
+      alias: "ProjectFlag_projectId_project_id",
+      optional: false,
+    }),
+    judge: r.one.judgeInfo({
+      from: r.projectFlag.judgeId,
+      to: r.judgeInfo.id,
+      alias: "ProjectFlag_judgeId_judgeInfo_id",
+      optional: false,
+    }),
+  },
+  auditLog: {
+    actor: r.one.user({
+      from: r.auditLog.actorId,
+      to: r.user.id,
+      alias: "AuditLog_actorId_user_id",
+    }),
   },
   projectVisit: {
     previousProject: r.one.project({
@@ -313,6 +340,24 @@ export const relations = defineRelations(schema, (r) => ({
       from: r.twoFactor.userId,
       to: r.user.id,
       optional: false,
+    }),
+  },
+  judgingResult: {
+    project: r.one.project({
+      from: r.judgingResult.projectId,
+      to: r.project.id,
+      alias: "JudgingResult_projectId_project_id",
+      optional: false,
+    }),
+    challenge: r.one.challenge({
+      from: r.judgingResult.challengeId,
+      to: r.challenge.id,
+      alias: "JudgingResult_challengeId_challenge_id",
+    }),
+    submittedByUser: r.one.user({
+      from: r.judgingResult.submittedByUserId,
+      to: r.user.id,
+      alias: "JudgingResult_submittedByUserId_user_id",
     }),
   },
 }));

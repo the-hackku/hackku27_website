@@ -4,15 +4,9 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircleIcon, SendIcon } from "lucide-react";
 import { useId, useMemo } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
-import { AbsentConfirmDialog } from "@/components/judging/AbsentConfirmDialog";
+import { FlagProjectDialog } from "@/components/judging/FlagProjectDialog";
+import { PitchCountdownTimer } from "@/components/judging/PitchCountdownTimer";
 import { ProjectSummaryCard } from "@/components/judging/ProjectSummaryCard";
-import {
-  EXECUTION_RUBRIC_OPTIONS,
-  type HackathonChallengeDTO,
-  INTEGRATION_RUBRIC_OPTIONS,
-  type JudgingProjectDTO,
-  PAIRWISE_OPTIONS,
-} from "@/components/judging/types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,6 +30,14 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import type { ProjectFlagType } from "@/db/schema";
+import {
+  EXECUTION_RUBRIC_OPTIONS,
+  type HackathonChallengeDTO,
+  INTEGRATION_RUBRIC_OPTIONS,
+  type JudgingProjectDTO,
+  PAIRWISE_OPTIONS,
+} from "@/types/components/judging";
 import {
   createTrackEvaluationFormSchema,
   type TrackEvaluationFormValues,
@@ -46,10 +48,10 @@ interface TrackEvaluationFormProps {
   previousProject: JudgingProjectDTO | null;
   participatingChallenges: HackathonChallengeDTO[];
   isSubmitting: boolean;
-  isMarkingAbsent: boolean;
+  isFlagging: boolean;
   errorMessage: string | null;
   onSubmitEvaluation(values: TrackEvaluationFormValues): Promise<void>;
-  onMarkAbsent(): Promise<void>;
+  onFlagProject(type: ProjectFlagType, reason: string): Promise<void>;
 }
 
 const ACTIVE_TOGGLE_ITEM_CLASSES =
@@ -60,10 +62,10 @@ export function TrackEvaluationForm({
   previousProject,
   participatingChallenges,
   isSubmitting,
-  isMarkingAbsent,
+  isFlagging,
   errorMessage,
   onSubmitEvaluation,
-  onMarkAbsent,
+  onFlagProject,
 }: TrackEvaluationFormProps) {
   const noteFieldId = useId();
   const pairwiseLabelId = useId();
@@ -96,7 +98,7 @@ export function TrackEvaluationForm({
 
   const watchedValues = useWatch({ control: form.control });
   const isComplete = formSchema.safeParse(watchedValues).success;
-  const isBusy = isSubmitting || isMarkingAbsent;
+  const isBusy = isSubmitting || isFlagging;
 
   return (
     <form
@@ -107,6 +109,8 @@ export function TrackEvaluationForm({
       ) : null}
 
       <ProjectSummaryCard variant="current" project={currentProject} />
+
+      <PitchCountdownTimer key={currentProject.id} />
 
       <FieldGroup className="gap-4">
         {previousProject !== null ? (
@@ -349,12 +353,12 @@ export function TrackEvaluationForm({
           )}
         </Button>
 
-        <AbsentConfirmDialog
+        <FlagProjectDialog
           projectName={currentProject.name}
           location={currentProject.location}
           disabled={isSubmitting}
-          isPending={isMarkingAbsent}
-          onConfirm={onMarkAbsent}
+          isPending={isFlagging}
+          onConfirm={onFlagProject}
         />
       </div>
     </form>

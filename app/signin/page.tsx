@@ -15,6 +15,7 @@ import { pageCardStyle } from "@/components/PageCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { authClient, useSession } from "@/lib/auth/auth-client";
+import { isSeedEmail } from "@/lib/auth/dev-seed-login-client";
 
 const cardStyle = {
   ...pageCardStyle,
@@ -63,6 +64,10 @@ interface OTPForm {
   otp: string;
 }
 
+function getPostSignInPath(role?: string | null) {
+  return role?.toLowerCase() === "hacker" ? "/register" : "/profile";
+}
+
 const SignInPage = () => {
   const [emailSent, setEmailSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -104,7 +109,7 @@ const SignInPage = () => {
 
   useEffect(() => {
     if (session) {
-      router.push("/register");
+      router.push(getPostSignInPath(session.session.role));
     }
   }, [session, router]);
 
@@ -151,8 +156,35 @@ const SignInPage = () => {
     }
   };
 
+  const signInSeedUser = async (email: string) => {
+    setError(null);
+    try {
+      const { error: seedError } = await authClient.devSeedLogin({
+        email: email.trim().toLowerCase(),
+      });
+      if (seedError) {
+        const message = seedError.message || "Seed user not found.";
+        setError(message);
+        toast.error(message);
+      } else {
+        await refetch();
+        const { data: freshSession } = await authClient.getSession();
+        router.push(getPostSignInPath(freshSession?.session.role));
+      }
+    } catch {
+      setError("An unexpected error occurred. Please try again later.");
+      toast.error("An unexpected error occurred. Please try again later.");
+    } finally {
+      setActiveLoadingButton(null);
+    }
+  };
+
   const onSubmit = async () => {
     setActiveLoadingButton("email");
+    if (process.env.NODE_ENV === "development" && isSeedEmail(emailWatch)) {
+      await signInSeedUser(emailWatch);
+      return;
+    }
     await sendMagicLink(emailWatch);
   };
 
@@ -168,7 +200,8 @@ const SignInPage = () => {
         toast.error("Invalid or expired code. Please try again.");
       } else {
         await refetch();
-        router.push("/register");
+        const { data: freshSession } = await authClient.getSession();
+        router.push(getPostSignInPath(freshSession?.session.role));
       }
     } catch {
       setError("An unexpected error occurred. Please try again later.");

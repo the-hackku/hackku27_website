@@ -16,10 +16,19 @@ import { toast } from "sonner";
 import {
   getJudgePodiumWorkspaceData,
   submitJudgePodium,
-  updateJudgePodium,
 } from "@/app/actions/judging/podium";
-import type { PodiumProjectDTO } from "@/components/judging/types";
+import { JudgingPhaseIcon } from "@/components/judging/JudgingPhaseIcon";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -46,12 +55,14 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
+import type { PodiumProjectDTO } from "@/types/components/judging";
 
 interface PodiumWorkspaceProps {
   initialPodiumIds: string[];
   initialVisitedProjects: PodiumProjectDTO[];
   initialIsLocked: boolean;
   needsInitialLoad: boolean;
+  onSubmitted?(podiumIds: string[], visitedProjects: PodiumProjectDTO[]): void;
 }
 
 interface DragPayload {
@@ -66,6 +77,7 @@ export function PodiumWorkspace({
   initialVisitedProjects,
   initialIsLocked,
   needsInitialLoad,
+  onSubmitted,
 }: PodiumWorkspaceProps) {
   const shouldFetchInitial =
     needsInitialLoad ||
@@ -80,6 +92,7 @@ export function PodiumWorkspace({
   const [isLocked, setIsLocked] = useState(initialIsLocked);
   const [isLoading, setIsLoading] = useState(shouldFetchInitial);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [dragPayload, setDragPayload] = useState<DragPayload | null>(null);
@@ -260,16 +273,9 @@ export function PodiumWorkspace({
     setIsSubmitting(true);
 
     try {
-      const updateResult = await updateJudgePodium({
+      const submitResult = await submitJudgePodium({
         projectIds: sanitizedPodiumIds,
       });
-      if (!updateResult.success) {
-        setErrorMessage(updateResult.error);
-        toast.error(updateResult.error);
-        return;
-      }
-
-      const submitResult = await submitJudgePodium();
       if (!submitResult.success) {
         setErrorMessage(submitResult.error);
         toast.error(submitResult.error);
@@ -277,7 +283,9 @@ export function PodiumWorkspace({
       }
 
       setIsLocked(true);
-      toast.success("Top-4 podium submitted and locked");
+      setConfirmOpen(false);
+      toast.success(`Top-${targetCount} podium submitted and locked`);
+      onSubmitted?.(sanitizedPodiumIds, visitedProjects);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Failed to submit podium.";
@@ -344,7 +352,10 @@ export function PodiumWorkspace({
       <Card className="w-full">
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <Badge variant="default">Phase 2 · Podium</Badge>
+            <Badge variant="default">
+              <JudgingPhaseIcon phase="PODIUM" data-icon="inline-start" />
+              Phase 2 · Podium
+            </Badge>
             <Badge variant="outline" className="tabular-nums">
               {sanitizedPodiumIds.length} / {targetCount} ranked
             </Badge>
@@ -420,6 +431,11 @@ export function PodiumWorkspace({
                           ? `Table ${project.location}`
                           : "Table Unassigned"}
                       </span>
+                      {project.comment ? (
+                        <p className="mt-1 line-clamp-2 text-xs italic text-muted-foreground">
+                          Note: &ldquo;{project.comment}&rdquo;
+                        </p>
+                      ) : null}
                     </div>
                   ) : (
                     <span className="text-sm text-muted-foreground">
@@ -480,7 +496,7 @@ export function PodiumWorkspace({
               size="lg"
               className="min-h-12 w-full"
               disabled={!canSubmit || isSubmitting}
-              onClick={handleSubmitPodium}>
+              onClick={() => setConfirmOpen(true)}>
               {isSubmitting ? (
                 <>
                   <Spinner data-icon="inline-start" />
@@ -571,6 +587,11 @@ export function PodiumWorkspace({
                             ? `Table ${project.location}`
                             : "Table Unassigned"}
                         </span>
+                        {project.comment ? (
+                          <p className="mt-1 line-clamp-2 text-xs italic text-muted-foreground">
+                            Note: &ldquo;{project.comment}&rdquo;
+                          </p>
+                        ) : null}
                       </div>
                     </div>
 
@@ -621,6 +642,56 @@ export function PodiumWorkspace({
           </Card>
         </div>
       ) : null}
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Submit Top {targetCount} Rankings?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Once submitted, your Top {targetCount} podium rankings will be
+              locked and cannot be changed. Please confirm your order below:
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <ol className="flex flex-col gap-2 py-2 text-sm">
+            {sanitizedPodiumIds.map((projectId, index) => {
+              const project = projectById.get(projectId);
+              if (!project) {
+                return null;
+              }
+              return (
+                <li
+                  key={project.id}
+                  className="flex items-center gap-2 rounded-md border px-3 py-2">
+                  <Badge variant="default" className="font-mono">
+                    #{index + 1}
+                  </Badge>
+                  <div className="flex min-w-0 flex-col">
+                    <span className="truncate font-medium">{project.name}</span>
+                    <span className="text-xs text-muted-foreground">
+                      Table {project.location ?? "TBD"}
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isSubmitting}>
+              Go Back
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={isSubmitting}
+              onClick={(event) => {
+                event.preventDefault();
+                handleSubmitPodium();
+              }}>
+              {isSubmitting ? <Spinner data-icon="inline-start" /> : null}
+              Confirm &amp; Lock Rankings
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

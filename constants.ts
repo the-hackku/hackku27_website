@@ -12,6 +12,9 @@ const constants = {
   endDate: "2027-04-11T20:00:00.000Z", // 3 PM CDT Sunday (closing ceremony end)
   checkinEventId: "cm6vgqdwr0000l703iuxogwcy",
   judgeLockDuration: 10 * 60 * 1000, // 10 minutes in milliseconds
+  pitchCountdownDuration: 5 * 60 * 1000, // 5 minutes in milliseconds
+  judgingRankingSeed: 20_270_409, // Deterministic Monte Carlo seed for post-Main-Expo finalist shortlists
+  judgingRankingSeed: 20270409, // Deterministic Monte Carlo seed for post-Main-Expo finalist shortlists
 };
 
 export default constants;

@@ -1,31 +1,48 @@
 "use client";
 
-import { CheckCircle2Icon } from "lucide-react";
+import {
+  CheckCircle2Icon,
+  FlaskConicalIcon,
+  MapPinIcon,
+  TrophyIcon,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   completeSponsorVisit,
+  flagProject,
   judgeProject,
-  markProjectAbsent,
   renewProjectLock,
 } from "@/app/actions/judging/judge";
 import { getNextProject } from "@/app/actions/judging/nextProject";
+import { FinalsPanelWorkspace } from "@/components/judging/FinalsPanelWorkspace";
 import { JudgingHeader } from "@/components/judging/JudgingHeader";
 import { JudgingWaitingCard } from "@/components/judging/JudgingWaitingCard";
 import { PodiumWorkspace } from "@/components/judging/PodiumWorkspace";
 import { SponsorVisitView } from "@/components/judging/SponsorVisitView";
+import { SponsorWinnerWorkspace } from "@/components/judging/SponsorWinnerWorkspace";
 import { TrackEvaluationForm } from "@/components/judging/TrackEvaluationForm";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import type { JudgingPhase, ProjectFlagType } from "@/db/schema";
+import {
+  type FinalsPanelStateDTO,
   type HackathonChallengeDTO,
+  type JudgeFinalsPanelDTO,
   type JudgeIdentityDTO,
   type JudgingProjectDTO,
   type JudgingWorkspaceMode,
   type PodiumProjectDTO,
+  type SponsorCandidateProjectDTO,
   toJudgingProjectDTO,
-} from "@/components/judging/types";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { JudgingPhase } from "@/db/schema";
+} from "@/types/components/judging";
 import type {
   ChallengeRubricInput,
   TrackEvaluationFormValues,
@@ -35,11 +52,17 @@ interface JudgingWorkspaceProps {
   judge: JudgeIdentityDTO;
   challenges: HackathonChallengeDTO[];
   initialPhase: JudgingPhase;
+  isPaused: boolean;
   initialCurrentProject: JudgingProjectDTO | null;
   initialPreviousProject: JudgingProjectDTO | null;
   initialCompletedCount: number;
   initialVisitedProjects: PodiumProjectDTO[];
   initialPodiumIds: string[];
+  finalsPanels: JudgeFinalsPanelDTO[];
+  initialFinalsPanelStates: FinalsPanelStateDTO[];
+  sponsorCandidates: SponsorCandidateProjectDTO[];
+  initialSponsorWinnerId: string | null;
+  isRehearsal: boolean;
 }
 
 const LOCK_RENEWAL_INTERVAL_MS = 4 * 60 * 1000;
@@ -48,23 +71,51 @@ export function JudgingWorkspace({
   judge,
   challenges,
   initialPhase,
+  isPaused,
   initialCurrentProject,
   initialPreviousProject,
   initialCompletedCount,
   initialVisitedProjects,
   initialPodiumIds,
+  finalsPanels,
+  initialFinalsPanelStates,
+  sponsorCandidates,
+  initialSponsorWinnerId,
+  isRehearsal,
 }: JudgingWorkspaceProps) {
   const isSponsor = judge.track === null && judge.sponsorChallenge !== null;
+  const isOnFinalsPanel = finalsPanels.length > 0;
 
   const [mode, setMode] = useState<JudgingWorkspaceMode>(() => {
+    if (initialPhase === "FINALS") {
+      if (isOnFinalsPanel) {
+        return "FINALS_PANEL";
+      }
+      if (isSponsor) {
+        return "SPONSOR_COMPLETE";
+      }
+      return "THANK_YOU";
+    }
+    if (initialPhase === "ENDED") {
+      return isSponsor ? "SPONSOR_COMPLETE" : "THANK_YOU";
+    }
     if (initialPhase === "PODIUM") {
-      return isSponsor ? "SPONSOR_COMPLETE" : "PODIUM";
+      if (isSponsor) {
+        return "SPONSOR_COMPLETE";
+      }
+      if (judge.isPodiumLocked && !isOnFinalsPanel) {
+        return "THANK_YOU";
+      }
+      return "PODIUM";
     }
     if (initialCurrentProject !== null) {
       return "ACTIVE_PROJECT";
     }
     return "WAITING";
   });
+
+  const [submittedPodiumIds, setSubmittedPodiumIds] =
+    useState<string[]>(initialPodiumIds);
 
   const [currentProject, setCurrentProject] =
     useState<JudgingProjectDTO | null>(initialCurrentProject);
@@ -81,7 +132,7 @@ export function JudgingWorkspace({
 
   const [isRequestingNext, setIsRequestingNext] = useState(false);
   const [isSubmittingEval, setIsSubmittingEval] = useState(false);
-  const [isMarkingAbsent, setIsMarkingAbsent] = useState(false);
+  const [isFlaggingProject, setIsFlaggingProject] = useState(false);
   const [waitingError, setWaitingError] = useState<string | null>(null);
   const [activeError, setActiveError] = useState<string | null>(null);
 
@@ -210,6 +261,7 @@ export function JudgingWorkspace({
             name: finishedProject.name,
             location: finishedProject.location,
             description: finishedProject.description,
+            comment: trimmedComment.length > 0 ? trimmedComment : null,
           },
         ];
       });
@@ -229,37 +281,45 @@ export function JudgingWorkspace({
     }
   };
 
-  const handleMarkAbsent = async () => {
+  const handleFlagProject = async (type: ProjectFlagType, reason: string) => {
     if (!currentProject) {
       return;
     }
     setActiveError(null);
-    setIsMarkingAbsent(true);
+    setIsFlaggingProject(true);
 
     try {
-      const result = await markProjectAbsent({ projectId: currentProject.id });
+      const result = await flagProject({
+        projectId: currentProject.id,
+        type,
+        reason: reason.trim().length > 0 ? reason.trim() : null,
+      });
       if (!result.success) {
         setActiveError(result.error);
         toast.error(result.error);
         return;
       }
 
-      toast.message(
-        result.isAbsent
-          ? `${currentProject.name} marked absent (table paused)`
-          : `${currentProject.name} reported absent`,
-      );
-      setCurrentProject(null);
-      setHasStartedSession(true);
-      setWaitingError(null);
-      setMode("WAITING");
+      if (result.skipped) {
+        toast.message(
+          `Flagged ${currentProject.name} and skipped to next table`,
+        );
+        setCurrentProject(null);
+        setHasStartedSession(true);
+        setWaitingError(null);
+        setMode("WAITING");
+      } else {
+        toast.success(
+          `Flagged ${currentProject.name} for organizer review. You may continue evaluating this project.`,
+        );
+      }
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : "Failed to mark table absent.";
+        err instanceof Error ? err.message : "Failed to flag project.";
       setActiveError(message);
       toast.error(message);
     } finally {
-      setIsMarkingAbsent(false);
+      setIsFlaggingProject(false);
     }
   };
 
@@ -311,6 +371,17 @@ export function JudgingWorkspace({
 
   return (
     <div className="flex w-full flex-col gap-4">
+      {isRehearsal ? (
+        <Alert className="border-amber-500/60 bg-amber-500/10 text-amber-950 dark:text-amber-100">
+          <FlaskConicalIcon className="text-amber-600 dark:text-amber-400" />
+          <AlertTitle className="font-semibold">Rehearsal Mode</AlertTitle>
+          <AlertDescription>
+            You are judging synthetic demo projects for rehearsal. All ratings
+            and podiums will be reset before real judging begins.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
       <JudgingHeader
         judge={judge}
         mode={mode}
@@ -333,10 +404,10 @@ export function JudgingWorkspace({
           <SponsorVisitView
             currentProject={currentProject}
             isPending={isRequestingNext}
-            isMarkingAbsent={isMarkingAbsent}
+            isFlagging={isFlaggingProject}
             errorMessage={activeError}
             onNextProject={handleSponsorNextProject}
-            onMarkAbsent={handleMarkAbsent}
+            onFlagProject={handleFlagProject}
           />
         ) : (
           <TrackEvaluationForm
@@ -345,42 +416,114 @@ export function JudgingWorkspace({
             previousProject={previousProject}
             participatingChallenges={participatingChallenges}
             isSubmitting={isSubmittingEval}
-            isMarkingAbsent={isMarkingAbsent}
+            isFlagging={isFlaggingProject}
             errorMessage={activeError}
             onSubmitEvaluation={handleTrackSubmit}
-            onMarkAbsent={handleMarkAbsent}
+            onFlagProject={handleFlagProject}
           />
         )
       ) : null}
 
       {mode === "PODIUM" ? (
         <PodiumWorkspace
-          initialPodiumIds={initialPodiumIds}
+          initialPodiumIds={submittedPodiumIds}
           initialVisitedProjects={visitedProjects}
           initialIsLocked={judge.isPodiumLocked}
           needsInitialLoad={needsPodiumLoad}
+          onSubmitted={(nextPodiumIds, nextVisitedProjects) => {
+            setSubmittedPodiumIds(nextPodiumIds);
+            setVisitedProjects(nextVisitedProjects);
+            if (!isOnFinalsPanel) {
+              setMode("THANK_YOU");
+            }
+          }}
         />
       ) : null}
 
-      {mode === "SPONSOR_COMPLETE" ? (
+      {mode === "FINALS_PANEL" ? (
+        <div className="flex flex-col gap-6">
+          <FinalsPanelWorkspace
+            initialPanels={initialFinalsPanelStates}
+            isPaused={isPaused}
+          />
+          {isSponsor && judge.sponsorChallenge ? (
+            <SponsorWinnerWorkspace
+              challengeName={judge.sponsorChallenge.name}
+              candidates={sponsorCandidates}
+              initialWinnerProjectId={initialSponsorWinnerId}
+              canEdit={initialPhase === "FINALS" && !isPaused}
+            />
+          ) : null}
+        </div>
+      ) : null}
+
+      {mode === "THANK_YOU" ? (
         <Card className="w-full">
           <CardHeader>
-            <CardTitle className="text-xl font-bold">
-              Main Expo Judging Complete
+            <CardTitle className="flex items-center gap-2 text-xl font-bold">
+              <CheckCircle2Icon className="size-5 text-primary" />
+              Thank You for Judging!
             </CardTitle>
+            <CardDescription>
+              Thanks for judging at HackKU! Please find an organizer for any
+              next steps.
+            </CardDescription>
           </CardHeader>
-          <CardContent>
-            <Alert>
-              <CheckCircle2Icon />
-              <AlertTitle>Thank You for Judging</AlertTitle>
-              <AlertDescription>
-                Main expo judging has transitioned to Phase 2 (Track Judge
-                Podium). Sponsor visits are complete—please finalize your
-                sponsor challenge winner with your team.
-              </AlertDescription>
-            </Alert>
+          <CardContent className="flex flex-col gap-4">
+            {submittedPodiumIds.length > 0 ? (
+              <div className="flex flex-col gap-2">
+                <h2 className="flex items-center gap-1.5 text-sm font-semibold">
+                  <TrophyIcon className="size-4 text-muted-foreground" />
+                  Your Top {submittedPodiumIds.length} Rankings
+                </h2>
+                <ol className="flex flex-col gap-2">
+                  {submittedPodiumIds.map((projectId, index) => {
+                    const project = visitedProjects.find(
+                      (p) => p.id === projectId,
+                    );
+                    if (!project) {
+                      return null;
+                    }
+                    return (
+                      <li
+                        key={project.id}
+                        className="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 p-3">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <Badge variant="default" className="font-mono">
+                            #{index + 1}
+                          </Badge>
+                          <div className="flex min-w-0 flex-col">
+                            <span className="truncate text-sm font-medium">
+                              {project.name}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                              <MapPinIcon className="size-3 shrink-0" />
+                              {project.location
+                                ? `Table ${project.location}`
+                                : "Table Unassigned"}
+                            </span>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </div>
+            ) : null}
           </CardContent>
         </Card>
+      ) : null}
+
+      {mode === "SPONSOR_COMPLETE" && judge.sponsorChallenge ? (
+        <SponsorWinnerWorkspace
+          challengeName={judge.sponsorChallenge.name}
+          candidates={sponsorCandidates}
+          initialWinnerProjectId={initialSponsorWinnerId}
+          canEdit={
+            (initialPhase === "PODIUM" || initialPhase === "FINALS") &&
+            !isPaused
+          }
+        />
       ) : null}
     </div>
   );

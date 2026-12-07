@@ -1,18 +1,12 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { ShieldAlertIcon } from "lucide-react";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { forbidden, redirect, unauthorized } from "next/navigation";
 import { Suspense } from "react";
+import { buildJudgeFinalsPanelStates } from "@/app/actions/judging/finals";
 import { JudgingSkeleton } from "@/components/judging/JudgingSkeleton";
 import { JudgingWorkspace } from "@/components/judging/JudgingWorkspace";
-import {
-  type HackathonChallengeDTO,
-  type JudgeIdentityDTO,
-  type JudgingProjectDTO,
-  type PodiumProjectDTO,
-  toJudgingProjectDTO,
-} from "@/components/judging/types";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   Empty,
@@ -21,39 +15,70 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { challenge as challengeTable } from "@/db/schema";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import {
+  challenge as challengeTable,
+  judgingResult as judgingResultTable,
+} from "@/db/schema";
+import { auth } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
+import {
+  type FinalsPanelStateDTO,
+  type HackathonChallengeDTO,
+  type JudgeFinalsPanelDTO,
+  type JudgeIdentityDTO,
+  type JudgingProjectDTO,
+  type PodiumProjectDTO,
+  type SponsorCandidateProjectDTO,
+  toJudgingProjectDTO,
+} from "@/types/components/judging";
 
 async function JudgingPageContent() {
   const session = await auth.api.getSession({
     headers: await headers(),
     query: { disableCookieCache: true },
   });
-  await hasPermissions(session, { judging: ["participate"] });
   if (!session) {
-    return null;
+    unauthorized();
   }
 
-  const judgeInfo = await db.query.judgeInfo.findFirst({
-    where: {
-      userId: session.session.userId,
-    },
-    with: {
-      user: {
-        columns: {
-          name: true,
-          email: true,
+  const [permResult, judgeInfo, judgingConfig] = await Promise.all([
+    auth.api.userHasPermission({
+      body: {
+        userId: session.session.userId,
+        permissions: { judging: ["participate"] },
+      },
+    }),
+    db.query.judgeInfo.findFirst({
+      where: {
+        userId: session.session.userId,
+      },
+      with: {
+        user: {
+          columns: {
+            name: true,
+            email: true,
+          },
+        },
+        sponsorAssignment: true,
+        judgePodiums: {
+          orderBy: {
+            rank: "asc",
+          },
         },
       },
-      sponsorAssignment: true,
-      judgePodiums: {
-        orderBy: {
-          rank: "asc",
-        },
+    }),
+    db.query.judgingConfig.findFirst({
+      where: {
+        id: "singleton",
       },
-    },
-  });
+    }),
+  ]);
+
+  const isRehearsal = judgingConfig?.isRehearsal ?? false;
+  const isRehearsalDemoJudge = isRehearsal && Boolean(judgeInfo?.isDemo);
+  if (!(permResult.success || isRehearsalDemoJudge)) {
+    forbidden();
+  }
 
   if (!judgeInfo) {
     return (
@@ -81,20 +106,39 @@ async function JudgingPageContent() {
     redirect("/judging/checkin");
   }
 
-  const [judgingConfig, hackathonChallenges, visits] = await Promise.all([
-    db.query.judgingConfig.findFirst({
-      where: {
-        id: "singleton",
-      },
-    }),
-    db
-      .select({
-        id: challengeTable.id,
-        name: challengeTable.name,
-        description: challengeTable.description,
-      })
-      .from(challengeTable)
-      .where(eq(challengeTable.isSponsor, false)),
+  const initialPhase = judgingConfig?.phase ?? "NOT_STARTED";
+  const isPaused = judgingConfig?.isPaused ?? false;
+  const isSponsor =
+    judgeInfo.track === null && judgeInfo.sponsorAssignmentId !== null;
+  const needsChallenges = initialPhase === "MAIN_EXPO";
+  const needsFinalsPanels =
+    initialPhase === "PODIUM" ||
+    initialPhase === "FINALS" ||
+    initialPhase === "ENDED";
+  const needsSponsorWinnerData =
+    isSponsor &&
+    (initialPhase === "PODIUM" ||
+      initialPhase === "FINALS" ||
+      initialPhase === "ENDED");
+
+  const [
+    hackathonChallenges,
+    visits,
+    finalsPanels,
+    initialFinalsPanelStates,
+    sponsorScopedProjects,
+    existingSponsorResult,
+  ] = await Promise.all([
+    needsChallenges
+      ? db
+          .select({
+            id: challengeTable.id,
+            name: challengeTable.name,
+            description: challengeTable.description,
+          })
+          .from(challengeTable)
+          .where(eq(challengeTable.isSponsor, false))
+      : Promise.resolve([]),
     db.query.projectVisit.findMany({
       where: {
         judgeId: judgeInfo.id,
@@ -106,20 +150,87 @@ async function JudgingPageContent() {
         currentProject: true,
       },
     }),
+    needsFinalsPanels
+      ? db.query.judgeInfo.findMany({
+          where: {
+            isPanel: true,
+            isDemo: isRehearsal,
+          },
+          columns: {
+            id: true,
+            panelType: true,
+            panelUserIds: true,
+          },
+          with: {
+            panelChallenge: {
+              columns: {
+                id: true,
+                name: true,
+              },
+            },
+          },
+        })
+      : Promise.resolve([]),
+    initialPhase === "FINALS"
+      ? buildJudgeFinalsPanelStates(
+          session.session.userId,
+          isRehearsal,
+          initialPhase,
+        )
+      : Promise.resolve([] as FinalsPanelStateDTO[]),
+    needsSponsorWinnerData
+      ? db.query.project.findMany({
+          where: {
+            isDemo: isRehearsal,
+            isDisqualified: false,
+          },
+          orderBy: {
+            location: "asc",
+            name: "asc",
+          },
+        })
+      : Promise.resolve([]),
+    needsSponsorWinnerData && judgeInfo.sponsorAssignmentId
+      ? db
+          .select({ projectId: judgingResultTable.projectId })
+          .from(judgingResultTable)
+          .where(
+            and(
+              eq(judgingResultTable.type, "SPONSOR"),
+              eq(judgingResultTable.challengeId, judgeInfo.sponsorAssignmentId),
+              eq(judgingResultTable.isDemo, isRehearsal),
+            ),
+          )
+          .limit(1)
+      : Promise.resolve([]),
   ]);
 
-  const isSponsor =
-    judgeInfo.track === null && judgeInfo.sponsorAssignmentId !== null;
+  const assignedFinalsPanels: JudgeFinalsPanelDTO[] = finalsPanels
+    .filter((panel) => panel.panelUserIds.includes(session.session.userId))
+    .map((panel) => ({
+      id: panel.id,
+      label:
+        panel.panelType === "GENERAL"
+          ? "General Track Finals"
+          : panel.panelType === "THEME"
+            ? "Theme Track Finals"
+            : panel.panelType === "CHALLENGE" && panel.panelChallenge
+              ? `${panel.panelChallenge.name} Finals`
+              : "Finals Panel",
+      isLeader: panel.panelUserIds[0] === session.session.userId,
+    }));
+
   const expectedVisitType = isSponsor ? "SPONSOR" : "TRACK";
 
-  const completedVisits = visits.filter(
+  const scopedVisits = visits.filter(
+    (visit) => visit.currentProject.isDemo === isRehearsal,
+  );
+  const completedVisits = scopedVisits.filter(
     (visit) => visit.status === "COMPLETED" && visit.type === expectedVisitType,
   );
-  const busyVisit = visits.find(
+  const busyVisit = scopedVisits.find(
     (visit) => visit.status === "BUSY" && visit.type === expectedVisitType,
   );
-
-  const initialPhase = judgingConfig?.phase ?? "NOT_STARTED";
 
   let initialCurrentProject: JudgingProjectDTO | null = null;
   if (
@@ -152,6 +263,7 @@ async function JudgingPageContent() {
         name: project.name,
         location: project.location,
         description: project.description,
+        comment: visit.comment,
       });
     }
   }
@@ -182,16 +294,41 @@ async function JudgingPageContent() {
     (entry) => entry.projectId,
   );
 
+  const visitedProjectIdSet = new Set(
+    completedVisits.map((v) => v.currentProjectId),
+  );
+  const sponsorChallengeId = judgeInfo.sponsorAssignmentId;
+  const sponsorCandidates: SponsorCandidateProjectDTO[] =
+    needsSponsorWinnerData && sponsorChallengeId
+      ? sponsorScopedProjects
+          .filter((p) => p.challengeIds?.includes(sponsorChallengeId))
+          .map((p) => ({
+            id: p.id,
+            name: p.name,
+            description: p.description,
+            location: p.location,
+            track: p.track,
+            visitedByJudge: visitedProjectIdSet.has(p.id),
+          }))
+      : [];
+  const initialSponsorWinnerId = existingSponsorResult[0]?.projectId ?? null;
+
   return (
     <JudgingWorkspace
       judge={judge}
       challenges={challenges}
       initialPhase={initialPhase}
+      isPaused={isPaused}
       initialCurrentProject={initialCurrentProject}
       initialPreviousProject={initialPreviousProject}
       initialCompletedCount={completedVisits.length}
       initialVisitedProjects={initialVisitedProjects}
       initialPodiumIds={initialPodiumIds}
+      finalsPanels={assignedFinalsPanels}
+      initialFinalsPanelStates={initialFinalsPanelStates}
+      sponsorCandidates={sponsorCandidates}
+      initialSponsorWinnerId={initialSponsorWinnerId}
+      isRehearsal={isRehearsal}
     />
   );
 }

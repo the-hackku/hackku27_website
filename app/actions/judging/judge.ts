@@ -3,15 +3,20 @@
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
+import { forbidden, unauthorized } from "next/navigation";
 import constants from "@/constants";
 import {
   judgeInfo as judgeInfoTable,
+  projectFlag as projectFlagTable,
   project as projectTable,
   projectVisit as projectVisitTable,
 } from "@/db/schema";
+import { logAuditEvent } from "@/lib/auditLog";
 import { auth, hasPermissions } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import {
+  type FlagProjectInput,
+  flagProjectInputSchema,
   type JudgeProjectInput,
   judgeProjectInputSchema,
   type ProjectIdInput,
@@ -24,19 +29,45 @@ export async function getAuthenticatedJudge() {
     headers: await headers(),
     query: { disableCookieCache: true },
   });
-  await hasPermissions(session, { judging: ["participate"] });
   if (!session) {
-    throw new Error("Not authenticated");
+    unauthorized();
   }
-  const judgeInfo = await db.query.judgeInfo.findFirst({
-    where: {
-      userId: session.session.userId,
-    },
-    with: {
-      currentlyJudgingProject: true,
-      sponsorAssignment: true,
-    },
-  });
+
+  const [permResult, judgeInfo, judgingConfig] = await Promise.all([
+    auth.api.userHasPermission({
+      body: {
+        userId: session.session.userId,
+        permissions: { judging: ["participate"] },
+      },
+    }),
+    db.query.judgeInfo.findFirst({
+      where: {
+        userId: session.session.userId,
+      },
+      with: {
+        currentlyJudgingProject: true,
+        sponsorAssignment: true,
+      },
+    }),
+    db.query.judgingConfig.findFirst({
+      where: { id: "singleton" },
+      columns: { isRehearsal: true },
+    }),
+  ]);
+
+  const isRehearsalDemoJudge =
+    Boolean(judgingConfig?.isRehearsal) && Boolean(judgeInfo?.isDemo);
+
+  if (!(permResult.success || isRehearsalDemoJudge)) {
+    forbidden();
+  }
+  if (
+    permResult.success &&
+    session.session.role === "admin" &&
+    !session.session.twoFactorEnabled
+  ) {
+    throw new Error("Two-factor authentication is required for admin users");
+  }
   if (!judgeInfo) {
     throw new Error("Judge info not found");
   }
@@ -49,6 +80,49 @@ export async function checkInJudge(): Promise<
   const judgeInfo = await getAuthenticatedJudge();
 
   try {
+    const judgingConfig = await db.query.judgingConfig.findFirst({
+      where: {
+        id: "singleton",
+      },
+    });
+    if (!judgingConfig || judgingConfig.phase === "NOT_STARTED") {
+      return {
+        success: false,
+        error:
+          "Check-in has not opened yet. Please wait for organizers to start Check-In.",
+      };
+    }
+
+    if (!judgingConfig.isRehearsal) {
+      const requestHeaders = await headers();
+      const country =
+        requestHeaders.get("x-vercel-ip-country")?.trim().toUpperCase() ?? null;
+      const isOutsideUS =
+        process.env.NODE_ENV === "development"
+          ? country !== null && country !== "US"
+          : country !== "US";
+      if (isOutsideUS) {
+        return {
+          success: false,
+          error:
+            "Self check-in is only available in the United States. Please speak with an organizer to be manually checked in.",
+        };
+      }
+    }
+    if (judgingConfig.phase === "ENDED") {
+      return {
+        success: false,
+        error: "Judging has already ended.",
+      };
+    }
+    if (judgingConfig.phase !== "CHECK_IN") {
+      return {
+        success: false,
+        error:
+          "Judging has already begun, so self check-in is closed. Please speak with an organizer to get checked in.",
+      };
+    }
+
     await db
       .update(judgeInfoTable)
       .set({ isPresent: true })
@@ -154,7 +228,15 @@ export async function renewProjectLock(
   | { success: true; judgeLockExpiresAt: Date | null }
   | { success: false; error: string }
 > {
-  const judgeInfo = await getAuthenticatedJudge();
+  // Keep full server-side session + permission check with cookie cache bypass.
+  const session = await auth.api.getSession({
+    headers: await headers(),
+    query: { disableCookieCache: true },
+  });
+  if (!session) {
+    unauthorized();
+  }
+
   const parsed = projectIdInputSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -165,11 +247,31 @@ export async function renewProjectLock(
   const { projectId } = parsed.data;
 
   try {
-    const judgingConfig = await db.query.judgingConfig.findFirst({
-      where: {
-        id: "singleton",
-      },
-    });
+    const [permResult, judgeInfo, judgingConfig] = await Promise.all([
+      auth.api.userHasPermission({
+        body: {
+          userId: session.session.userId,
+          permissions: { judging: ["participate"] },
+        },
+      }),
+      db.query.judgeInfo.findFirst({
+        where: { userId: session.session.userId },
+        columns: { id: true, isDemo: true },
+      }),
+      db.query.judgingConfig.findFirst({
+        where: {
+          id: "singleton",
+        },
+      }),
+    ]);
+    const isRehearsalDemoJudge =
+      Boolean(judgingConfig?.isRehearsal) && Boolean(judgeInfo?.isDemo);
+    if (!(permResult.success || isRehearsalDemoJudge)) {
+      forbidden();
+    }
+    if (!judgeInfo) {
+      throw new Error("Judge info not found");
+    }
     if (!judgingConfig) {
       return {
         success: false,
@@ -335,6 +437,124 @@ export async function markProjectAbsent(
       success: false,
       error:
         err instanceof Error ? err.message : "Failed to mark project absent.",
+    };
+  }
+}
+
+export async function flagProject(
+  input: FlagProjectInput,
+): Promise<
+  { success: true; skipped: boolean } | { success: false; error: string }
+> {
+  const judgeInfo = await getAuthenticatedJudge();
+  const parsed = flagProjectInputSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid flag submission",
+    };
+  }
+  const { projectId, type, reason } = parsed.data;
+  const shouldSkipProject =
+    type !== "SUSPECTED_CHEATING" && type !== "CHALLENGE_MISMATCH";
+
+  try {
+    const judgingConfig = await db.query.judgingConfig.findFirst({
+      where: {
+        id: "singleton",
+      },
+    });
+    if (!judgingConfig) {
+      return {
+        success: false,
+        error: "Judging configuration not found, please contact a volunteer",
+      };
+    }
+    if (judgingConfig.isPaused) {
+      return { success: false, error: "Judging is currently paused" };
+    }
+    if (judgingConfig.phase !== "MAIN_EXPO") {
+      return {
+        success: false,
+        error:
+          "Judging is not currently in the main expo phase, please contact a volunteer if you believe this is a mistake",
+      };
+    }
+
+    await db.transaction(async (tx) => {
+      const activeVisit = await tx.query.projectVisit.findFirst({
+        where: {
+          currentProjectId: projectId,
+          judgeId: judgeInfo.id,
+          status: "BUSY",
+        },
+        columns: { id: true },
+      });
+      if (!activeVisit) {
+        throw new Error("Active project visit not found");
+      }
+
+      const trimmedReason = reason?.trim();
+      await tx.insert(projectFlagTable).values({
+        projectId,
+        judgeId: judgeInfo.id,
+        type,
+        reason:
+          trimmedReason && trimmedReason.length > 0 ? trimmedReason : null,
+      });
+
+      if (shouldSkipProject) {
+        if (type === "ABSENT") {
+          await tx
+            .update(projectVisitTable)
+            .set({ status: "ABSENT" })
+            .where(eq(projectVisitTable.id, activeVisit.id));
+        } else {
+          await tx
+            .delete(projectVisitTable)
+            .where(eq(projectVisitTable.id, activeVisit.id));
+        }
+
+        // Release this judge's table lock without altering project status.
+        await tx
+          .update(projectTable)
+          .set({
+            currentJudgeId: null,
+            judgeLockExpiresAt: null,
+          })
+          .where(
+            and(
+              eq(projectTable.id, projectId),
+              eq(projectTable.currentJudgeId, judgeInfo.id),
+            ),
+          );
+      }
+
+      await logAuditEvent(
+        {
+          type: judgingConfig.isRehearsal ? "judging_rehearsal" : "judging",
+          action: "FLAG_PROJECT",
+          actorId: judgeInfo.userId,
+          targetType: "project",
+          targetId: projectId,
+          summary: `Flagged project as ${type}${trimmedReason ? `: ${trimmedReason}` : ""}`,
+          metadata: {
+            type,
+            reason: trimmedReason || null,
+            skipped: shouldSkipProject,
+          },
+        },
+        tx,
+      );
+    });
+
+    revalidatePath("/judging");
+    revalidatePath("/admin/judging");
+    return { success: true, skipped: shouldSkipProject };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Failed to flag project.",
     };
   }
 }

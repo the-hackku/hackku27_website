@@ -1,35 +1,39 @@
 "use client";
 
 import { AlertCircleIcon, ArrowRightIcon } from "lucide-react";
-import { AbsentConfirmDialog } from "@/components/judging/AbsentConfirmDialog";
+import { FlagProjectDialog } from "@/components/judging/FlagProjectDialog";
+import { PitchCountdownTimer } from "@/components/judging/PitchCountdownTimer";
 import { ProjectSummaryCard } from "@/components/judging/ProjectSummaryCard";
-import type { JudgingProjectDTO } from "@/components/judging/types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import type { ProjectFlagType } from "@/db/schema";
+import type { JudgingProjectDTO } from "@/types/components/judging";
 
 interface SponsorVisitViewProps {
   currentProject: JudgingProjectDTO;
   isPending: boolean;
-  isMarkingAbsent: boolean;
+  isFlagging: boolean;
   errorMessage: string | null;
   onNextProject(): Promise<void>;
-  onMarkAbsent(): Promise<void>;
+  onFlagProject(type: ProjectFlagType, reason: string): Promise<void>;
 }
 
 export function SponsorVisitView({
   currentProject,
   isPending,
-  isMarkingAbsent,
+  isFlagging,
   errorMessage,
   onNextProject,
-  onMarkAbsent,
+  onFlagProject,
 }: SponsorVisitViewProps) {
-  const isBusy = isPending || isMarkingAbsent;
+  const isBusy = isPending || isFlagging;
 
   return (
     <div className="flex w-full flex-col gap-4">
       <ProjectSummaryCard variant="current" project={currentProject} />
+
+      <PitchCountdownTimer key={currentProject.id} />
 
       <Alert>
         <AlertTitle>Sponsor Challenge Visit</AlertTitle>
@@ -68,12 +72,12 @@ export function SponsorVisitView({
           )}
         </Button>
 
-        <AbsentConfirmDialog
+        <FlagProjectDialog
           projectName={currentProject.name}
           location={currentProject.location}
           disabled={isPending}
-          isPending={isMarkingAbsent}
-          onConfirm={onMarkAbsent}
+          isPending={isFlagging}
+          onConfirm={onFlagProject}
         />
       </div>
     </div>

@@ -96,6 +96,15 @@ Unauthenticated users cannot create an account with a passkey alone. They must f
 > [!WARNING]
 > **Status:** no code under `app/`, `lib/`, or `components/` currently reads `twoFactorEnabled`. Admin 2FA is therefore a policy, not yet an enforced check. See [Known Gaps](#known-gaps).
 
+### 5. Development Seed Login Bypass
+
+Strictly in local development (`NODE_ENV === "development"`), submitting an email ending in `@seed.hackku.org` on `/signin` calls a dev-only Better Auth plugin endpoint (`POST /api/auth/dev-seed-login`, defined in [`lib/auth/dev-seed-login.ts`](../lib/auth/dev-seed-login.ts)) that:
+
+* Verifies the `@seed.hackku.org` user already exists in the database (rejects with `404 Seed user not found.` if missing — it never auto-creates users or sends OTP emails).
+* Creates a real Better Auth session and sets the session cookie directly, bypassing Email OTP and 2FA prompts.
+
+The plugin is not registered outside `NODE_ENV === "development"`, and the handler also enforces `NODE_ENV === "development"` server-side.
+
 ## Session Management
 
 ### Session Lifecycle

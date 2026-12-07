@@ -73,8 +73,16 @@ export type EventTrack = (typeof eventTrack.enumValues)[number];
 export const projectVisitType = pgEnum("ProjectVisitType", [
   "TRACK",
   "SPONSOR",
+  "FINALS",
 ]);
 export type ProjectVisitType = (typeof projectVisitType.enumValues)[number];
+
+export const judgingResultType = pgEnum("JudgingResultType", [
+  "TRACK",
+  "CHALLENGE",
+  "SPONSOR",
+]);
+export type JudgingResultType = (typeof judgingResultType.enumValues)[number];
 
 export const projectVisitStatus = pgEnum("ProjectVisitStatus", [
   "BUSY",
@@ -92,13 +100,22 @@ export type JudgePanelType = (typeof judgePanelType.enumValues)[number];
 
 export const judgingPhase = pgEnum("JudgingPhase", [
   "NOT_STARTED",
+  "CHECK_IN",
   "MAIN_EXPO",
   "PODIUM",
   "FINALS",
-  "WRAP_UP",
   "ENDED",
 ]);
 export type JudgingPhase = (typeof judgingPhase.enumValues)[number];
+
+export const projectFlagType = pgEnum("ProjectFlagType", [
+  "ABSENT",
+  "INAPPROPRIATE",
+  "SUSPECTED_CHEATING",
+  "TABLE_OCCUPIED",
+  "CHALLENGE_MISMATCH",
+]);
+export type ProjectFlagType = (typeof projectFlagType.enumValues)[number];
 
 // ==========================================
 // Better Auth Core Tables
@@ -516,6 +533,7 @@ export const judgeInfo = pgTable(
     isPresent: boolean().default(false).notNull(),
     isPodiumLocked: boolean().default(false).notNull(),
     isPanel: boolean().default(false).notNull(),
+    isDemo: boolean().default(false).notNull(),
     panelType: judgePanelType(),
     panelChallengeId: text(),
     panelUserIds: text("panel_user_ids")
@@ -556,6 +574,8 @@ export const judgeInfo = pgTable(
       "btree",
       table.userId.asc().nullsLast(),
     ),
+    index("JudgeInfo_isPanel_isPresent_idx").on(table.isPanel, table.isPresent),
+    index("JudgeInfo_sponsorAssignmentId_idx").on(table.sponsorAssignmentId),
   ],
 );
 export type JudgeInfoSelect = typeof judgeInfo.$inferSelect;
@@ -592,9 +612,12 @@ export const project = pgTable(
     track: eventTrack(),
     challengeIds: text("challenge_ids").array(),
     currentJudgeId: text("current_judge_id"),
-    isAbsent: boolean().default(false).notNull(),
+    isAbsent: boolean().default(true).notNull(),
     isDisqualified: boolean().default(false).notNull(),
     disqualificationReason: text(),
+    isPrioritized: boolean().default(false).notNull(),
+    priorityVisitsRemaining: integer(),
+    isDemo: boolean().default(false).notNull(),
     judgeLockExpiresAt: timestamp({ precision: 3 }),
     createdAt: timestamp({ precision: 3 })
       .default(sql`CURRENT_TIMESTAMP`)
@@ -633,6 +656,9 @@ export const project = pgTable(
       "btree",
       table.teamId.asc().nullsLast(),
     ),
+    index("Project_track_idx").on(table.track),
+    index("Project_currentJudgeId_idx").on(table.currentJudgeId),
+    index("Project_isDemo_idx").on(table.isDemo),
   ],
 );
 export type ProjectSelect = typeof project.$inferSelect;
@@ -682,6 +708,17 @@ export const projectVisit = pgTable(
       "btree",
       table.judgeId.asc().nullsLast(),
       table.currentProjectId.asc().nullsLast(),
+    ),
+    index("ProjectVisit_type_status_idx").on(table.type, table.status),
+    index("ProjectVisit_currentProjectId_status_idx").on(
+      table.currentProjectId,
+      table.status,
+    ),
+    index("ProjectVisit_judgeId_status_type_createdAt_idx").on(
+      table.judgeId,
+      table.status,
+      table.type,
+      table.createdAt,
     ),
   ],
 );
@@ -734,10 +771,99 @@ export const judgePodium = pgTable(
 export type JudgePodiumSelect = typeof judgePodium.$inferSelect;
 export type JudgePodiumInsert = typeof judgePodium.$inferInsert;
 
+export const projectFlag = pgTable(
+  "projectFlag",
+  {
+    id: text()
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    projectId: text().notNull(),
+    judgeId: text().notNull(),
+    type: projectFlagType().notNull(),
+    reason: text(),
+    createdAt: timestamp({ precision: 3 })
+      .default(sql`CURRENT_TIMESTAMP`)
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.projectId],
+      foreignColumns: [project.id],
+      name: "ProjectFlag_projectId_fkey",
+    })
+      .onUpdate("cascade")
+      .onDelete("cascade"),
+    foreignKey({
+      columns: [table.judgeId],
+      foreignColumns: [judgeInfo.id],
+      name: "ProjectFlag_judgeId_fkey",
+    })
+      .onUpdate("cascade")
+      .onDelete("cascade"),
+    index("ProjectFlag_projectId_idx").on(table.projectId),
+    index("ProjectFlag_judgeId_idx").on(table.judgeId),
+  ],
+);
+export type ProjectFlagSelect = typeof projectFlag.$inferSelect;
+export type ProjectFlagInsert = typeof projectFlag.$inferInsert;
+
+export const judgingResult = pgTable(
+  "judgingResult",
+  {
+    id: text()
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    type: judgingResultType().notNull(),
+    track: eventTrack(),
+    challengeId: text(),
+    projectId: text().notNull(),
+    rank: integer().notNull(),
+    submittedByUserId: text(),
+    isDemo: boolean().default(false).notNull(),
+    createdAt: timestamp({ precision: 3 })
+      .default(sql`CURRENT_TIMESTAMP`)
+      .notNull(),
+    updatedAt: timestamp({ precision: 3 })
+      .default(sql`CURRENT_TIMESTAMP`)
+      .$onUpdate(() => /* @__PURE__ */ new Date())
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.challengeId],
+      foreignColumns: [challenge.id],
+      name: "JudgingResult_challengeId_fkey",
+    })
+      .onUpdate("cascade")
+      .onDelete("cascade"),
+    foreignKey({
+      columns: [table.projectId],
+      foreignColumns: [project.id],
+      name: "JudgingResult_projectId_fkey",
+    })
+      .onUpdate("cascade")
+      .onDelete("cascade"),
+    foreignKey({
+      columns: [table.submittedByUserId],
+      foreignColumns: [user.id],
+      name: "JudgingResult_submittedByUserId_fkey",
+    })
+      .onUpdate("cascade")
+      .onDelete("set null"),
+    index("JudgingResult_type_isDemo_idx").on(table.type, table.isDemo),
+    index("JudgingResult_challengeId_idx").on(table.challengeId),
+    index("JudgingResult_projectId_idx").on(table.projectId),
+  ],
+);
+export type JudgingResultSelect = typeof judgingResult.$inferSelect;
+export type JudgingResultInsert = typeof judgingResult.$inferInsert;
+
 export const judgingConfig = pgTable("judgingConfig", {
   id: text().default("singleton").primaryKey(),
   phase: judgingPhase().default("NOT_STARTED").notNull(),
   isPaused: boolean().default(false).notNull(),
+  isRehearsal: boolean().default(false).notNull(),
+  keepRehearsalLogs: boolean().default(true).notNull(),
   startedAt: timestamp({ precision: 3 }),
   phaseStartedAt: timestamp({ precision: 3 }),
   endedAt: timestamp({ precision: 3 }),
@@ -748,6 +874,38 @@ export const judgingConfig = pgTable("judgingConfig", {
 });
 export type JudgingConfigSelect = typeof judgingConfig.$inferSelect;
 export type JudgingConfigInsert = typeof judgingConfig.$inferInsert;
+
+export const auditLog = pgTable(
+  "auditLog",
+  {
+    id: text()
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    type: text().notNull(),
+    action: text().notNull(),
+    actorId: text("actor_id"),
+    targetType: text("target_type"),
+    targetId: text("target_id"),
+    summary: text().notNull(),
+    metadata: jsonb(),
+    createdAt: timestamp({ precision: 3 })
+      .default(sql`CURRENT_TIMESTAMP`)
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.actorId],
+      foreignColumns: [user.id],
+      name: "AuditLog_actorId_fkey",
+    })
+      .onUpdate("cascade")
+      .onDelete("set null"),
+    index("AuditLog_type_createdAt_idx").on(table.type, table.createdAt),
+    index("AuditLog_actorId_idx").on(table.actorId),
+  ],
+);
+export type AuditLogSelect = typeof auditLog.$inferSelect;
+export type AuditLogInsert = typeof auditLog.$inferInsert;
 
 export const travelReimbursement = pgTable(
   "travelReimbursement",

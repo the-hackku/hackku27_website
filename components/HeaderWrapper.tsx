@@ -16,8 +16,8 @@ export default function HeaderWrapper() {
     return <Header />;
   }
 
-  const isAdminUser = session.session.role === "ADMIN";
-  const isVolunteerUser = session.session.role === "VOLUNTEER";
+  const isAdminUser = session.session.role === "admin";
+  const isVolunteerUser = session.session.role === "volunteer";
 
   // 5. Show alert if they’re logged in but not registered
   return (
