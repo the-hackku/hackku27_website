@@ -370,6 +370,14 @@ export const setSponsorWinnerInputSchema = z.object({
   projectId: z.string().min(1, "Project ID is required"),
 });
 
+export const handleExpiredLockVisitInputSchema = z.object({
+  projectId: z.string().min(1, "Project ID is required"),
+  challengeRatings: z
+    .record(z.string().min(1), challengeRubricSchema)
+    .nullable()
+    .optional(),
+});
+
 export type FinalsPanelIdInput = z.infer<typeof finalsPanelIdInputSchema>;
 export type CompleteFinalsVisitInput = z.infer<
   typeof completeFinalsVisitInputSchema
@@ -378,3 +386,6 @@ export type SubmitFinalsWinnersInput = z.infer<
   typeof submitFinalsWinnersInputSchema
 >;
 export type SetSponsorWinnerInput = z.infer<typeof setSponsorWinnerInputSchema>;
+export type HandleExpiredLockVisitInput = z.infer<
+  typeof handleExpiredLockVisitInputSchema
+>;

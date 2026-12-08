@@ -3,7 +3,7 @@ import { connection } from "next/server";
 import AdminEventEditor from "@/components/admin/EventEditor";
 import { EventForm } from "@/components/forms/eventForm";
 import ScheduleGrid from "@/components/ScheduleGrid";
-import constants from "@/constants";
+import { event } from "@/constants";
 import { db } from "@/lib/db";
 
 export default async function SchedulePage() {
@@ -32,7 +32,7 @@ export default async function SchedulePage() {
 
   // Decide how to identify "beginner workshops" vs. "normal" events.
   // For example, let's assume anything before April 4, 2025 is "beginner" content:
-  const cutoffDate = new Date(constants.cutoffDate);
+  const cutoffDate = new Date(event.cutoffDate);
 
   // Filter out beginner workshops
 

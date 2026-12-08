@@ -158,10 +158,16 @@ export async function getJudgingAdminDashboardData() {
   const completedTrackVisits = scopedVisitRows.filter(
     (v) => v.type === "TRACK" && v.status === "COMPLETED",
   );
+  const challengeTrackVisits = scopedVisitRows.filter(
+    (v) =>
+      v.type === "TRACK" &&
+      (v.status === "COMPLETED" || v.status === "LOCK_EXPIRED"),
+  );
   const analysis = await computeRoomAndChallengeAnalysis(config.phase, {
     allProjects: projectRows,
     allChallenges: challengeRows,
     completedTrackVisits,
+    challengeTrackVisits,
     allPodiums: scopedPodiumRows,
   });
   const attachJudgeTelemetry =
@@ -270,6 +276,13 @@ export async function getJudgingAdminDashboardData() {
   const finalsVisitsCount = scopedVisitRows.filter(
     (v) => v.type === "FINALS",
   ).length;
+  // Failed judge visits: track visits where the lock expired without recording a comparison (excluding a judge's first project).
+  const failedJudgeVisitsCount = scopedVisitRows.filter(
+    (v) =>
+      v.type === "TRACK" &&
+      v.status === "LOCK_EXPIRED" &&
+      v.previousProjectId !== null,
+  ).length;
 
   const status = {
     config,
@@ -282,6 +295,7 @@ export async function getJudgingAdminDashboardData() {
       busyVisits: busyVisitsCount,
       absentVisits: absentVisitsCount,
       finalsVisits: finalsVisitsCount,
+      failedJudgeVisits: failedJudgeVisitsCount,
       flaggedProjects: flagsByProject.size,
       presentJudges: presentJudgesCount,
       lockedPodiums: lockedPodiumsCount,

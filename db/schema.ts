@@ -88,6 +88,7 @@ export const projectVisitStatus = pgEnum("ProjectVisitStatus", [
   "BUSY",
   "COMPLETED",
   "ABSENT",
+  "LOCK_EXPIRED",
 ]);
 export type ProjectVisitStatus = (typeof projectVisitStatus.enumValues)[number];
 

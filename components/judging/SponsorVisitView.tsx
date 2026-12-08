@@ -12,6 +12,7 @@ import type { JudgingProjectDTO } from "@/types/components/judging";
 
 interface SponsorVisitViewProps {
   currentProject: JudgingProjectDTO;
+  suppressOvertimeVibrations?: boolean;
   isPending: boolean;
   isFlagging: boolean;
   errorMessage: string | null;
@@ -21,6 +22,7 @@ interface SponsorVisitViewProps {
 
 export function SponsorVisitView({
   currentProject,
+  suppressOvertimeVibrations = false,
   isPending,
   isFlagging,
   errorMessage,
@@ -33,7 +35,11 @@ export function SponsorVisitView({
     <div className="flex w-full flex-col gap-4">
       <ProjectSummaryCard variant="current" project={currentProject} />
 
-      <PitchCountdownTimer key={currentProject.id} />
+      <PitchCountdownTimer
+        key={currentProject.id}
+        questionMode="GENERIC"
+        suppressOvertimeVibrations={suppressOvertimeVibrations}
+      />
 
       <Alert>
         <AlertTitle>Sponsor Challenge Visit</AlertTitle>

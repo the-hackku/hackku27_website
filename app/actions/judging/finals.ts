@@ -9,7 +9,7 @@ import {
   getErrorMessage,
   getOrCreateJudgingConfig,
 } from "@/app/actions/judging/admin/analysis";
-import constants from "@/constants";
+import { judging } from "@/constants";
 import {
   type EventTrack,
   judgingResult as judgingResultTable,
@@ -508,7 +508,7 @@ export async function requestNextFinalsProject(
       };
     }
 
-    const leaseExpiresAt = new Date(Date.now() + constants.judgeLockDuration);
+    const leaseExpiresAt = new Date(Date.now() + judging.lockDuration);
 
     for (const { project } of candidates) {
       const acquired = await db.transaction(async (tx) => {
@@ -703,7 +703,10 @@ export async function completeFinalsVisit(
 export async function renewFinalsProjectLock(input: {
   panelId: string;
   projectId: string;
-}): Promise<{ success: true } | { success: false; error: string }> {
+}): Promise<
+  | { success: true; judgeLockExpiresAt: string }
+  | { success: false; error: string }
+> {
   const { userId, config } = await getAuthenticatedJudgingUser();
   if (config.phase !== "FINALS" || config.isPaused) {
     return { success: false, error: "Finals not active" };
@@ -722,20 +725,93 @@ export async function renewFinalsProjectLock(input: {
       return { success: false, error: "Not panel leader" };
     }
 
-    const leaseExpiresAt = new Date(Date.now() + constants.judgeLockDuration);
-    await db
+    const now = new Date();
+    const leaseExpiresAt = new Date(now.getTime() + judging.lockDuration);
+    const [renewed] = await db
       .update(projectTable)
-      .set({ judgeLockExpiresAt: leaseExpiresAt })
+      .set({
+        currentJudgeId: panel.id,
+        judgeLockExpiresAt: leaseExpiresAt,
+      })
       .where(
         and(
           eq(projectTable.id, input.projectId),
-          eq(projectTable.currentJudgeId, panel.id),
+          eq(projectTable.isDisqualified, false),
+          or(
+            eq(projectTable.currentJudgeId, panel.id),
+            isNull(projectTable.currentJudgeId),
+            lte(projectTable.judgeLockExpiresAt, now),
+          ),
         ),
-      );
+      )
+      .returning({ judgeLockExpiresAt: projectTable.judgeLockExpiresAt });
 
-    return { success: true };
+    if (!renewed?.judgeLockExpiresAt) {
+      return {
+        success: false,
+        error:
+          "Could not extend lock: another panel has already claimed this table.",
+      };
+    }
+
+    return {
+      success: true,
+      judgeLockExpiresAt: renewed.judgeLockExpiresAt.toISOString(),
+    };
   } catch {
-    return { success: false, error: "Failed to renew lock" };
+    return { success: false, error: "Failed to extend lock" };
+  }
+}
+
+export async function abandonExpiredFinalsVisit(input: {
+  panelId: string;
+  projectId: string;
+}): Promise<{ success: true } | { success: false; error: string }> {
+  const { userId, config } = await getAuthenticatedJudgingUser();
+  try {
+    const panel = await db.query.judgeInfo.findFirst({
+      where: {
+        id: input.panelId,
+        isPanel: true,
+        isDemo: config.isRehearsal,
+      },
+      columns: { id: true, panelUserIds: true },
+    });
+    if (!panel || panel.panelUserIds[0] !== userId) {
+      return { success: false, error: "Not panel leader" };
+    }
+
+    await db.transaction(async (tx) => {
+      await tx
+        .delete(projectVisitTable)
+        .where(
+          and(
+            eq(projectVisitTable.judgeId, panel.id),
+            eq(projectVisitTable.currentProjectId, input.projectId),
+            eq(projectVisitTable.type, "FINALS"),
+            eq(projectVisitTable.status, "BUSY"),
+          ),
+        );
+
+      await tx
+        .update(projectTable)
+        .set({ currentJudgeId: null, judgeLockExpiresAt: null })
+        .where(
+          and(
+            eq(projectTable.id, input.projectId),
+            eq(projectTable.currentJudgeId, panel.id),
+          ),
+        );
+    });
+
+    revalidatePath("/judging");
+    revalidatePath("/admin/judging");
+    return { success: true };
+  } catch (error) {
+    return {
+      success: false,
+      error: getErrorMessage(error, "Failed to release expired finals visit"),
+    };
   }
 }
 

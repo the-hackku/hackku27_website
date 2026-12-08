@@ -2,7 +2,7 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Judging WASM: Build",
+      "label": "Judging WASM: Build (Dev)",
       "type": "shell",
       "command": "make",
       "options": {
@@ -12,6 +12,20 @@
         "kind": "build",
         "isDefault": true
       },
+      "problemMatcher": {
+        "base": "$gcc",
+        "fileLocation": ["relative", "${workspaceFolder}/native/judging"]
+      }
+    },
+    {
+      "label": "Judging WASM: Build (Release)",
+      "type": "shell",
+      "command": "make",
+      "args": ["release"],
+      "options": {
+        "cwd": "${workspaceFolder}/native/judging"
+      },
+      "group": "build",
       "problemMatcher": {
         "base": "$gcc",
         "fileLocation": ["relative", "${workspaceFolder}/native/judging"]
@@ -32,7 +46,7 @@
       }
     },
     {
-      "label": "Judging WASM: Test",
+      "label": "Judging WASM: Test (Dev)",
       "type": "shell",
       "command": "make",
       "args": ["test"],
@@ -43,6 +57,20 @@
         "kind": "test",
         "isDefault": true
       },
+      "problemMatcher": {
+        "base": "$gcc",
+        "fileLocation": ["relative", "${workspaceFolder}/native/judging"]
+      }
+    },
+    {
+      "label": "Judging WASM: Test (Release)",
+      "type": "shell",
+      "command": "make",
+      "args": ["test", "BUILD_TYPE=release"],
+      "options": {
+        "cwd": "${workspaceFolder}/native/judging"
+      },
+      "group": "test",
       "problemMatcher": {
         "base": "$gcc",
         "fileLocation": ["relative", "${workspaceFolder}/native/judging"]

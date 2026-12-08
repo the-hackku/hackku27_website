@@ -2,7 +2,7 @@
 
 import { and, arrayContains, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import constants from "@/constants";
+import { judging } from "@/constants";
 import {
   type EventTrack,
   judgeInfo as judgeInfoTable,
@@ -490,9 +490,7 @@ async function acquireLockAndCreateVisit({
     const candidate = candidates[i];
     const lockedProject = await db.transaction(async (tx) => {
       const lockNow = new Date();
-      const lockExpiresAt = new Date(
-        lockNow.getTime() + constants.judgeLockDuration,
-      );
+      const lockExpiresAt = new Date(lockNow.getTime() + judging.lockDuration);
       const [updated] = await tx
         .update(projectTable)
         .set({
@@ -944,9 +942,7 @@ export async function getNextProject(): Promise<NextProjectResult> {
       const [renewed] = await db
         .update(projectTable)
         .set({
-          judgeLockExpiresAt: new Date(
-            now.getTime() + constants.judgeLockDuration,
-          ),
+          judgeLockExpiresAt: new Date(now.getTime() + judging.lockDuration),
         })
         .where(
           and(

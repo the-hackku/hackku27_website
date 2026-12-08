@@ -2,10 +2,13 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircleIcon, SendIcon } from "lucide-react";
-import { useId, useMemo } from "react";
+import { useEffect, useId, useMemo } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { FlagProjectDialog } from "@/components/judging/FlagProjectDialog";
-import { PitchCountdownTimer } from "@/components/judging/PitchCountdownTimer";
+import {
+  PitchCountdownTimer,
+  type QuestionBankMode,
+} from "@/components/judging/PitchCountdownTimer";
 import { ProjectSummaryCard } from "@/components/judging/ProjectSummaryCard";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -47,9 +50,14 @@ interface TrackEvaluationFormProps {
   currentProject: JudgingProjectDTO;
   previousProject: JudgingProjectDTO | null;
   participatingChallenges: HackathonChallengeDTO[];
+  questionMode: QuestionBankMode;
+  suppressOvertimeVibrations?: boolean;
   isSubmitting: boolean;
   isFlagging: boolean;
   errorMessage: string | null;
+  onChallengeRatingsChange?(
+    ratings: TrackEvaluationFormValues["challengeRatings"],
+  ): void;
   onSubmitEvaluation(values: TrackEvaluationFormValues): Promise<void>;
   onFlagProject(type: ProjectFlagType, reason: string): Promise<void>;
 }
@@ -61,9 +69,12 @@ export function TrackEvaluationForm({
   currentProject,
   previousProject,
   participatingChallenges,
+  questionMode,
+  suppressOvertimeVibrations = false,
   isSubmitting,
   isFlagging,
   errorMessage,
+  onChallengeRatingsChange,
   onSubmitEvaluation,
   onFlagProject,
 }: TrackEvaluationFormProps) {
@@ -100,6 +111,14 @@ export function TrackEvaluationForm({
   const isComplete = formSchema.safeParse(watchedValues).success;
   const isBusy = isSubmitting || isFlagging;
 
+  useEffect(() => {
+    if (onChallengeRatingsChange && watchedValues.challengeRatings) {
+      onChallengeRatingsChange(
+        watchedValues.challengeRatings as TrackEvaluationFormValues["challengeRatings"],
+      );
+    }
+  }, [watchedValues.challengeRatings, onChallengeRatingsChange]);
+
   return (
     <form
       onSubmit={form.handleSubmit(onSubmitEvaluation)}
@@ -110,7 +129,11 @@ export function TrackEvaluationForm({
 
       <ProjectSummaryCard variant="current" project={currentProject} />
 
-      <PitchCountdownTimer key={currentProject.id} />
+      <PitchCountdownTimer
+        key={currentProject.id}
+        questionMode={questionMode}
+        suppressOvertimeVibrations={suppressOvertimeVibrations}
+      />
 
       <FieldGroup className="gap-4">
         {previousProject !== null ? (

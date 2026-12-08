@@ -1,6 +1,6 @@
 "use client";
 
-import { FlagIcon, InfoIcon } from "lucide-react";
+import { InfoIcon, TriangleAlertIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -79,27 +79,27 @@ export function FlagProjectDialog({
         render={
           <Button
             type="button"
-            variant="outline"
+            variant="destructive"
             className="min-h-11 w-full"
             disabled={disabled || isPending}
           />
         }>
-        <FlagIcon data-icon="inline-start" />
-        Flag Project
+        <TriangleAlertIcon data-icon="inline-start" />
+        Report Current Project
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Flag {projectName}?</DialogTitle>
+          <DialogTitle>Report {projectName}?</DialogTitle>
           <DialogDescription>
-            Report an issue with{" "}
+            This sends an issue report to HackKU organizers for{" "}
             <span className="font-semibold text-foreground">{projectName}</span>{" "}
-            at {tableText}. Organizers will be notified to review the flag.
+            at {tableText} — it does not bookmark the project for later.
           </DialogDescription>
         </DialogHeader>
 
         <FieldGroup>
           <Field>
-            <FieldLabel>Flag Type</FieldLabel>
+            <FieldLabel>Issue Type</FieldLabel>
             <Select
               items={FLAG_TYPE_ITEMS}
               disabled={isPending}
@@ -128,8 +128,8 @@ export function FlagProjectDialog({
             <InfoIcon />
             <AlertDescription>
               {willSkipProject
-                ? "This flag will skip the project and release your table lock so you can move to another table."
-                : "This flag will not skip the project. Your table lock will remain active so you can finish your evaluation."}
+                ? "Submitting this report will skip the project and release your table lock so you can move to another table."
+                : "Submitting this report will not skip the project. Your table lock will remain active so you can finish your evaluation."}
             </AlertDescription>
           </Alert>
 
@@ -163,10 +163,10 @@ export function FlagProjectDialog({
             {isPending ? (
               <>
                 <Spinner data-icon="inline-start" />
-                Submitting Flag...
+                Submitting Report...
               </>
             ) : (
-              "Submit Flag"
+              "Submit Report"
             )}
           </Button>
         </DialogFooter>

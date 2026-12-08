@@ -8,6 +8,7 @@ export interface JudgingProjectDTO {
   repoURL: string;
   location: string | null;
   challengeIds: string[];
+  judgeLockExpiresAt: string | null;
 }
 
 export interface HackathonChallengeDTO {
@@ -133,6 +134,9 @@ export function toJudgingProjectDTO(project: ProjectSelect): JudgingProjectDTO {
     repoURL: project.repoURL,
     location: project.location,
     challengeIds: project.challengeIds ?? [],
+    judgeLockExpiresAt: project.judgeLockExpiresAt
+      ? project.judgeLockExpiresAt.toISOString()
+      : null,
   };
 }
 

@@ -1,5 +1,5 @@
-import { and, eq } from "drizzle-orm";
-import constants from "@/constants";
+import { and, eq, inArray } from "drizzle-orm";
+import { judging } from "@/constants";
 import {
   type ChallengeSelect,
   challenge as challengeTable,
@@ -192,6 +192,18 @@ export async function computeRoomAndChallengeAnalysis(
       status: string;
       createdAt: Date;
     }>;
+    challengeTrackVisits?: Array<{
+      id: string;
+      previousProjectId: string | null;
+      currentProjectId: string;
+      judgeId: string;
+      rating: number | null;
+      comment: string | null;
+      challengeRatings: unknown;
+      type: string;
+      status: string;
+      createdAt: Date;
+    }>;
     allPodiums: Array<{
       id: string;
       projectId: string;
@@ -202,41 +214,54 @@ export async function computeRoomAndChallengeAnalysis(
     }>;
   },
 ): Promise<RoomAndChallengeAnalysis> {
-  const [allProjects, allChallenges, completedTrackVisits, allPodiums] =
-    prefetched
-      ? [
-          prefetched.allProjects,
-          prefetched.allChallenges,
-          prefetched.completedTrackVisits,
-          prefetched.allPodiums,
-        ]
-      : await (async () => {
-          const config = await getOrCreateJudgingConfig();
-          const [projects, challenges, visits, podiums] = await Promise.all([
-            db
-              .select()
-              .from(projectTable)
-              .where(eq(projectTable.isDemo, config.isRehearsal)),
-            db.select().from(challengeTable),
-            db
-              .select()
-              .from(projectVisitTable)
-              .where(
-                and(
-                  eq(projectVisitTable.type, "TRACK"),
-                  eq(projectVisitTable.status, "COMPLETED"),
-                ),
+  const [
+    allProjects,
+    allChallenges,
+    completedTrackVisits,
+    challengeTrackVisits,
+    allPodiums,
+  ] = prefetched
+    ? [
+        prefetched.allProjects,
+        prefetched.allChallenges,
+        prefetched.completedTrackVisits,
+        prefetched.challengeTrackVisits ?? prefetched.completedTrackVisits,
+        prefetched.allPodiums,
+      ]
+    : await (async () => {
+        const config = await getOrCreateJudgingConfig();
+        const [projects, challenges, visits, podiums] = await Promise.all([
+          db
+            .select()
+            .from(projectTable)
+            .where(eq(projectTable.isDemo, config.isRehearsal)),
+          db.select().from(challengeTable),
+          db
+            .select()
+            .from(projectVisitTable)
+            .where(
+              and(
+                eq(projectVisitTable.type, "TRACK"),
+                inArray(projectVisitTable.status, [
+                  "COMPLETED",
+                  "LOCK_EXPIRED",
+                ]),
               ),
-            db.select().from(judgePodiumTable),
-          ]);
-          const scopedIds = new Set(projects.map((p) => p.id));
-          return [
-            projects,
-            challenges,
-            visits.filter((v) => scopedIds.has(v.currentProjectId)),
-            podiums.filter((p) => scopedIds.has(p.projectId)),
-          ] as const;
-        })();
+            ),
+          db.select().from(judgePodiumTable),
+        ]);
+        const scopedIds = new Set(projects.map((p) => p.id));
+        const scopedVisits = visits.filter((v) =>
+          scopedIds.has(v.currentProjectId),
+        );
+        return [
+          projects,
+          challenges,
+          scopedVisits.filter((v) => v.status === "COMPLETED"),
+          scopedVisits,
+          podiums.filter((p) => scopedIds.has(p.projectId)),
+        ] as const;
+      })();
 
   const activeProjects = allProjects.filter((p) => !p.isDisqualified);
   const projectById = new Map<string, ProjectSelect>();
@@ -267,9 +292,7 @@ export async function computeRoomAndChallengeAnalysis(
   const challengeLeniencyByJudgeId = new Map<string, number>();
   // Use a deterministic seed once Main Expo ends so shortlists never drift between views and Finals submissions.
   const seed =
-    phase === "MAIN_EXPO"
-      ? BigInt(Date.now())
-      : BigInt(constants.judgingRankingSeed);
+    phase === "MAIN_EXPO" ? BigInt(Date.now()) : BigInt(judging.rankingSeed);
   const isPhase1Snapshot = phase === "MAIN_EXPO";
 
   const trackResults = {} as Record<EventTrack, TrackAnalysisResult>;
@@ -543,7 +566,7 @@ export async function computeRoomAndChallengeAnalysis(
     const blupJudgeIdByIdx: string[] = [];
     const observations: BlupObservation[] = [];
 
-    for (const visit of completedTrackVisits) {
+    for (const visit of challengeTrackVisits) {
       const pIdx = roomProjectIndexById.get(visit.currentProjectId);
       if (pIdx === undefined) {
         continue;

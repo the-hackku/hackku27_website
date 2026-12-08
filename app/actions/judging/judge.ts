@@ -1,10 +1,10 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, isNull, lte, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { forbidden, unauthorized } from "next/navigation";
-import constants from "@/constants";
+import { judging } from "@/constants";
 import {
   judgeInfo as judgeInfoTable,
   projectFlag as projectFlagTable,
@@ -12,11 +12,15 @@ import {
   projectVisit as projectVisitTable,
 } from "@/db/schema";
 import { logAuditEvent } from "@/lib/auditLog";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import { auth } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import {
+  type ChallengeRubricInput,
+  challengeRubricSchema,
   type FlagProjectInput,
   flagProjectInputSchema,
+  type HandleExpiredLockVisitInput,
+  handleExpiredLockVisitInputSchema,
   type JudgeProjectInput,
   judgeProjectInputSchema,
   type ProjectIdInput,
@@ -301,24 +305,31 @@ export async function renewProjectLock(
         throw new Error("Active project visit not found");
       }
 
-      const nextExpiry = new Date(Date.now() + constants.judgeLockDuration);
+      const now = new Date();
+      const nextExpiry = new Date(now.getTime() + judging.lockDuration);
       const [renewed] = await tx
         .update(projectTable)
         .set({
+          currentJudgeId: judgeInfo.id,
           judgeLockExpiresAt: nextExpiry,
         })
         .where(
           and(
             eq(projectTable.id, projectId),
-            eq(projectTable.currentJudgeId, judgeInfo.id),
             eq(projectTable.isAbsent, false),
+            eq(projectTable.isDisqualified, false),
+            or(
+              eq(projectTable.currentJudgeId, judgeInfo.id),
+              isNull(projectTable.currentJudgeId),
+              lte(projectTable.judgeLockExpiresAt, now),
+            ),
           ),
         )
         .returning({ judgeLockExpiresAt: projectTable.judgeLockExpiresAt });
 
       if (!renewed) {
         throw new Error(
-          "Could not renew lock: project is no longer locked by this judge or is absent",
+          "Could not extend lock: another judge has already been assigned to this table or the project is unavailable.",
         );
       }
       return renewed.judgeLockExpiresAt;
@@ -329,6 +340,159 @@ export async function renewProjectLock(
     return {
       success: false,
       error: err instanceof Error ? err.message : "Failed to renew lock.",
+    };
+  }
+}
+
+export async function handleExpiredLockVisit(
+  input: HandleExpiredLockVisitInput,
+): Promise<{ success: true } | { success: false; error: string }> {
+  const judgeInfo = await getAuthenticatedJudge();
+  const parsed = handleExpiredLockVisitInputSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid expired visit payload",
+    };
+  }
+  const { projectId, challengeRatings } = parsed.data;
+
+  try {
+    const judgingConfig = await db.query.judgingConfig.findFirst({
+      where: { id: "singleton" },
+    });
+    const isRehearsal = judgingConfig?.isRehearsal ?? false;
+
+    await db.transaction(async (tx) => {
+      const activeVisit = await tx.query.projectVisit.findFirst({
+        where: {
+          currentProjectId: projectId,
+          judgeId: judgeInfo.id,
+          status: "BUSY",
+        },
+        with: {
+          currentProject: {
+            columns: {
+              id: true,
+              name: true,
+              challengeIds: true,
+              isDemo: true,
+            },
+          },
+        },
+      });
+
+      if (!activeVisit) {
+        // Visit was already closed/handled; ensure lock isn't stuck on this judge.
+        await tx
+          .update(projectTable)
+          .set({ currentJudgeId: null, judgeLockExpiresAt: null })
+          .where(
+            and(
+              eq(projectTable.id, projectId),
+              eq(projectTable.currentJudgeId, judgeInfo.id),
+            ),
+          );
+        return;
+      }
+
+      if (activeVisit.type === "SPONSOR") {
+        // Sponsor visits don't record comparisons or challenge rubrics.
+        await tx
+          .update(projectVisitTable)
+          .set({ status: "LOCK_EXPIRED" })
+          .where(eq(projectVisitTable.id, activeVisit.id));
+      } else {
+        // Derive previousProjectId from the judge's most recent COMPLETED visit so we know whether this was their first project.
+        const [lastCompleted] = await tx
+          .select({ currentProjectId: projectVisitTable.currentProjectId })
+          .from(projectVisitTable)
+          .where(
+            and(
+              eq(projectVisitTable.judgeId, judgeInfo.id),
+              eq(projectVisitTable.type, "TRACK"),
+              eq(projectVisitTable.status, "COMPLETED"),
+            ),
+          )
+          .orderBy(desc(projectVisitTable.createdAt))
+          .limit(1);
+
+        // Preserve any valid challenge rubrics the judge already filled out, scoped to this project's challenges.
+        const allowedChallengeIds = new Set(
+          activeVisit.currentProject?.challengeIds ?? [],
+        );
+        let preservedRubrics: Record<string, ChallengeRubricInput> | null =
+          null;
+        if (challengeRatings && typeof challengeRatings === "object") {
+          const validEntries: Record<string, ChallengeRubricInput> = {};
+          let count = 0;
+          for (const [cid, val] of Object.entries(challengeRatings)) {
+            if (!allowedChallengeIds.has(cid)) {
+              continue;
+            }
+            const res = challengeRubricSchema.safeParse(val);
+            if (res.success) {
+              validEntries[cid] = res.data;
+              count++;
+            }
+          }
+          if (count > 0) {
+            preservedRubrics = validEntries;
+          }
+        }
+
+        await tx
+          .update(projectVisitTable)
+          .set({
+            status: "LOCK_EXPIRED",
+            rating: null,
+            previousProjectId: lastCompleted?.currentProjectId ?? null,
+            challengeRatings: preservedRubrics,
+          })
+          .where(eq(projectVisitTable.id, activeVisit.id));
+      }
+
+      // Only release lock if this judge still holds it so we never evict another judge.
+      await tx
+        .update(projectTable)
+        .set({ currentJudgeId: null, judgeLockExpiresAt: null })
+        .where(
+          and(
+            eq(projectTable.id, projectId),
+            eq(projectTable.currentJudgeId, judgeInfo.id),
+          ),
+        );
+
+      await logAuditEvent(
+        {
+          type: isRehearsal ? "judging_rehearsal" : "judging",
+          action: "LOCK_EXPIRED_VISIT",
+          actorId: judgeInfo.userId,
+          targetType: "project",
+          targetId: projectId,
+          summary: `Table lock expired for "${activeVisit.currentProject?.name ?? projectId}" (no comparison recorded)`,
+          metadata: {
+            projectId,
+            visitType: activeVisit.type,
+            preservedChallengeCount: challengeRatings
+              ? Object.keys(challengeRatings).length
+              : 0,
+          },
+        },
+        tx,
+      );
+    });
+
+    revalidatePath("/judging");
+    revalidatePath("/admin/judging");
+    return { success: true };
+  } catch (err) {
+    return {
+      success: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to finalize expired visit.",
     };
   }
 }

@@ -6,11 +6,12 @@ import {
   MapPinIcon,
   TrophyIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   completeSponsorVisit,
   flagProject,
+  handleExpiredLockVisit,
   judgeProject,
   renewProjectLock,
 } from "@/app/actions/judging/judge";
@@ -21,6 +22,7 @@ import { JudgingWaitingCard } from "@/components/judging/JudgingWaitingCard";
 import { PodiumWorkspace } from "@/components/judging/PodiumWorkspace";
 import { SponsorVisitView } from "@/components/judging/SponsorVisitView";
 import { SponsorWinnerWorkspace } from "@/components/judging/SponsorWinnerWorkspace";
+import { TableLockGuard } from "@/components/judging/TableLockGuard";
 import { TrackEvaluationForm } from "@/components/judging/TrackEvaluationForm";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -64,8 +66,6 @@ interface JudgingWorkspaceProps {
   initialSponsorWinnerId: string | null;
   isRehearsal: boolean;
 }
-
-const LOCK_RENEWAL_INTERVAL_MS = 4 * 60 * 1000;
 
 export function JudgingWorkspace({
   judge,
@@ -135,6 +135,18 @@ export function JudgingWorkspace({
   const [isFlaggingProject, setIsFlaggingProject] = useState(false);
   const [waitingError, setWaitingError] = useState<string | null>(null);
   const [activeError, setActiveError] = useState<string | null>(null);
+  const [suppressOvertimeVibrations, setSuppressOvertimeVibrations] =
+    useState(false);
+  const draftChallengeRatingsRef = useRef<
+    TrackEvaluationFormValues["challengeRatings"]
+  >({});
+
+  const handleDraftChallengeRatingsChange = useCallback(
+    (ratings: TrackEvaluationFormValues["challengeRatings"]) => {
+      draftChallengeRatingsRef.current = ratings;
+    },
+    [],
+  );
 
   const challengeById = useMemo(() => {
     const map = new Map<string, HackathonChallengeDTO>();
@@ -158,22 +170,60 @@ export function JudgingWorkspace({
     return list;
   }, [currentProject, challengeById]);
 
-  useEffect(() => {
-    if (mode !== "ACTIVE_PROJECT" || currentProject === null) {
+  const handleExtendActiveLock = useCallback(async () => {
+    if (!currentProject) {
+      return { success: false as const, error: "No active project" };
+    }
+    const res = await renewProjectLock({ projectId: currentProject.id });
+    if (!(res.success && res.judgeLockExpiresAt)) {
+      return {
+        success: false as const,
+        error: res.success ? "Failed to extend lock" : res.error,
+      };
+    }
+    const iso = new Date(res.judgeLockExpiresAt).toISOString();
+    setCurrentProject((prev) =>
+      prev && prev.id === currentProject.id
+        ? { ...prev, judgeLockExpiresAt: iso }
+        : prev,
+    );
+    return { success: true as const, judgeLockExpiresAt: iso };
+  }, [currentProject]);
+
+  const handleExpiredLockFailure = useCallback(async () => {
+    if (!currentProject) {
+      setMode("WAITING");
       return;
     }
+    const validRubrics: Record<string, ChallengeRubricInput> = {};
+    let hasRubrics = false;
+    if (!isSponsor) {
+      for (const [cid, val] of Object.entries(
+        draftChallengeRatingsRef.current ?? {},
+      )) {
+        if (
+          typeof val?.integration === "number" &&
+          typeof val?.execution === "number"
+        ) {
+          validRubrics[cid] = {
+            integration: val.integration,
+            execution: val.execution,
+          };
+          hasRubrics = true;
+        }
+      }
+    }
 
-    const activeProjectId = currentProject.id;
-    const intervalId = window.setInterval(() => {
-      renewProjectLock({ projectId: activeProjectId }).catch(() => {
-        // Silent background lease renewal; submission still validates state.
-      });
-    }, LOCK_RENEWAL_INTERVAL_MS);
+    await handleExpiredLockVisit({
+      projectId: currentProject.id,
+      challengeRatings: hasRubrics ? validRubrics : null,
+    });
 
-    return () => {
-      window.clearInterval(intervalId);
-    };
-  }, [mode, currentProject]);
+    draftChallengeRatingsRef.current = {};
+    setCurrentProject(null);
+    setSuppressOvertimeVibrations(false);
+    setMode("WAITING");
+  }, [currentProject, isSponsor]);
 
   const handleRequestNextProject = async () => {
     setWaitingError(null);
@@ -302,7 +352,7 @@ export function JudgingWorkspace({
 
       if (result.skipped) {
         toast.message(
-          `Flagged ${currentProject.name} and skipped to next table`,
+          `Reported ${currentProject.name} and skipped to next table`,
         );
         setCurrentProject(null);
         setHasStartedSession(true);
@@ -310,12 +360,12 @@ export function JudgingWorkspace({
         setMode("WAITING");
       } else {
         toast.success(
-          `Flagged ${currentProject.name} for organizer review. You may continue evaluating this project.`,
+          `Reported ${currentProject.name} to organizers for review. You may continue evaluating this project.`,
         );
       }
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : "Failed to flag project.";
+        err instanceof Error ? err.message : "Failed to report project.";
       setActiveError(message);
       toast.error(message);
     } finally {
@@ -400,28 +450,41 @@ export function JudgingWorkspace({
       ) : null}
 
       {mode === "ACTIVE_PROJECT" && currentProject !== null ? (
-        isSponsor ? (
-          <SponsorVisitView
-            currentProject={currentProject}
-            isPending={isRequestingNext}
-            isFlagging={isFlaggingProject}
-            errorMessage={activeError}
-            onNextProject={handleSponsorNextProject}
-            onFlagProject={handleFlagProject}
+        <>
+          <TableLockGuard
+            lockExpiresAt={currentProject.judgeLockExpiresAt}
+            isTrackJudge={!isSponsor}
+            onExtendLock={handleExtendActiveLock}
+            onLockExtensionFailed={handleExpiredLockFailure}
+            onLockWarningChange={setSuppressOvertimeVibrations}
           />
-        ) : (
-          <TrackEvaluationForm
-            key={currentProject.id}
-            currentProject={currentProject}
-            previousProject={previousProject}
-            participatingChallenges={participatingChallenges}
-            isSubmitting={isSubmittingEval}
-            isFlagging={isFlaggingProject}
-            errorMessage={activeError}
-            onSubmitEvaluation={handleTrackSubmit}
-            onFlagProject={handleFlagProject}
-          />
-        )
+          {isSponsor ? (
+            <SponsorVisitView
+              currentProject={currentProject}
+              suppressOvertimeVibrations={suppressOvertimeVibrations}
+              isPending={isRequestingNext}
+              isFlagging={isFlaggingProject}
+              errorMessage={activeError}
+              onNextProject={handleSponsorNextProject}
+              onFlagProject={handleFlagProject}
+            />
+          ) : (
+            <TrackEvaluationForm
+              key={currentProject.id}
+              currentProject={currentProject}
+              previousProject={previousProject}
+              participatingChallenges={participatingChallenges}
+              questionMode={judge.track === "THEME" ? "THEME" : "GENERAL"}
+              suppressOvertimeVibrations={suppressOvertimeVibrations}
+              isSubmitting={isSubmittingEval}
+              isFlagging={isFlaggingProject}
+              errorMessage={activeError}
+              onChallengeRatingsChange={handleDraftChallengeRatingsChange}
+              onSubmitEvaluation={handleTrackSubmit}
+              onFlagProject={handleFlagProject}
+            />
+          )}
+        </>
       ) : null}
 
       {mode === "PODIUM" ? (

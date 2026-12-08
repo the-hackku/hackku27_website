@@ -15,6 +15,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
+  abandonExpiredFinalsVisit,
   completeFinalsVisit,
   getJudgeFinalsState,
   renewFinalsProjectLock,
@@ -23,6 +24,7 @@ import {
 } from "@/app/actions/judging/finals";
 import { PitchCountdownTimer } from "@/components/judging/PitchCountdownTimer";
 import { ProjectSummaryCard } from "@/components/judging/ProjectSummaryCard";
+import { TableLockGuard } from "@/components/judging/TableLockGuard";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -49,7 +51,6 @@ interface FinalsPanelWorkspaceProps {
   isPaused?: boolean;
 }
 
-const LOCK_RENEWAL_INTERVAL_MS = 4 * 60 * 1000;
 const MEMBER_SYNC_INTERVAL_MS = 15 * 1000;
 
 const PLACEMENT_LABELS = ["1st Place", "2nd Place", "3rd Place"] as const;
@@ -107,6 +108,8 @@ export function FinalsPanelWorkspace({
   const [isCompletingVisit, setIsCompletingVisit] = useState(false);
   const [isSubmittingWinners, setIsSubmittingWinners] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [suppressOvertimeVibrations, setSuppressOvertimeVibrations] =
+    useState(false);
 
   const selectedPanel = useMemo(
     () => panels.find((p) => p.id === selectedPanelId) ?? panels[0] ?? null,
@@ -146,23 +149,6 @@ export function FinalsPanelWorkspace({
     }, MEMBER_SYNC_INTERVAL_MS);
     return () => window.clearInterval(id);
   }, [refreshState]);
-
-  // Silent lock renewal for the active table when this user is the panel leader.
-  useEffect(() => {
-    if (!(selectedPanel?.isLeader && selectedPanel.currentProject)) {
-      return;
-    }
-    const panelId = selectedPanel.id;
-    const projectId = selectedPanel.currentProject.id;
-    const id = window.setInterval(() => {
-      renewFinalsProjectLock({ panelId, projectId }).catch(() => {});
-    }, LOCK_RENEWAL_INTERVAL_MS);
-    return () => window.clearInterval(id);
-  }, [
-    selectedPanel?.id,
-    selectedPanel?.isLeader,
-    selectedPanel?.currentProject,
-  ]);
 
   if (!selectedPanel) {
     return (
@@ -419,6 +405,54 @@ export function FinalsPanelWorkspace({
 
           {selectedPanel.currentProject ? (
             <div className="flex flex-col gap-4">
+              {selectedPanel.isLeader ? (
+                <TableLockGuard
+                  lockExpiresAt={
+                    selectedPanel.currentProject.judgeLockExpiresAt
+                  }
+                  onExtendLock={async () => {
+                    const activeProjId = selectedPanel.currentProject?.id;
+                    if (!activeProjId) {
+                      return {
+                        success: false as const,
+                        error: "No active project",
+                      };
+                    }
+                    const res = await renewFinalsProjectLock({
+                      panelId: selectedPanel.id,
+                      projectId: activeProjId,
+                    });
+                    if (res.success) {
+                      setPanels((prev) =>
+                        prev.map((p) =>
+                          p.id === selectedPanel.id && p.currentProject
+                            ? {
+                                ...p,
+                                currentProject: {
+                                  ...p.currentProject,
+                                  judgeLockExpiresAt: res.judgeLockExpiresAt,
+                                },
+                              }
+                            : p,
+                        ),
+                      );
+                    }
+                    return res;
+                  }}
+                  onLockExtensionFailed={async () => {
+                    const activeProjId = selectedPanel.currentProject?.id;
+                    if (activeProjId) {
+                      await abandonExpiredFinalsVisit({
+                        panelId: selectedPanel.id,
+                        projectId: activeProjId,
+                      });
+                    }
+                    setSuppressOvertimeVibrations(false);
+                    await refreshState(true);
+                  }}
+                  onLockWarningChange={setSuppressOvertimeVibrations}
+                />
+              ) : null}
               <div className="flex items-center justify-between gap-2">
                 <Badge variant="default">
                   <MapPinIcon data-icon="inline-start" />
@@ -430,7 +464,17 @@ export function FinalsPanelWorkspace({
                 project={selectedPanel.currentProject}
                 variant="current"
               />
-              <PitchCountdownTimer key={selectedPanel.currentProject.id} />
+              <PitchCountdownTimer
+                key={selectedPanel.currentProject.id}
+                questionMode={
+                  selectedPanel.panelType === "GENERAL"
+                    ? "GENERAL"
+                    : selectedPanel.panelType === "THEME"
+                      ? "THEME"
+                      : "GENERIC"
+                }
+                suppressOvertimeVibrations={suppressOvertimeVibrations}
+              />
               {selectedPanel.isLeader ? (
                 <div className="flex flex-wrap gap-2">
                   <Button

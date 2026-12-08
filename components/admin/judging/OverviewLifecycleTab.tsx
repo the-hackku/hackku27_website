@@ -12,7 +12,6 @@ import {
   FlagIcon,
   FlaskConicalIcon,
   FolderKanbanIcon,
-  LockIcon,
   PauseIcon,
   PlayIcon,
   RotateCcwIcon,
@@ -259,56 +258,67 @@ export function OverviewLifecycleTab({
     }
   }
 
-  const summaryItems = [
+  const isMainExpo = config.phase === "MAIN_EXPO";
+  const isPodium = config.phase === "PODIUM";
+  const isFinals = config.phase === "FINALS";
+
+  const projectSummaryItems = [
     {
       label: "Total Projects",
       value: summary.totalProjects,
       icon: FolderKanbanIcon,
-    },
-    {
-      label: "Checked-In Judges",
-      value: summary.presentJudges,
-      icon: UserCheckIcon,
-    },
-    {
-      label: "Completed Reviews",
-      value: summary.completedVisits,
-      icon: ClipboardCheckIcon,
-    },
-    {
-      label: "Tables In Progress",
-      value: summary.activeLocks,
-      icon: LockIcon,
-    },
-    {
-      label: "Active Judge Visits",
-      value: summary.busyVisits,
-      icon: ActivityIcon,
+      dimmed: false,
     },
     {
       label: "Absent Projects",
       value: summary.absentProjects,
       icon: UserXIcon,
+      dimmed: false,
     },
     {
       label: "Disqualified",
       value: summary.disqualifiedProjects,
       icon: BanIcon,
-    },
-    {
-      label: "Submitted Podiums",
-      value: summary.lockedPodiums,
-      icon: TrophyIcon,
-    },
-    {
-      label: "Finals Panels",
-      value: summary.panelsCount,
-      icon: UsersIcon,
+      dimmed: false,
     },
     {
       label: "Flagged Projects",
       value: summary.flaggedProjects,
       icon: FlagIcon,
+      dimmed: !isMainExpo,
+    },
+  ];
+
+  const judgeSummaryItems = [
+    {
+      label: "Checked-In Judges",
+      value: summary.presentJudges,
+      icon: UserCheckIcon,
+      dimmed: false,
+    },
+    {
+      label: "Completed Reviews",
+      value: summary.completedVisits,
+      icon: ClipboardCheckIcon,
+      dimmed: !isMainExpo,
+    },
+    {
+      label: "Submitted Podiums",
+      value: summary.lockedPodiums,
+      icon: TrophyIcon,
+      dimmed: !isPodium,
+    },
+    {
+      label: "Active Judge Visits",
+      value: summary.busyVisits,
+      icon: ActivityIcon,
+      dimmed: !(isMainExpo || isFinals),
+    },
+    {
+      label: "Failed Judge Visits",
+      value: summary.failedJudgeVisits,
+      icon: AlertTriangleIcon,
+      dimmed: false,
     },
   ];
 
@@ -326,19 +336,11 @@ export function OverviewLifecycleTab({
                 {PHASE_META[config.phase].description}
               </CardDescription>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge
-                variant={config.phase === "ENDED" ? "secondary" : "default"}>
-                <JudgingPhaseIcon
-                  phase={config.phase}
-                  data-icon="inline-start"
-                />
-                {PHASE_META[config.phase].label}
-              </Badge>
-              {config.isPaused ? (
+            {config.isPaused ? (
+              <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="destructive">Paused</Badge>
-              ) : null}
-            </div>
+              </div>
+            ) : null}
           </div>
         </CardHeader>
         <CardContent className="flex flex-col gap-6">
@@ -497,23 +499,64 @@ export function OverviewLifecycleTab({
         </CardContent>
       </Card>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-        {summaryItems.map((item) => {
-          const Icon = item.icon;
-          return (
-            <Card key={item.label} size="sm">
-              <CardHeader>
-                <div className="flex items-center justify-between gap-2">
-                  <CardDescription>{item.label}</CardDescription>
-                  <Icon className="size-4 text-muted-foreground" />
-                </div>
-                <CardTitle className="text-2xl tabular-nums">
-                  {item.value}
-                </CardTitle>
-              </CardHeader>
-            </Card>
-          );
-        })}
+      <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-2">
+          <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+            Projects
+          </h3>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {projectSummaryItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <Card
+                  key={item.label}
+                  size="sm"
+                  className={
+                    item.dimmed ? "opacity-45 transition-opacity" : ""
+                  }>
+                  <CardHeader>
+                    <div className="flex items-center justify-between gap-2">
+                      <CardDescription>{item.label}</CardDescription>
+                      <Icon className="size-4 text-muted-foreground" />
+                    </div>
+                    <CardTitle className="text-2xl tabular-nums">
+                      {item.value}
+                    </CardTitle>
+                  </CardHeader>
+                </Card>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+            Judges
+          </h3>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            {judgeSummaryItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <Card
+                  key={item.label}
+                  size="sm"
+                  className={
+                    item.dimmed ? "opacity-45 transition-opacity" : ""
+                  }>
+                  <CardHeader>
+                    <div className="flex items-center justify-between gap-2">
+                      <CardDescription>{item.label}</CardDescription>
+                      <Icon className="size-4 text-muted-foreground" />
+                    </div>
+                    <CardTitle className="text-2xl tabular-nums">
+                      {item.value}
+                    </CardTitle>
+                  </CardHeader>
+                </Card>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

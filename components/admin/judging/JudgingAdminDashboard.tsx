@@ -81,7 +81,17 @@ export function JudgingAdminDashboard({
     }
   }, []);
 
+  const { config, summary } = data.status;
+  const { canManageJudging, canDisqualifyProjects } = data.permissions;
+  const isAutoRefreshEnabled = config.phase !== "NOT_STARTED";
+
   useEffect(() => {
+    if (!isAutoRefreshEnabled) {
+      secondsRef.current = AUTO_REFRESH_INTERVAL_SECONDS;
+      setSecondsUntilRefresh(AUTO_REFRESH_INTERVAL_SECONDS);
+      return;
+    }
+
     const intervalId = window.setInterval(() => {
       if (isRefreshingRef.current) {
         return;
@@ -99,10 +109,7 @@ export function JudgingAdminDashboard({
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [refreshData]);
-
-  const { config, summary } = data.status;
-  const { canManageJudging, canDisqualifyProjects } = data.permissions;
+  }, [isAutoRefreshEnabled, refreshData]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -149,9 +156,11 @@ export function JudgingAdminDashboard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-muted-foreground tabular-nums">
-            Auto-refresh in {secondsUntilRefresh}s
-          </span>
+          {isAutoRefreshEnabled ? (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              Auto-refresh in {secondsUntilRefresh}s
+            </span>
+          ) : null}
           <Button
             variant="outline"
             disabled={isRefreshing}

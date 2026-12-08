@@ -19,7 +19,11 @@
  *   tie-break cascade, size-adaptive advancement, disqualification flags, and
  *   edge/error cases.
  */
-const wasmPath = process.argv[2] ?? "build/judging.wasm";
+const defaultWasmPath =
+  process.env.NODE_ENV === "development"
+    ? "build/dev/judging.wasm"
+    : "build/release/judging.wasm";
+const wasmPath = process.argv[2] ?? defaultWasmPath;
 const bytes = await Bun.file(wasmPath).arrayBuffer();
 const mod = new WebAssembly.Module(bytes);
 const imports = WebAssembly.Module.imports(mod);

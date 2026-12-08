@@ -3,7 +3,7 @@ import { motion } from "motion/react";
 import Image from "next/image";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import constants from "@/constants";
+import { event } from "@/constants";
 
 export default async function NotFound({
   searchParams,
@@ -78,9 +78,9 @@ export default async function NotFound({
           {`${message} `}
           If that doesn't help, contact us at
           <a
-            href={`mailto:${constants.supportEmail}`}
+            href={`mailto:${event.supportEmail}`}
             style={{ color: "#1a73e8", textDecoration: "none" }}>
-            {constants.supportEmail}
+            {event.supportEmail}
           </a>
           for assistance.
         </AlertDescription>

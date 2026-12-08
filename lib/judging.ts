@@ -1,11 +1,15 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
+const JUDGING_WASM_VARIANT =
+  process.env.NODE_ENV === "development" ? "dev" : "release";
+
 const JUDGING_WASM_PATH = path.join(
   process.cwd(),
   "native",
   "judging",
   "build",
+  JUDGING_WASM_VARIANT,
   "judging.wasm",
 );
 
