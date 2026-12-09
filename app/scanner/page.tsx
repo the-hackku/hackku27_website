@@ -1,17 +1,21 @@
 "use client";
 
-import { IconLoader } from "@tabler/icons-react";
-import { debounce } from "lodash";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { toast } from "sonner";
-// Combined imports for scanning + manual checkin logic
-import {
-  fetchScanHistory,
-  manualCheckIn,
-  searchUsers,
-  validateQrCode,
-} from "@/app/actions/admin";
+// Scanner page (/scanner), refactored by Ameya.
+// Volunteers pick an event at the top, then scan a hacker's QR code. The box behind the
+// camera flashes a colour so they know right away how it went:
+//   green  = checked in
+//   yellow = needs a human to look (no event picked, or a high school student)
+//   red    = something went wrong (bad code, already checked in, etc.)
+// The manual check-in form and the scan history table used to live in this file too,
+// but I moved them into components/pages/scanner/ so this page only deals with scanning.
+
+import { useEffect, useRef, useState, useTransition } from "react";
+import { fetchScanHistory, validateQrCode } from "@/app/actions/admin";
 import { fetchEvents } from "@/app/actions/events";
+import ManualCheckin from "@/components/pages/scanner/ManualCheckin";
+import ScanHistory, {
+  type ScanRecord,
+} from "@/components/pages/scanner/ScanHistory";
 import ScannerComponent from "@/components/ScannerComponent";
 import {
   Select,
@@ -20,12 +24,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
 
 export default function ScannerPage() {
-  /*******************************/
-  /***  STATE & REF VARIABLES  ***/
-  /*******************************/
-  const [backgroundColor, setBackgroundColor] = useState("inherit");
+  // This holds a Tailwind class (like "bg-green-600") instead of a plain colour name,
+  // so it can go straight into className. That's what let me get rid of the inline styles.
+  const [backgroundColor, setBackgroundColor] = useState("bg-inherit");
   const [validationResult, setValidationResult] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -33,77 +37,49 @@ export default function ScannerPage() {
   const [events, setEvents] = useState<
     { id: string; name: string; startDate: Date }[]
   >([]);
-  const [scanHistory, setScanHistory] = useState<
-    {
-      id: string;
-      name: string;
-      eventName: string;
-      successful: boolean;
-      timestamp: string;
-    }[]
-  >([]);
+  const [scanHistory, setScanHistory] = useState<ScanRecord[]>([]);
 
-  // We keep this ref around for the backend logic
+  // The ID of the event picked in the dropdown. It's a ref instead of state on purpose:
+  // the camera code can hang on to an old copy of handleScanResult, and an old copy
+  // would still see the old state value. A ref is always the latest value.
+  // ManualCheckin gets this same ref so both sections use the same event.
   const selectedEventRef = useRef<string | null>(null);
 
-  // Audio references
   const errorSound = useRef<HTMLAudioElement | null>(null);
   const successSound = useRef<HTMLAudioElement | null>(null);
 
-  /***************************************************/
-  /***  MANUAL CHECK-IN STATES (MOVED IN-LINE)    ****/
-  /***************************************************/
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<
-    { id: string; firstName: string; lastName: string; email: string }[]
-  >([]);
-  const [selectedUserId, setSelectedUserId] = useState<string>("");
-  const [message, setMessage] = useState("");
-  const [isSearching, setIsSearching] = useState(false);
-  const [isPending, startManualCheckInTransition] = useTransition();
-
-  /***************************************************/
-  /***  USEEFFECTS FOR INITIAL DATA & SCANNER RESET ***/
-  /***************************************************/
-
-  // Fetch events and scan history on component mount
+  // Load the event list (for the dropdown) and past scans (for the table) when the page opens.
   useEffect(() => {
     async function initializeData() {
       const [eventsList, history] = await Promise.all([
         fetchEvents(),
         fetchScanHistory(),
       ]);
-
-      // Make sure to convert date strings to actual Date objects if needed
-      // (depends on how your fetchEvents() returns the data)
-      const typedEvents = eventsList.map((evt) => ({
-        ...evt,
-        startDate: new Date(evt.startDate),
-      }));
-      setEvents(typedEvents);
+      setEvents(
+        eventsList.map((evt) => ({
+          ...evt,
+          startDate: new Date(evt.startDate),
+        })),
+      );
       setScanHistory(history);
     }
     initializeData();
   }, []);
 
-  // Load audio on mount
+  // The sounds have to be loaded in here: Next.js also renders this page on the server
+  // first, and the server doesn't have the browser's Audio object.
   useEffect(() => {
     errorSound.current = new Audio("/sounds/error.mp3");
     successSound.current = new Audio("/sounds/success.mp3");
   }, []);
 
-  /*********************************************/
-  /***  SCANNER-RELATED FUNCTIONS & HANDLERS  ***/
-  /*********************************************/
-
-  // Function to reset the background and validation result
+  // Clears the coloured result so the volunteer can scan the next person.
   const resetScreen = () => {
-    setBackgroundColor("inherit");
+    setBackgroundColor("bg-inherit");
     setValidationResult(null);
     setIsProcessing(false);
   };
 
-  // Handle scan result
   const handleScanResult = (scannedCode: string) => {
     const selectedEvent = selectedEventRef.current;
 
@@ -112,10 +88,12 @@ export default function ScannerPage() {
       setIsProcessing(false);
       setLoading(false);
       setValidationResult("Please select an event.");
-      setBackgroundColor("yellow");
+      setBackgroundColor("bg-yellow-400");
       return;
     }
 
+    // The camera can read the same QR code several times a second, so once we're
+    // handling one scan we ignore the rest until the volunteer taps to reset.
     if (!isProcessing) {
       setIsProcessing(true);
       setLoading(true);
@@ -125,17 +103,20 @@ export default function ScannerPage() {
 
         if (result.success) {
           if (result.isHighSchoolStudent) {
-            setBackgroundColor("yellow");
+            // High schoolers need a chaperone with them, so this shows yellow with the
+            // chaperone's name instead of a plain "Welcome", and the volunteer can double check.
+            setBackgroundColor("bg-yellow-400");
             errorSound.current?.play();
             setValidationResult(
               `HS Student: ${result.name} - Chaperone: ${result.chaperoneInfo?.chaperoneName}`,
             );
           } else {
-            setBackgroundColor("green");
+            setBackgroundColor("bg-green-600");
             successSound.current?.play();
             setValidationResult(`Welcome ${result.name}!`);
 
-            // Update local scan history
+            // Add it to the history table right away, so the volunteer doesn't
+            // have to refresh the page to see it.
             setScanHistory((prevHistory) => [
               ...prevHistory,
               {
@@ -148,7 +129,7 @@ export default function ScannerPage() {
             ]);
           }
         } else {
-          setBackgroundColor("red");
+          setBackgroundColor("bg-red-600");
           errorSound.current?.play();
           setValidationResult(result.message || "Invalid QR code.");
         }
@@ -162,244 +143,76 @@ export default function ScannerPage() {
     selectedEventRef.current = eventId;
   };
 
-  /***************************************************/
-  /***  MANUAL CHECK-IN LOGIC (SHARING EVENT REF)  ***/
-  /***************************************************/
-  // Debounced user search
-  const debouncedSearch = useMemo(
-    () =>
-      debounce(async (query: string) => {
-        if (query.length < 2) {
-          setSearchResults([]);
-          return;
-        }
-
-        try {
-          setIsSearching(true);
-          const results = await searchUsers(query);
-          setSearchResults(results);
-        } catch (error) {
-          console.error("Search failed:", error);
-          toast.error("User search failed.");
-        } finally {
-          setIsSearching(false);
-        }
-      }, 300),
-    [],
-  );
-
-  // Handle changes in the search box
-  const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const { value } = e.target;
-    setSearchQuery(value);
-    debouncedSearch(value);
+  const handleUndo = (scan: ScanRecord) => {
+    // TODO: call an undo server action to delete this check-in from the database.
+    // There isn't one yet, so for now the row only disappears from this screen.
+    setScanHistory((prev) => prev.filter((s) => s.id !== scan.id));
   };
 
-  // Manual check-in
-  const handleCheckIn = () => {
-    const eventId = selectedEventRef.current;
-    if (!(selectedUserId && eventId)) {
-      toast.error("Please select a user and event first.");
-      return;
-    }
-
-    startManualCheckInTransition(() => {
-      try {
-        toast.promise(manualCheckIn(selectedUserId, eventId), {
-          loading: "Checking user in...",
-          success: "Check-in successful!",
-          error: "Manual check-in failed.",
-        });
-        // Reset relevant states
-        setSelectedUserId("");
-        setSearchQuery("");
-        setSearchResults([]);
-      } catch (error) {
-        console.error("Manual check-in error:", error);
-        setMessage("Something went wrong with manual check-in.");
-      }
-    });
-  };
-
-  /*********************/
-  /***  RENDER JSX   ***/
-  /*********************/
   return (
-    <div className="flex flex-col min-h-screen">
-      {/* Scanner Section with dynamic background */}
-      {/** biome-ignore lint/a11y/noStaticElementInteractions: Covers the entire scanner component for interaction */}
-      <div onClick={resetScreen} onKeyDown={resetScreen}>
-        <Select onValueChange={handleEventChange}>
-          <SelectTrigger
-            className={
-              selectedEventRef.current === null ? "bg-yellow-200" : ""
-            }>
-            <SelectValue placeholder="Select an event" />
-          </SelectTrigger>
-          <SelectContent>
-            {events.map((event) => {
-              // get e.g. "Sat"
-              const dayName = new Date(event.startDate).toLocaleDateString(
-                "en-US",
-                { weekday: "short" },
-              );
-              return (
-                <SelectItem key={event.id} value={event.id}>
-                  {dayName}: {event.name}
-                </SelectItem>
-              );
-            })}
-          </SelectContent>
-        </Select>
-
-        <div
-          className="container mx-auto py-8"
-          style={{
-            backgroundColor,
-            flex: 1,
-            position: "relative",
-            transition: "background-color 0.5s ease",
-            minHeight: "60vh",
-          }}>
-          <div className="space-y-4">
-            <div style={{ opacity: isProcessing ? 0 : 1 }}>
-              <ScannerComponent
-                onScanResult={handleScanResult}
-                isProcessing={isProcessing}
-              />
-            </div>
-
-            {validationResult || loading ? (
-              <div
-                style={{
-                  position: "absolute",
-                  top: "50%",
-                  left: "50%",
-                  transform: "translate(-50%, -50%)",
-                  textAlign: "center",
-                  zIndex: 10,
-                }}>
-                {loading ? (
-                  "Validating..."
-                ) : (
-                  <>
-                    <p className="text-2xl font-bold mb-4">
-                      {validationResult}
-                    </p>
-                    <p>Click anywhere to scan again.</p>
-                  </>
-                )}
-              </div>
-            ) : null}
-          </div>
-        </div>
-      </div>
-
-      {/* MANUAL CHECK-IN SECTION (same event selection) */}
-      <div className="max-w-3xl mx-auto p-6 bg-white my-6 rounded-lg md:shadow-sm md:border">
-        <h2 className="text-xl font-semibold text-center mb-4">
-          Manual Check-In
-        </h2>
-        <p className="text-sm mb-4">
-          Use this form to manually check a user in if they don’t have a QR
-          code.
-        </p>
-
-        {/* We no longer have a separate event dropdown here; 
-            we’re using selectedEventRef from above. */}
-
-        {/* Search Input */}
-        <div className="mb-6">
-          <label htmlFor="userSearch" className="block mb-1 font-semibold">
-            Search for a user:
-          </label>
-          <div className="flex items-center gap-2">
-            {/** biome-ignore lint/correctness/useUniqueElementIds: Guaranteed to be unique by usage */}
-            <input
-              type="text"
-              placeholder="Search by name or email..."
-              value={searchQuery}
-              onChange={handleSearchChange}
-              className="border p-2 rounded w-full"
-              id="userSearch"
-            />
-            {isSearching ? (
-              <IconLoader className="animate-spin" size={20} />
-            ) : null}
-          </div>
-          <p className="text-xs text-gray-500 mt-1">
-            Type at least 2 characters to start searching.
-          </p>
-
-          {/* Search Results */}
-          {searchResults.length > 0 ? (
-            <div className="mt-2 border rounded p-2 bg-gray-50">
-              {searchResults.map((user) => {
-                const onRadioChange = () => setSelectedUserId(user.id);
-                return (
-                  <label
-                    key={user.id}
-                    className="block py-1 cursor-pointer hover:bg-gray-100 rounded">
-                    <input
-                      type="radio"
-                      name="selectedUser"
-                      className="mr-2"
-                      value={user.id}
-                      onChange={onRadioChange}
-                      checked={selectedUserId === user.id}
-                    />
-                    {user.firstName} {user.lastName} ({user.email})
-                  </label>
-                );
+    <div className="flex min-h-screen flex-col">
+      <Select onValueChange={handleEventChange}>
+        <SelectTrigger
+          className={cn(selectedEventRef.current === null && "bg-yellow-200")}>
+          <SelectValue placeholder="Select an event" />
+        </SelectTrigger>
+        <SelectContent>
+          {events.map((event) => (
+            <SelectItem key={event.id} value={event.id}>
+              {event.startDate.toLocaleDateString("en-US", {
+                weekday: "short",
               })}
+              : {event.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      <div
+        className={cn(
+          "container relative mx-auto min-h-[60vh] flex-1 py-8 transition-colors duration-500 ease-in-out",
+          backgroundColor,
+        )}>
+        <div className="space-y-4">
+          {/* Hide the camera (but keep it running) while a result is on screen. */}
+          <div className={isProcessing ? "opacity-0" : "opacity-100"}>
+            <ScannerComponent
+              onScanResult={handleScanResult}
+              isProcessing={isProcessing}
+            />
+          </div>
+
+          {validationResult || loading ? (
+            <div className="absolute top-1/2 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2 text-center">
+              {loading ? (
+                "Validating..."
+              ) : (
+                <>
+                  <p className="mb-4 text-2xl font-bold">{validationResult}</p>
+                  <p>Click anywhere to scan again.</p>
+                </>
+              )}
             </div>
           ) : null}
         </div>
 
-        {/* Check-in button */}
-        <button
-          type="submit"
-          onClick={handleCheckIn}
-          disabled={isPending}
-          className="w-full bg-blue-600 text-white py-2 rounded hover:bg-blue-700 disabled:bg-gray-400">
-          {isPending ? "Checking in..." : "Check In Manually"}
-        </button>
-
-        {/* Message display (success or error) */}
-        {message ? (
-          <p className="mt-4 text-center font-medium">{message}</p>
+        {/* This used to be a clickable div around the whole section, which screen readers
+            and keyboards can't use properly. Now it's a real button with no look of its own,
+            stretched over the scanner box (absolute inset-0). It only shows up while a result
+            is on screen, so taps don't do anything before something has been scanned. */}
+        {validationResult !== null ? (
+          <button
+            type="button"
+            aria-label="Dismiss result and scan again"
+            onClick={resetScreen}
+            className="absolute inset-0 z-20 cursor-pointer"
+          />
         ) : null}
       </div>
 
-      {/* Scan History Section */}
-      <div className="bg-white border-t">
-        <div className="container mx-auto py-8">
-          <h2 className="text-lg font-bold mb-4">Scan History</h2>
-          <ul className="space-y-2">
-            {scanHistory.map((scan) => (
-              <li
-                key={scan.id}
-                className={`border p-2 rounded ${
-                  scan.successful ? "bg-green-100" : "bg-red-100"
-                }`}>
-                <p>
-                  <strong>Name:</strong> {scan.name}
-                </p>
-                <p>
-                  <strong>Event:</strong> {scan.eventName}
-                </p>
-                <p>
-                  <strong>Successful:</strong> {scan.successful ? "Yes" : "No"}
-                </p>
-                <p>
-                  <strong>Time:</strong>{" "}
-                  {new Date(scan.timestamp).toLocaleString()}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
+      <ManualCheckin selectedEventRef={selectedEventRef} />
+
+      <ScanHistory scans={scanHistory} onUndo={handleUndo} />
     </div>
   );
 }
