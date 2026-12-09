@@ -14,7 +14,7 @@ import {
   project as projectTable,
 } from "@/db/schema";
 import { logAuditEvent } from "@/lib/auditLog";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import { auth, getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import type { AdminActionResult } from "@/types/actions";
 import {
@@ -31,11 +31,10 @@ import {
 export async function createJudgingChallenge(
   input: CreateChallengeInput,
 ): Promise<AdminActionResult<{ challenge: ChallengeSelect }>> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   try {
     const parsed = createChallengeInputSchema.safeParse(input);
@@ -79,11 +78,10 @@ export async function createJudgingChallenge(
 export async function updateJudgingChallenge(
   input: UpdateChallengeInput,
 ): Promise<AdminActionResult<{ challenge: ChallengeSelect }>> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   try {
     const parsed = updateChallengeInputSchema.safeParse(input);
@@ -131,11 +129,10 @@ export async function updateJudgingChallenge(
 export async function deleteJudgingChallenge(
   input: DeleteChallengeInput,
 ): Promise<AdminActionResult<{ deletedId: string }>> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   try {
     const parsed = deleteChallengeInputSchema.safeParse(input);
@@ -177,11 +174,10 @@ export async function deleteJudgingChallenge(
 export async function removeProjectFromChallenge(
   input: RemoveProjectFromChallengeInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   const parsed = removeProjectFromChallengeInputSchema.safeParse(input);
   if (!parsed.success) {

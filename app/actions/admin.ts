@@ -1,7 +1,6 @@
 "use server";
 
 import { eq, ilike, or, sql } from "drizzle-orm";
-import { headers } from "next/headers";
 import {
   checkin as checkinTable,
   event as eventTable,
@@ -11,7 +10,7 @@ import {
   themedRoom as themedRoomTable,
   user as userTable,
 } from "@/db/schema";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 
 type ValidateQrCodeResult =
@@ -33,10 +32,7 @@ type ValidateQrCodeResult =
     };
 
 export async function getUsers(page = 1, pageSize = 20, searchQuery = "") {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { user_data: ["view"] });
+  await getAuthorizedSession({ skipCache: true }, { user_data: ["view"] });
 
   const users = await db.query.user.findMany({
     where: {
@@ -65,10 +61,7 @@ export async function getUsers(page = 1, pageSize = 20, searchQuery = "") {
 
 // Fetch all check-ins and return user names, event names, and check-in time
 export async function getCheckins(page = 1, pageSize = 20, searchQuery = "") {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { checkins: ["view"] });
+  await getAuthorizedSession({ skipCache: true }, { checkins: ["view"] });
 
   const checkins = await db.query.checkin.findMany({
     with: {
@@ -107,10 +100,7 @@ export async function getCheckins(page = 1, pageSize = 20, searchQuery = "") {
 export async function batchUpdateCheckins(
   changes: Record<string, Partial<typeof checkinTable._.columns>>,
 ) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { checkins: ["manage"] });
+  await getAuthorizedSession({ skipCache: true }, { checkins: ["manage"] });
 
   const updatedCheckins = await db.transaction(async (tx) => {
     const updatePromises = Object.entries(changes).map(([checkinId, fields]) =>
@@ -122,10 +112,10 @@ export async function batchUpdateCheckins(
 }
 
 export async function createEvent(data: typeof eventTable.$inferInsert) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { events: ["create"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { events: ["create"] },
+  );
 
   return await db
     .insert(eventTable)
@@ -152,10 +142,10 @@ export async function updateEvent(
   eventId: string,
   data: typeof eventTable.$inferInsert,
 ) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { events: ["manage"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { events: ["manage"] },
+  );
 
   return await db
     .update(eventTable)
@@ -180,10 +170,10 @@ export async function updateEvent(
 }
 
 export async function deleteEvent(eventId: string) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { events: ["delete"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { events: ["delete"] },
+  );
 
   return await db
     .delete(eventTable)
@@ -198,10 +188,10 @@ export async function validateQrCode(
   scannedCode: string,
   eventId: string,
 ): Promise<ValidateQrCodeResult> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { checkins: ["perform"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { checkins: ["perform"] },
+  );
 
   const admin = await db.query.user.findFirst({
     where: { id: session?.session.userId },
@@ -316,10 +306,10 @@ export async function manualCheckIn(
     chaperonePhone: string;
   };
 }> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { checkins: ["perform"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { checkins: ["perform"] },
+  );
 
   const admin = await db.query.user.findFirst({
     where: { id: session?.session.userId },
@@ -422,10 +412,10 @@ export async function manualCheckIn(
 }
 
 export async function fetchScanHistory() {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { checkins: ["view"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { checkins: ["view"] },
+  );
 
   const history = await db.query.scanAttempt.findMany({
     with: {
@@ -457,10 +447,10 @@ export async function updateUserField(
   field: string,
   value: unknown,
 ) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { user_data: ["manage"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { user_data: ["manage"] },
+  );
   return await db
     .update(userTable)
     .set({ [field]: value })
@@ -473,10 +463,10 @@ export async function updateParticipantField(
   field: string,
   value: unknown,
 ) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { user_data: ["manage"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { user_data: ["manage"] },
+  );
   return await db
     .update(participantInfoTable)
     .set({ [field]: value })
@@ -487,10 +477,10 @@ export async function updateParticipantField(
 export async function batchUpdateUsers(
   changes: Record<string, Partial<typeof userTable.$inferInsert>>,
 ) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { user_data: ["manage"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { user_data: ["manage"] },
+  );
 
   const updatedUsers = await db.transaction(async (tx) => {
     const updatePromises = Object.entries(changes).map(([userId, fields]) =>
@@ -506,10 +496,10 @@ export async function batchUpdateUsers(
 }
 
 export async function getEventById(eventId: string) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { events: ["manage"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { events: ["manage"] },
+  );
   return await db.query.event.findFirst({
     where: { id: eventId },
     columns: {
@@ -525,10 +515,10 @@ export async function getEventById(eventId: string) {
 }
 
 export async function getUserById(userId: string) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { user_data: ["view"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { user_data: ["view"] },
+  );
   return await db.query.user.findFirst({
     where: { id: userId },
     with: {
@@ -547,10 +537,10 @@ export async function getUserById(userId: string) {
 export async function batchUpdateParticipants(
   changes: Record<string, Partial<typeof participantInfoTable.$inferInsert>>,
 ) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { user_data: ["manage"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { user_data: ["manage"] },
+  );
 
   const updatedParticipants = await db.transaction(async (tx) => {
     const updatePromises = Object.entries(changes).map(
@@ -567,26 +557,26 @@ export async function batchUpdateParticipants(
 }
 
 export async function getTotalRegistrationNumber() {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { user_data: ["view"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { user_data: ["view"] },
+  );
   return await db.$count(participantInfoTable);
 }
 
 export async function getEventCheckinCount(eventId: string) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { checkins: ["view"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { checkins: ["view"] },
+  );
   return await db.$count(checkinTable, eq(checkinTable.eventId, eventId));
 }
 
 export async function searchUsers(searchQuery: string) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { user_data: ["view"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { user_data: ["view"] },
+  );
   const trimmed = searchQuery.trim();
   const [first, last] = trimmed.split(" ", 2);
 
@@ -624,10 +614,10 @@ export async function getReservationRequests(
   pageSize = 10,
   searchQuery = "",
 ) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { room_reservations: ["view"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { room_reservations: ["view"] },
+  );
 
   const rawRequests = await db.query.reservationRequest.findMany({
     where: searchQuery
@@ -686,10 +676,10 @@ export async function assignRoomToRequest(
   requestId: string,
   themedRoomId: string | null,
 ): Promise<void> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { room_reservations: ["manage"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { room_reservations: ["manage"] },
+  );
   await db
     .update(reservationRequestTable)
     .set({ themedRoomId })
@@ -699,10 +689,10 @@ export async function assignRoomToRequest(
 export async function deleteReservationRequest(
   requestId: string,
 ): Promise<void> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { room_reservations: ["delete"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { room_reservations: ["delete"] },
+  );
   await db
     .delete(reservationRequestTable)
     .where(eq(reservationRequestTable.id, requestId));
@@ -711,10 +701,10 @@ export async function deleteReservationRequest(
 export async function getThemedRooms(): Promise<
   (typeof themedRoomTable.$inferSelect)[]
 > {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { room_reservations: ["view"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { room_reservations: ["view"] },
+  );
   return await db.query.themedRoom.findMany({ orderBy: { name: "asc" } });
 }
 
@@ -722,10 +712,10 @@ export async function createThemedRoom(data: {
   name: string;
   location: string;
 }): Promise<void> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { themed_rooms: ["create"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { themed_rooms: ["create"] },
+  );
   await db.insert(themedRoomTable).values(data);
 }
 
@@ -733,17 +723,17 @@ export async function updateThemedRoom(
   id: string,
   data: { name?: string; location?: string },
 ): Promise<void> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { themed_rooms: ["manage"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { themed_rooms: ["manage"] },
+  );
   await db.update(themedRoomTable).set(data).where(eq(themedRoomTable.id, id));
 }
 
 export async function deleteThemedRoom(id: string): Promise<void> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { themed_rooms: ["delete"] });
+  await getAuthorizedSession(
+    { skipCache: true },
+    { themed_rooms: ["delete"] },
+  );
   await db.delete(themedRoomTable).where(eq(themedRoomTable.id, id));
 }

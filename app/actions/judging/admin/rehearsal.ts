@@ -20,7 +20,7 @@ import {
   projectVisit as projectVisitTable,
 } from "@/db/schema";
 import { logAuditEvent } from "@/lib/auditLog";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import {
   type SetupJudgeInfoInput,
@@ -82,11 +82,10 @@ export async function startRehearsalMode(
   | { success: true; demoProjectCount: number }
   | { success: false; error: string }
 > {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   const parsed = startRehearsalInputSchema.safeParse(input);
   if (!parsed.success) {
@@ -252,11 +251,10 @@ export async function addRehearsalJudge(
 ): Promise<
   { success: true; judgeInfoId: string } | { success: false; error: string }
 > {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   const parsed = setupJudgeInfoInputSchema.safeParse(input);
   if (!parsed.success) {
@@ -344,11 +342,10 @@ export async function addRehearsalJudge(
 export async function simulateRehearsalVisits(): Promise<
   { success: true; visitsCreated: number } | { success: false; error: string }
 > {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   try {
     const config = await getOrCreateJudgingConfig();
@@ -532,11 +529,10 @@ export async function simulateRehearsalVisits(): Promise<
 export async function resetAndExitRehearsalMode(): Promise<
   { success: true } | { success: false; error: string }
 > {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   try {
     const current = await getOrCreateJudgingConfig();

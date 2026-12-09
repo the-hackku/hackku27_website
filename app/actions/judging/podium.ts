@@ -2,13 +2,12 @@
 
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
 import {
   judgeInfo as judgeInfoTable,
   judgePodium as judgePodiumTable,
   projectVisit as projectVisitTable,
 } from "@/db/schema";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import { fitTrackRanking, type TrackComparison } from "@/lib/judging";
 import {
@@ -136,14 +135,10 @@ async function computeAndSeedJudgePodium(judgeId: string) {
 }
 
 export async function getJudgePodium() {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["participate"] });
-  if (!session) {
-    throw new Error("Not authenticated");
-  }
+  const session = await getAuthorizedSession(
+    { skipCache: false },
+    { judging: ["participate"] },
+  );
 
   const judgingConfig = await db.query.judgingConfig.findFirst({
     where: {

@@ -2,7 +2,6 @@
 
 import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
 import {
   getErrorMessage,
   getOrCreateJudgingConfig,
@@ -15,7 +14,7 @@ import {
   projectVisit as projectVisitTable,
 } from "@/db/schema";
 import { logAuditEvent } from "@/lib/auditLog";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import type { AdminActionResult } from "@/types/actions";
 import {
@@ -26,11 +25,10 @@ import {
 export async function pauseJudging(): Promise<
   AdminActionResult<{ config: JudgingConfigSelect }>
 > {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   try {
     const current = await getOrCreateJudgingConfig();
@@ -74,11 +72,10 @@ export async function pauseJudging(): Promise<
 export async function resumeJudging(): Promise<
   AdminActionResult<{ config: JudgingConfigSelect }>
 > {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   try {
     const current = await getOrCreateJudgingConfig();
@@ -102,7 +99,7 @@ export async function resumeJudging(): Promise<
     await logAuditEvent({
       type: current.isRehearsal ? "judging_rehearsal" : "judging",
       action: "RESUME_JUDGING",
-      actorId: session?.session.userId,
+      actorId: session.session.userId,
       targetType: "config",
       targetId: "singleton",
       summary: "Resumed judging",
@@ -122,11 +119,10 @@ export async function resumeJudging(): Promise<
 export async function transitionJudgingPhase(
   input: TransitionJudgingPhaseInput,
 ): Promise<AdminActionResult<{ config: JudgingConfigSelect }>> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   try {
     const parsed = transitionJudgingPhaseInputSchema.safeParse(input);

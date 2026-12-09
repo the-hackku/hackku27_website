@@ -2,7 +2,6 @@
 
 import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
 import {
   getErrorMessage,
   getJudgingAuditLogType,
@@ -15,7 +14,7 @@ import {
   projectVisit as projectVisitTable,
 } from "@/db/schema";
 import { logAuditEvent } from "@/lib/auditLog";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import type { AdminActionResult } from "@/types/actions";
 import {
@@ -38,11 +37,10 @@ import {
 export async function disqualifyProject(
   input: DisqualifyProjectInput,
 ): Promise<AdminActionResult<{ project: ProjectSelect }>> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { projects: ["disqualify"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { projects: ["disqualify"] },
+  );
 
   try {
     const parsed = disqualifyProjectInputSchema.safeParse(input);
@@ -111,11 +109,10 @@ export async function disqualifyProject(
 export async function requalifyProject(
   input: ProjectIdInput,
 ): Promise<AdminActionResult<{ project: ProjectSelect }>> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { projects: ["disqualify"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { projects: ["disqualify"] },
+  );
 
   try {
     const parsed = projectIdInputSchema.safeParse(input);
@@ -166,11 +163,10 @@ export async function adminUnlockProject(input: ProjectIdInput): Promise<
     unlockedJudgeId: string | null;
   }>
 > {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   try {
     const parsed = projectIdInputSchema.safeParse(input);
@@ -244,11 +240,10 @@ export async function adminUnlockProject(input: ProjectIdInput): Promise<
 export async function clearProjectAbsent(
   input: ProjectIdInput,
 ): Promise<AdminActionResult<{ project: ProjectSelect }>> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   try {
     const parsed = projectIdInputSchema.safeParse(input);
@@ -293,11 +288,10 @@ export async function clearProjectAbsent(
 export async function clearProjectFlag(
   input: ClearProjectFlagInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   const parsed = clearProjectFlagInputSchema.safeParse(input);
   if (!parsed.success) {
@@ -334,11 +328,10 @@ export async function clearProjectFlag(
 export async function clearAllProjectFlags(
   input: ProjectIdInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   const parsed = projectIdInputSchema.safeParse(input);
   if (!parsed.success) {
@@ -375,11 +368,10 @@ export async function clearAllProjectFlags(
 export async function setProjectPriority(
   input: SetProjectPriorityInput,
 ): Promise<AdminActionResult<{ project: ProjectSelect }>> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   try {
     const parsed = setProjectPriorityInputSchema.safeParse(input);
@@ -436,11 +428,10 @@ export async function setProjectPriority(
 export async function updateProjectLocation(
   input: UpdateProjectLocationInput,
 ): Promise<AdminActionResult<{ project: ProjectSelect }>> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   try {
     const parsed = updateProjectLocationInputSchema.safeParse(input);
@@ -510,11 +501,10 @@ export async function updateProjectLocation(
 export async function autoAssignProjectTables(): Promise<
   { success: true; count: number } | { success: false; error: string }
 > {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   try {
     const config = await getOrCreateJudgingConfig();
@@ -579,11 +569,10 @@ export async function batchDisqualifyProjects(
 ): Promise<
   { success: true; count: number } | { success: false; error: string }
 > {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { projects: ["disqualify"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { projects: ["disqualify"] },
+  );
 
   const parsed = batchDisqualifyProjectsInputSchema.safeParse(input);
   if (!parsed.success) {
@@ -650,11 +639,10 @@ export async function batchClearProjectFlags(
 ): Promise<
   { success: true; count: number } | { success: false; error: string }
 > {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   const parsed = batchProjectIdsInputSchema.safeParse(input);
   if (!parsed.success) {

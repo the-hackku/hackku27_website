@@ -2,7 +2,6 @@
 
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
 import {
   getErrorMessage,
   getJudgingAuditLogType,
@@ -15,7 +14,7 @@ import {
   user as userTable,
 } from "@/db/schema";
 import { logAuditEvent } from "@/lib/auditLog";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import type { AdminActionResult } from "@/types/actions";
 import {
@@ -32,11 +31,10 @@ import {
 export async function createJudgingPanel(
   input: CreatePanelInput,
 ): Promise<AdminActionResult<{ panel: JudgeInfoSelect }>> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   try {
     const parsed = createPanelInputSchema.safeParse(input);
@@ -128,7 +126,7 @@ export async function createJudgingPanel(
     await logAuditEvent({
       type: config.isRehearsal ? "judging_rehearsal" : "judging",
       action: "CREATE_PANEL",
-      actorId: session?.session.userId,
+      actorId: session.session.userId,
       targetType: "panel",
       targetId: result.panel.id,
       summary: `Created finals panel (${track ?? (challengeId ? "Challenge" : "Unassigned")}) with ${panelUserIds.length} member${panelUserIds.length === 1 ? "" : "s"}`,
@@ -147,11 +145,10 @@ export async function createJudgingPanel(
 export async function assignPanelToTrack(
   input: AssignPanelToTrackInput,
 ): Promise<AdminActionResult<{ panel: JudgeInfoSelect }>> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   try {
     const parsed = assignPanelToTrackInputSchema.safeParse(input);
@@ -217,7 +214,7 @@ export async function assignPanelToTrack(
     await logAuditEvent({
       type: await getJudgingAuditLogType(),
       action: "ASSIGN_PANEL",
-      actorId: session?.session.userId,
+      actorId: session.session.userId,
       targetType: "panel",
       targetId: result.panel.id,
       summary: `Assigned finals panel to ${track} track`,
@@ -236,11 +233,10 @@ export async function assignPanelToTrack(
 export async function assignPanelToChallenge(
   input: AssignPanelToChallengeInput,
 ): Promise<AdminActionResult<{ panel: JudgeInfoSelect }>> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   try {
     const parsed = assignPanelToChallengeInputSchema.safeParse(input);
@@ -327,7 +323,7 @@ export async function assignPanelToChallenge(
     await logAuditEvent({
       type: await getJudgingAuditLogType(),
       action: "ASSIGN_PANEL",
-      actorId: session?.session.userId,
+      actorId: session.session.userId,
       targetType: "panel",
       targetId: result.panel.id,
       summary: "Assigned finals panel to challenge",
@@ -348,11 +344,10 @@ export async function assignPanelToChallenge(
 export async function updateJudgingPanelMembers(
   input: UpdatePanelMembersInput,
 ): Promise<AdminActionResult<{ panel: JudgeInfoSelect }>> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   try {
     const parsed = updatePanelMembersInputSchema.safeParse(input);
@@ -405,7 +400,7 @@ export async function updateJudgingPanelMembers(
     await logAuditEvent({
       type: await getJudgingAuditLogType(),
       action: "UPDATE_PANEL_MEMBERS",
-      actorId: session?.session.userId,
+      actorId: session.session.userId,
       targetType: "panel",
       targetId: result.panel.id,
       summary: `Updated finals panel members (${panelUserIds.length} member${panelUserIds.length === 1 ? "" : "s"})`,

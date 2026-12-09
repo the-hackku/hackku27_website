@@ -2,7 +2,6 @@
 
 import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
 import { getJudgingAuditLogType } from "@/app/actions/judging/admin/analysis";
 import {
   challenge as challengeTable,
@@ -11,7 +10,7 @@ import {
   projectVisit as projectVisitTable,
 } from "@/db/schema";
 import { logAuditEvent } from "@/lib/auditLog";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import {
   type BatchSetJudgePresenceInput,
@@ -30,11 +29,7 @@ import {
 } from "@/types/schemas/judging";
 
 export async function getJudgeJudgingDetails(input: JudgeInfoIdInput) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["view"] });
+  await getAuthorizedSession({ skipCache: true }, { judging: ["view"] });
 
   const parsed = judgeInfoIdInputSchema.safeParse(input);
   if (!parsed.success) {
@@ -184,11 +179,10 @@ export async function getJudgeJudgingDetails(input: JudgeInfoIdInput) {
 export async function adminSetJudgePresence(
   input: SetJudgePresenceInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   const parsed = setJudgePresenceInputSchema.safeParse(input);
   if (!parsed.success) {
@@ -234,7 +228,7 @@ export async function adminSetJudgePresence(
     await logAuditEvent({
       type: await getJudgingAuditLogType(),
       action: isPresent ? "CHECK_IN_JUDGE" : "CHECK_OUT_JUDGE",
-      actorId: session?.session.userId,
+      actorId: session.session.userId,
       targetType: "judge",
       targetId: judgeInfoId,
       summary: isPresent
@@ -260,11 +254,10 @@ export async function adminSetupJudgeInfo(
 ): Promise<
   { success: true; judgeInfoId: string } | { success: false; error: string }
 > {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   const parsed = setupJudgeInfoInputSchema.safeParse(input);
   if (!parsed.success) {
@@ -328,7 +321,7 @@ export async function adminSetupJudgeInfo(
     await logAuditEvent({
       type: await getJudgingAuditLogType(),
       action: "SETUP_JUDGE_PROFILE",
-      actorId: session?.session.userId,
+      actorId: session.session.userId,
       targetType: "judge",
       targetId: created.id,
       summary: `Created judge profile (${track ?? "Sponsor"}${isPresent ? ", checked in" : ""})`,
@@ -358,11 +351,10 @@ export async function batchSetJudgePresence(
 ): Promise<
   { success: true; count: number } | { success: false; error: string }
 > {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   const parsed = batchSetJudgePresenceInputSchema.safeParse(input);
   if (!parsed.success) {
@@ -410,7 +402,7 @@ export async function batchSetJudgePresence(
           action: isPresent
             ? "BATCH_CHECK_IN_JUDGES"
             : "BATCH_CHECK_OUT_JUDGES",
-          actorId: session?.session.userId,
+          actorId: session.session.userId,
           targetType: "judge",
           summary: `${isPresent ? "Batch checked in" : "Batch checked out"} ${rows.length} judge${rows.length === 1 ? "" : "s"}`,
           metadata: { count: rows.length, judgeInfoIds },
@@ -441,11 +433,10 @@ export async function batchSetupJudgeInfo(
 ): Promise<
   { success: true; count: number } | { success: false; error: string }
 > {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   const parsed = batchSetupJudgeInfoInputSchema.safeParse(input);
   if (!parsed.success) {
@@ -463,7 +454,7 @@ export async function batchSetupJudgeInfo(
         where: { id: sponsorAssignmentId },
         columns: { id: true, isSponsor: true },
       });
-      if (!(challenge && challenge.isSponsor)) {
+      if (!challenge?.isSponsor) {
         return { success: false, error: "Invalid sponsor challenge" };
       }
     }
@@ -502,7 +493,7 @@ export async function batchSetupJudgeInfo(
         {
           type: logType,
           action: "BATCH_SETUP_JUDGES",
-          actorId: session?.session.userId,
+          actorId: session.session.userId,
           targetType: "judge",
           summary: `Created judge profiles for ${missingUserIds.length} user${missingUserIds.length === 1 ? "" : "s"} (${track ?? "Sponsor"})`,
           metadata: {
@@ -534,11 +525,10 @@ export async function batchSetupJudgeInfo(
 export async function adminUpdateJudgeAssignment(
   input: UpdateJudgeAssignmentInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["manage"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
 
   const parsed = updateJudgeAssignmentInputSchema.safeParse(input);
   if (!parsed.success) {

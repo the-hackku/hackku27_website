@@ -37,13 +37,7 @@ export async function getAuthenticatedJudge() {
     unauthorized();
   }
 
-  const [permResult, judgeInfo, judgingConfig] = await Promise.all([
-    auth.api.userHasPermission({
-      body: {
-        userId: session.session.userId,
-        permissions: { judging: ["participate"] },
-      },
-    }),
+  const [judgeInfo, judgingConfig] = await Promise.all([
     db.query.judgeInfo.findFirst({
       where: {
         userId: session.session.userId,
@@ -62,18 +56,8 @@ export async function getAuthenticatedJudge() {
   const isRehearsalDemoJudge =
     Boolean(judgingConfig?.isRehearsal) && Boolean(judgeInfo?.isDemo);
 
-  if (!(permResult.success || isRehearsalDemoJudge)) {
+  if (!(judgeInfo && isRehearsalDemoJudge)) {
     forbidden();
-  }
-  if (
-    permResult.success &&
-    session.session.role === "admin" &&
-    !session.session.twoFactorEnabled
-  ) {
-    throw new Error("Two-factor authentication is required for admin users");
-  }
-  if (!judgeInfo) {
-    throw new Error("Judge info not found");
   }
   return judgeInfo;
 }

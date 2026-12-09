@@ -1,7 +1,6 @@
 "use server";
 
 import { asc, desc, eq } from "drizzle-orm";
-import { headers } from "next/headers";
 import {
   computeRoomAndChallengeAnalysis,
   EXPECTED_VISITS_PER_JUDGE,
@@ -20,18 +19,17 @@ import {
   projectVisit as projectVisitTable,
   user as userTable,
 } from "@/db/schema";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import { auth, getAuthorizedSession } from "@/lib/auth/auth";
 import { roles } from "@/lib/auth/permissions";
 import { db } from "@/lib/db";
 
 export async function getJudgingAdminDashboardData() {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  await hasPermissions(session, { judging: ["view"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["view"] },
+  );
 
-  const userId = session?.session.userId;
+  const { userId } = session.session;
   const config = await getOrCreateJudgingConfig();
   const { isRehearsal } = config;
   const auditLogType = isRehearsal ? "judging_rehearsal" : "judging";

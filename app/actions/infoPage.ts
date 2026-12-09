@@ -2,7 +2,7 @@
 
 import { headers } from "next/headers";
 import { infoPageContent as infoPageContentTable } from "@/db/schema";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import { auth, getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 
 export async function getInfoPage(): Promise<
@@ -19,10 +19,7 @@ export async function updateInfoPage(data: {
   titleImageUrl?: string | null;
   logoUrl?: string | null;
 }): Promise<typeof infoPageContentTable.$inferSelect> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { info_pages: ["manage"] });
+  await getAuthorizedSession({ skipCache: true }, { info_pages: ["manage"] });
 
   await db
     .insert(infoPageContentTable)

@@ -11,6 +11,7 @@ import {
   twoFactor,
 } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
+import { headers } from "next/headers";
 import { forbidden, unauthorized } from "next/navigation";
 import { jsx } from "react/jsx-runtime";
 import MagicLink from "@/components/email/MagicLink";
@@ -34,6 +35,10 @@ import type { MLHUserProfile } from "@/types/oauth/mymlh";
 type PermissionMap = {
   [Resource in keyof typeof ac.statements]?: (typeof ac.statements)[Resource][number][];
 };
+
+interface GetAuthorizedSessionOptions {
+  skipCache?: boolean;
+}
 
 const PHONE_NUMBER_PREFIX_REGEX = /^\+/;
 
@@ -266,15 +271,19 @@ export const auth = betterAuth({
   },
 });
 
-export async function hasPermissions(
-  session: Awaited<ReturnType<typeof auth.api.getSession>>,
+export async function getAuthorizedSession(
+  options: GetAuthorizedSessionOptions,
   resources: PermissionMap,
-): Promise<boolean> {
+): Promise<NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>> {
+  const session = await auth.api.getSession({
+    headers: await headers(),
+    query: { disableCookieCache: options.skipCache ?? false },
+  });
   if (!session) {
     unauthorized();
   }
   if (session.session.role === "admin" && !session.session.twoFactorEnabled) {
-    throw new Error("Two-factor authentication is required for admin users");
+    forbidden();
   }
   const data = await auth.api.userHasPermission({
     body: {
@@ -283,7 +292,18 @@ export async function hasPermissions(
     },
   });
   if (data.success) {
-    return data.success;
+    return session;
   }
   forbidden();
+}
+
+export async function getAuthorizedAdminSessionNoThrow(
+  options: GetAuthorizedSessionOptions,
+  resources: PermissionMap,
+): Promise<Awaited<ReturnType<typeof auth.api.getSession>>> {
+  try {
+    return await getAuthorizedSession(options, resources);
+  } catch {
+    return null;
+  }
 }
