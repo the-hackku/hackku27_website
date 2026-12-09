@@ -2,13 +2,11 @@
 
 import { and, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
-import { forbidden, unauthorized } from "next/navigation";
+import { computeRoomAndChallengeAnalysis } from "@/app/actions/judging/admin/analysis";
 import {
-  computeRoomAndChallengeAnalysis,
+  getAuthenticatedJudgingUser,
   getErrorMessage,
-  getOrCreateJudgingConfig,
-} from "@/app/actions/judging/admin/analysis";
+} from "@/app/actions/judging/judging";
 import { judging } from "@/constants";
 import {
   type EventTrack,
@@ -18,7 +16,6 @@ import {
   user as userTable,
 } from "@/db/schema";
 import { logAuditEvent } from "@/lib/auditLog";
-import { auth } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import {
   type FinalsPanelStateDTO,
@@ -35,40 +32,6 @@ import {
   setSponsorWinnerInputSchema,
   submitFinalsWinnersInputSchema,
 } from "@/types/schemas/judging";
-
-async function getAuthenticatedJudgingUser() {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  if (!session) {
-    unauthorized();
-  }
-
-  const { userId } = session.session;
-  const [permResult, judgeInfo, config] = await Promise.all([
-    auth.api.userHasPermission({
-      body: {
-        userId,
-        permissions: { judging: ["participate"] },
-      },
-    }),
-    db.query.judgeInfo.findFirst({
-      where: { userId },
-      with: {
-        sponsorAssignment: true,
-      },
-    }),
-    getOrCreateJudgingConfig(),
-  ]);
-
-  const isRehearsalDemoJudge = config.isRehearsal && Boolean(judgeInfo?.isDemo);
-  if (!(permResult.success || isRehearsalDemoJudge)) {
-    forbidden();
-  }
-
-  return { userId, judgeInfo, config };
-}
 
 function getPanelLabel(panel: {
   panelType: "GENERAL" | "THEME" | "CHALLENGE" | null;

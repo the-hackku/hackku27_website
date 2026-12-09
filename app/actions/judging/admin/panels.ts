@@ -2,11 +2,11 @@
 
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { getJudgingAuditLogType } from "@/app/actions/judging/admin/adminJudging";
 import {
   getErrorMessage,
-  getJudgingAuditLogType,
   getOrCreateJudgingConfig,
-} from "@/app/actions/judging/admin/analysis";
+} from "@/app/actions/judging/judging";
 import {
   challenge as challengeTable,
   type JudgeInfoSelect,

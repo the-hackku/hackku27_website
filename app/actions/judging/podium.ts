@@ -7,7 +7,6 @@ import {
   judgePodium as judgePodiumTable,
   projectVisit as projectVisitTable,
 } from "@/db/schema";
-import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import { fitTrackRanking, type TrackComparison } from "@/lib/judging";
 import {
@@ -15,7 +14,7 @@ import {
   type UpdateJudgePodiumInput,
   updateJudgePodiumInputSchema,
 } from "@/types/schemas/judging";
-import { getAuthenticatedJudge } from "./judge";
+import { getAuthenticatedJudgingUser, getErrorMessage } from "./judging";
 
 async function computeAndSeedJudgePodium(judgeId: string) {
   const completedVisits = await db.query.projectVisit.findMany({
@@ -135,52 +134,48 @@ async function computeAndSeedJudgePodium(judgeId: string) {
 }
 
 export async function getJudgePodium() {
-  const session = await getAuthorizedSession(
-    { skipCache: false },
-    { judging: ["participate"] },
-  );
+  const { userId, config } = await getAuthenticatedJudgingUser();
 
-  const judgingConfig = await db.query.judgingConfig.findFirst({
-    where: {
-      id: "singleton",
-    },
-  });
-  if (!judgingConfig) {
-    throw new Error(
-      "Judging configuration not found, please contact a volunteer",
-    );
-  }
-  if (judgingConfig.phase !== "PODIUM") {
-    throw new Error(
-      "Judging is not currently in the podium phase, please contact a volunteer if you believe this is a mistake",
-    );
-  }
+  try {
+    if (config.phase !== "PODIUM") {
+      return {
+        success: false as const,
+        error:
+          "Judging is not currently in the podium phase, please contact a volunteer if you believe this is a mistake",
+      };
+    }
 
-  const judgeInfo = await db.query.judgeInfo.findFirst({
-    where: {
-      userId: session.session.userId,
-    },
-    with: {
-      judgePodiums: {
-        orderBy: {
-          rank: "asc",
-        },
-        with: {
-          project: {
-            columns: {
-              id: true,
-              name: true,
-              location: true,
+    const judgeInfo = await db.query.judgeInfo.findFirst({
+      where: {
+        userId,
+      },
+      with: {
+        judgePodiums: {
+          orderBy: {
+            rank: "asc",
+          },
+          with: {
+            project: {
+              columns: {
+                id: true,
+                name: true,
+                location: true,
+              },
             },
           },
         },
       },
-    },
-  });
-  if (!judgeInfo) {
-    throw new Error("Judge info not found");
+    });
+    if (!judgeInfo) {
+      return { success: false as const, error: "Judge info not found" };
+    }
+    return { success: true as const, podium: judgeInfo.judgePodiums };
+  } catch (err) {
+    return {
+      success: false as const,
+      error: getErrorMessage(err, "Failed to load podium."),
+    };
   }
-  return judgeInfo.judgePodiums;
 }
 
 export interface PodiumProjectItem {
@@ -205,21 +200,10 @@ export type JudgePodiumWorkspaceData =
     };
 
 export async function getJudgePodiumWorkspaceData(): Promise<JudgePodiumWorkspaceData> {
-  const judgeInfo = await getAuthenticatedJudge();
+  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
 
   try {
-    const judgingConfig = await db.query.judgingConfig.findFirst({
-      where: {
-        id: "singleton",
-      },
-    });
-    if (!judgingConfig) {
-      return {
-        success: false,
-        error: "Judging configuration not found, please contact a volunteer.",
-      };
-    }
-    if (judgingConfig.phase !== "PODIUM") {
+    if (config.phase !== "PODIUM") {
       return {
         success: false,
         error: "Judging is not currently in the podium phase.",
@@ -284,7 +268,7 @@ export async function getJudgePodiumWorkspaceData(): Promise<JudgePodiumWorkspac
     if (
       podiumProjectIds.length === 0 &&
       !judgeInfo.isPodiumLocked &&
-      !judgingConfig.isPaused &&
+      !config.isPaused &&
       visitedProjects.length > 0
     ) {
       const seeded = await computeAndSeedJudgePodium(judgeInfo.id);
@@ -310,35 +294,41 @@ export async function getJudgePodiumWorkspaceData(): Promise<JudgePodiumWorkspac
 }
 
 export async function generateJudgePodium() {
-  const judgeInfo = await getAuthenticatedJudge();
+  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
 
-  const judgingConfig = await db.query.judgingConfig.findFirst({
-    where: {
-      id: "singleton",
-    },
-  });
-  if (!judgingConfig) {
-    throw new Error(
-      "Judging configuration not found, please contact a volunteer",
-    );
-  }
-  if (judgingConfig.isPaused) {
-    throw new Error("Judging is currently paused");
-  }
-  if (judgingConfig.phase !== "PODIUM") {
-    throw new Error(
-      "Judging is not currently in the podium phase, please contact a volunteer if you believe this is a mistake",
-    );
-  }
+  try {
+    if (config.isPaused) {
+      return { success: false as const, error: "Judging is currently paused" };
+    }
+    if (config.phase !== "PODIUM") {
+      return {
+        success: false as const,
+        error:
+          "Judging is not currently in the podium phase, please contact a volunteer if you believe this is a mistake",
+      };
+    }
 
-  if (judgeInfo.track === null) {
-    throw new Error("Only track judges have a Phase 2 podium");
-  }
-  if (judgeInfo.isPodiumLocked) {
-    throw new Error("Podium is already locked and cannot be regenerated");
-  }
+    if (judgeInfo.track === null) {
+      return {
+        success: false as const,
+        error: "Only track judges have a Phase 2 podium",
+      };
+    }
+    if (judgeInfo.isPodiumLocked) {
+      return {
+        success: false as const,
+        error: "Podium is already locked and cannot be regenerated",
+      };
+    }
 
-  return computeAndSeedJudgePodium(judgeInfo.id);
+    const podium = await computeAndSeedJudgePodium(judgeInfo.id);
+    return { success: true as const, podium };
+  } catch (err) {
+    return {
+      success: false as const,
+      error: getErrorMessage(err, "Failed to generate podium."),
+    };
+  }
 }
 
 export async function updateJudgePodium(
@@ -347,7 +337,7 @@ export async function updateJudgePodium(
   | { success: true; podium: (typeof judgePodiumTable.$inferSelect)[] }
   | { success: false; error: string }
 > {
-  const judgeInfo = await getAuthenticatedJudge();
+  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
   const parsed = updateJudgePodiumInputSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -358,21 +348,10 @@ export async function updateJudgePodium(
   const { projectIds } = parsed.data;
 
   try {
-    const judgingConfig = await db.query.judgingConfig.findFirst({
-      where: {
-        id: "singleton",
-      },
-    });
-    if (!judgingConfig) {
-      return {
-        success: false,
-        error: "Judging configuration not found, please contact a volunteer",
-      };
-    }
-    if (judgingConfig.isPaused) {
+    if (config.isPaused) {
       return { success: false, error: "Judging is currently paused" };
     }
-    if (judgingConfig.phase !== "PODIUM") {
+    if (config.phase !== "PODIUM") {
       return {
         success: false,
         error:
@@ -471,7 +450,7 @@ export async function submitJudgePodium(
 ): Promise<
   { success: true; isPodiumLocked: true } | { success: false; error: string }
 > {
-  const judgeInfo = await getAuthenticatedJudge();
+  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
 
   let providedProjectIds: string[] | null = null;
   if (input !== undefined) {
@@ -486,21 +465,10 @@ export async function submitJudgePodium(
   }
 
   try {
-    const judgingConfig = await db.query.judgingConfig.findFirst({
-      where: {
-        id: "singleton",
-      },
-    });
-    if (!judgingConfig) {
-      return {
-        success: false,
-        error: "Judging configuration not found, please contact a volunteer",
-      };
-    }
-    if (judgingConfig.isPaused) {
+    if (config.isPaused) {
       return { success: false, error: "Judging is currently paused" };
     }
-    if (judgingConfig.phase !== "PODIUM") {
+    if (config.phase !== "PODIUM") {
       return {
         success: false,
         error:

@@ -2,6 +2,7 @@
 
 import { and, arrayContains, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { getAuthenticatedJudgingUser } from "@/app/actions/judging/judging";
 import { judging } from "@/constants";
 import {
   type EventTrack,
@@ -19,7 +20,6 @@ import {
   type TrackData,
 } from "@/lib/judging";
 import { isComparisonRating } from "@/types/schemas/judging";
-import { getAuthenticatedJudge } from "./judge";
 
 const MIN_VIEWS_FLOOR = 3;
 const ANTI_STARVATION_WAIT_MS = 35 * 60 * 1000;
@@ -875,7 +875,8 @@ export type NextProjectResult =
     };
 
 export async function getNextProject(): Promise<NextProjectResult> {
-  const judgeInfo = await getAuthenticatedJudge();
+  const { judgeInfo, config: judgingConfig } =
+    await getAuthenticatedJudgingUser();
 
   if (!judgeInfo.isPresent) {
     return {
@@ -885,17 +886,6 @@ export async function getNextProject(): Promise<NextProjectResult> {
   }
 
   try {
-    const judgingConfig = await db.query.judgingConfig.findFirst({
-      where: {
-        id: "singleton",
-      },
-    });
-    if (!judgingConfig) {
-      return {
-        success: false,
-        error: "Judging configuration not found, please contact a volunteer.",
-      };
-    }
     if (judgingConfig.isPaused) {
       return {
         success: false,

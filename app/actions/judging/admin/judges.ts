@@ -2,7 +2,7 @@
 
 import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { getJudgingAuditLogType } from "@/app/actions/judging/admin/analysis";
+import { getJudgingAuditLogType } from "@/app/actions/judging/admin/adminJudging";
 import {
   challenge as challengeTable,
   judgeInfo as judgeInfoTable,

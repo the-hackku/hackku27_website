@@ -273,7 +273,7 @@ export const auth = betterAuth({
 
 export async function getAuthorizedSession(
   options: GetAuthorizedSessionOptions,
-  resources: PermissionMap,
+  resources?: PermissionMap,
 ): Promise<NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>> {
   const session = await auth.api.getSession({
     headers: await headers(),
@@ -284,6 +284,9 @@ export async function getAuthorizedSession(
   }
   if (session.session.role === "admin" && !session.session.twoFactorEnabled) {
     forbidden();
+  }
+  if (!resources || Object.keys(resources).length === 0) {
+    return session;
   }
   const data = await auth.api.userHasPermission({
     body: {

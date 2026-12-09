@@ -3,18 +3,15 @@
 import { createId } from "@paralleldrive/cuid2";
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
-import {
-  getErrorMessage,
-  getJudgingAuditLogType,
-} from "@/app/actions/judging/admin/analysis";
+import { getJudgingAuditLogType } from "@/app/actions/judging/admin/adminJudging";
+import { getErrorMessage } from "@/app/actions/judging/judging";
 import {
   type ChallengeSelect,
   challenge as challengeTable,
   project as projectTable,
 } from "@/db/schema";
 import { logAuditEvent } from "@/lib/auditLog";
-import { auth, getAuthorizedSession } from "@/lib/auth/auth";
+import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import type { AdminActionResult } from "@/types/actions";
 import {

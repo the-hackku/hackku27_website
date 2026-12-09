@@ -1,10 +1,11 @@
 import { and, eq, inArray } from "drizzle-orm";
+import { TRACKS } from "@/app/actions/judging/admin/adminJudging";
+import { getOrCreateJudgingConfig } from "@/app/actions/judging/judging";
 import { judging } from "@/constants";
 import {
   type ChallengeSelect,
   challenge as challengeTable,
   type EventTrack,
-  type JudgingConfigSelect,
   type JudgingPhase,
   judgePodium as judgePodiumTable,
   type ProjectSelect,
@@ -26,27 +27,6 @@ import {
   challengeRubricSchema,
   isComparisonRating,
 } from "@/types/schemas/judging";
-
-export const TRACKS: readonly EventTrack[] = ["GENERAL", "THEME"];
-
-export const EXPECTED_VISITS_PER_JUDGE = 13;
-export const MIN_VIEWS_FLOOR = 3;
-export const TARGET_MAX_PROJECTS_PER_JUDGE = 3.0;
-export const SPONSOR_TEAMS_PER_REP = 15;
-
-export const DEFAULT_JUDGING_CONFIG: Omit<JudgingConfigSelect, "updatedAt"> & {
-  updatedAt: Date;
-} = {
-  id: "singleton",
-  phase: "NOT_STARTED",
-  isPaused: false,
-  isRehearsal: false,
-  keepRehearsalLogs: true,
-  startedAt: null,
-  phaseStartedAt: null,
-  endedAt: null,
-  updatedAt: new Date(0),
-};
 
 export interface TrackProjectResult {
   projectId: string;
@@ -128,29 +108,6 @@ export interface RoomAndChallengeAnalysis {
   flaggedEntries: FlaggedChallengeEntry[];
   judgeMetricsById: Map<string, TrackJudgeMetrics>;
   challengeLeniencyByJudgeId: Map<string, number>;
-}
-
-export function getErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof Error && error.message.length > 0) {
-    return error.message;
-  }
-  return fallback;
-}
-
-export async function getOrCreateJudgingConfig(): Promise<JudgingConfigSelect> {
-  const existing = await db.query.judgingConfig.findFirst({
-    where: {
-      id: "singleton",
-    },
-  });
-  return existing ?? DEFAULT_JUDGING_CONFIG;
-}
-
-export async function getJudgingAuditLogType(): Promise<
-  "judging" | "judging_rehearsal"
-> {
-  const config = await getOrCreateJudgingConfig();
-  return config.isRehearsal ? "judging_rehearsal" : "judging";
 }
 
 function parseChallengeRubricMap(

@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import {
   getErrorMessage,
   getOrCreateJudgingConfig,
-} from "@/app/actions/judging/admin/analysis";
+} from "@/app/actions/judging/judging";
 import {
   type JudgingConfigSelect,
   judgingConfig as judgingConfigTable,

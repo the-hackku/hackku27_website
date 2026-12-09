@@ -1,38 +1,25 @@
 "use server";
 
 import { eq } from "drizzle-orm";
-import { headers } from "next/headers";
 import {
   participantInfo as participantInfoTable,
   user as userTable,
 } from "@/db/schema";
-import { auth } from "@/lib/auth/auth";
+import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import type { RegistrationData } from "@/types/schemas/participantForm";
 
 export async function registerUser(data: RegistrationData, resumeUrl?: string) {
   // Authenticate the user.
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  if (!session?.session.userId) {
-    throw new Error("User not authenticated");
-  }
+  const session = await getAuthorizedSession({ skipCache: true });
 
-  const user = await db.query.user.findFirst({
-    where: { id: session.session.userId },
-  });
-  if (!user) {
-    throw new Error("User not found");
-  }
-
-  if (user.isRegistered) {
+  if (session.session.isRegistered) {
     throw new Error("User is already registered");
   }
 
   await db.transaction(async (tx) => {
     await tx.insert(participantInfoTable).values({
-      userId: user.id,
+      userId: session.session.userId,
       firstName: data.firstName,
       lastName: data.lastName,
       phoneNumber: data.phoneNumber,
@@ -64,7 +51,7 @@ export async function registerUser(data: RegistrationData, resumeUrl?: string) {
     await tx
       .update(userTable)
       .set({ isRegistered: true })
-      .where(eq(userTable.id, user.id));
+      .where(eq(userTable.id, session.session.userId));
   });
   return { success: true };
 }

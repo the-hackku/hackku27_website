@@ -3,7 +3,10 @@
 import { and, desc, eq, isNull, lte, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
-import { forbidden, unauthorized } from "next/navigation";
+import {
+  getAuthenticatedJudgingUser,
+  getErrorMessage,
+} from "@/app/actions/judging/judging";
 import { judging } from "@/constants";
 import {
   judgeInfo as judgeInfoTable,
@@ -12,7 +15,6 @@ import {
   projectVisit as projectVisitTable,
 } from "@/db/schema";
 import { logAuditEvent } from "@/lib/auditLog";
-import { auth } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import {
   type ChallengeRubricInput,
@@ -27,53 +29,13 @@ import {
   projectIdInputSchema,
 } from "@/types/schemas/judging";
 
-export async function getAuthenticatedJudge() {
-  // Always bypass the session cookie cache on state-changing judging actions.
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  if (!session) {
-    unauthorized();
-  }
-
-  const [judgeInfo, judgingConfig] = await Promise.all([
-    db.query.judgeInfo.findFirst({
-      where: {
-        userId: session.session.userId,
-      },
-      with: {
-        currentlyJudgingProject: true,
-        sponsorAssignment: true,
-      },
-    }),
-    db.query.judgingConfig.findFirst({
-      where: { id: "singleton" },
-      columns: { isRehearsal: true },
-    }),
-  ]);
-
-  const isRehearsalDemoJudge =
-    Boolean(judgingConfig?.isRehearsal) && Boolean(judgeInfo?.isDemo);
-
-  if (!(judgeInfo && isRehearsalDemoJudge)) {
-    forbidden();
-  }
-  return judgeInfo;
-}
-
 export async function checkInJudge(): Promise<
   { success: true; isPresent: true } | { success: false; error: string }
 > {
-  const judgeInfo = await getAuthenticatedJudge();
+  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
 
   try {
-    const judgingConfig = await db.query.judgingConfig.findFirst({
-      where: {
-        id: "singleton",
-      },
-    });
-    if (!judgingConfig || judgingConfig.phase === "NOT_STARTED") {
+    if (config.phase === "NOT_STARTED") {
       return {
         success: false,
         error:
@@ -81,7 +43,7 @@ export async function checkInJudge(): Promise<
       };
     }
 
-    if (!judgingConfig.isRehearsal) {
+    if (!config.isRehearsal) {
       const requestHeaders = await headers();
       const country =
         requestHeaders.get("x-vercel-ip-country")?.trim().toUpperCase() ?? null;
@@ -97,13 +59,13 @@ export async function checkInJudge(): Promise<
         };
       }
     }
-    if (judgingConfig.phase === "ENDED") {
+    if (config.phase === "ENDED") {
       return {
         success: false,
         error: "Judging has already ended.",
       };
     }
-    if (judgingConfig.phase !== "CHECK_IN") {
+    if (config.phase !== "CHECK_IN") {
       return {
         success: false,
         error:
@@ -122,7 +84,7 @@ export async function checkInJudge(): Promise<
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : "Failed to check in.",
+      error: getErrorMessage(err, "Failed to check in."),
     };
   }
 }
@@ -130,7 +92,7 @@ export async function checkInJudge(): Promise<
 export async function completeSponsorVisit(
   input: ProjectIdInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const judgeInfo = await getAuthenticatedJudge();
+  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
   const parsed = projectIdInputSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -147,18 +109,7 @@ export async function completeSponsorVisit(
   }
 
   try {
-    const judgingConfig = await db.query.judgingConfig.findFirst({
-      where: {
-        id: "singleton",
-      },
-    });
-    if (!judgingConfig) {
-      return {
-        success: false,
-        error: "Judging configuration not found, please contact a volunteer.",
-      };
-    }
-    if (judgingConfig.isPaused) {
+    if (config.isPaused) {
       return {
         success: false,
         error: "Judging is currently paused.",
@@ -216,15 +167,7 @@ export async function renewProjectLock(
   | { success: true; judgeLockExpiresAt: Date | null }
   | { success: false; error: string }
 > {
-  // Keep full server-side session + permission check with cookie cache bypass.
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-  if (!session) {
-    unauthorized();
-  }
-
+  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
   const parsed = projectIdInputSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -235,41 +178,10 @@ export async function renewProjectLock(
   const { projectId } = parsed.data;
 
   try {
-    const [permResult, judgeInfo, judgingConfig] = await Promise.all([
-      auth.api.userHasPermission({
-        body: {
-          userId: session.session.userId,
-          permissions: { judging: ["participate"] },
-        },
-      }),
-      db.query.judgeInfo.findFirst({
-        where: { userId: session.session.userId },
-        columns: { id: true, isDemo: true },
-      }),
-      db.query.judgingConfig.findFirst({
-        where: {
-          id: "singleton",
-        },
-      }),
-    ]);
-    const isRehearsalDemoJudge =
-      Boolean(judgingConfig?.isRehearsal) && Boolean(judgeInfo?.isDemo);
-    if (!(permResult.success || isRehearsalDemoJudge)) {
-      forbidden();
-    }
-    if (!judgeInfo) {
-      throw new Error("Judge info not found");
-    }
-    if (!judgingConfig) {
-      return {
-        success: false,
-        error: "Judging configuration not found, please contact a volunteer",
-      };
-    }
-    if (judgingConfig.isPaused) {
+    if (config.isPaused) {
       return { success: false, error: "Judging is currently paused" };
     }
-    if (judgingConfig.phase !== "MAIN_EXPO") {
+    if (config.phase !== "MAIN_EXPO") {
       return {
         success: false,
         error:
@@ -331,7 +243,7 @@ export async function renewProjectLock(
 export async function handleExpiredLockVisit(
   input: HandleExpiredLockVisitInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const judgeInfo = await getAuthenticatedJudge();
+  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
   const parsed = handleExpiredLockVisitInputSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -342,10 +254,7 @@ export async function handleExpiredLockVisit(
   const { projectId, challengeRatings } = parsed.data;
 
   try {
-    const judgingConfig = await db.query.judgingConfig.findFirst({
-      where: { id: "singleton" },
-    });
-    const isRehearsal = judgingConfig?.isRehearsal ?? false;
+    const { isRehearsal } = config;
 
     await db.transaction(async (tx) => {
       const activeVisit = await tx.query.projectVisit.findFirst({
@@ -486,7 +395,7 @@ export async function markProjectAbsent(
 ): Promise<
   { success: true; isAbsent: boolean } | { success: false; error: string }
 > {
-  const judgeInfo = await getAuthenticatedJudge();
+  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
   const parsed = projectIdInputSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -497,21 +406,10 @@ export async function markProjectAbsent(
   const { projectId } = parsed.data;
 
   try {
-    const judgingConfig = await db.query.judgingConfig.findFirst({
-      where: {
-        id: "singleton",
-      },
-    });
-    if (!judgingConfig) {
-      return {
-        success: false,
-        error: "Judging configuration not found, please contact a volunteer",
-      };
-    }
-    if (judgingConfig.isPaused) {
+    if (config.isPaused) {
       return { success: false, error: "Judging is currently paused" };
     }
-    if (judgingConfig.phase !== "MAIN_EXPO") {
+    if (config.phase !== "MAIN_EXPO") {
       return {
         success: false,
         error:
@@ -594,7 +492,7 @@ export async function flagProject(
 ): Promise<
   { success: true; skipped: boolean } | { success: false; error: string }
 > {
-  const judgeInfo = await getAuthenticatedJudge();
+  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
   const parsed = flagProjectInputSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -607,21 +505,10 @@ export async function flagProject(
     type !== "SUSPECTED_CHEATING" && type !== "CHALLENGE_MISMATCH";
 
   try {
-    const judgingConfig = await db.query.judgingConfig.findFirst({
-      where: {
-        id: "singleton",
-      },
-    });
-    if (!judgingConfig) {
-      return {
-        success: false,
-        error: "Judging configuration not found, please contact a volunteer",
-      };
-    }
-    if (judgingConfig.isPaused) {
+    if (config.isPaused) {
       return { success: false, error: "Judging is currently paused" };
     }
-    if (judgingConfig.phase !== "MAIN_EXPO") {
+    if (config.phase !== "MAIN_EXPO") {
       return {
         success: false,
         error:
@@ -680,7 +567,7 @@ export async function flagProject(
 
       await logAuditEvent(
         {
-          type: judgingConfig.isRehearsal ? "judging_rehearsal" : "judging",
+          type: config.isRehearsal ? "judging_rehearsal" : "judging",
           action: "FLAG_PROJECT",
           actorId: judgeInfo.userId,
           targetType: "project",
@@ -713,7 +600,7 @@ export async function judgeProject(
   | { success: true; previousProjectId: string | null }
   | { success: false; error: string }
 > {
-  const judgeInfo = await getAuthenticatedJudge();
+  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
   const parsed = judgeProjectInputSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -724,21 +611,10 @@ export async function judgeProject(
   const { currentProjectId, rating, comment, challengeRatings } = parsed.data;
 
   try {
-    const judgingConfig = await db.query.judgingConfig.findFirst({
-      where: {
-        id: "singleton",
-      },
-    });
-    if (!judgingConfig) {
-      return {
-        success: false,
-        error: "Judging configuration not found, please contact a volunteer",
-      };
-    }
-    if (judgingConfig.isPaused) {
+    if (config.isPaused) {
       return { success: false, error: "Judging is currently paused" };
     }
-    if (judgingConfig.phase !== "MAIN_EXPO") {
+    if (config.phase !== "MAIN_EXPO") {
       return {
         success: false,
         error:

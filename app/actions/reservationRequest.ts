@@ -6,8 +6,9 @@ import {
   reservationRequest as reservationRequestTable,
   type TimeSlot,
   themedRoomReservation as themedRoomReservationTable,
+  type UserSelect,
 } from "@/db/schema";
-import { auth } from "@/lib/auth/auth";
+import { auth, getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 
 // import {
@@ -22,19 +23,13 @@ export async function createReservationRequest(input: {
   outOfState: boolean;
 }) {
   try {
-    const session = await auth.api.getSession({
-      headers: await headers(),
-    });
-    if (!session?.session.userId) {
-      throw new Error("Not authenticated! Please sign in first.");
-    }
-    const user = await db.query.user.findFirst({
+    const session = await getAuthorizedSession(
+      { skipCache: true },
+      { room_reservations: ["create"] },
+    );
+    const user = (await db.query.user.findFirst({
       where: { id: session.session.userId },
-    });
-
-    if (!user) {
-      throw new Error("User not found.");
-    }
+    })) as UserSelect; // Guaranteed to exist due to the authorization check above
 
     const reservation = await db.insert(reservationRequestTable).values({
       userId: session.session.userId,
@@ -64,12 +59,10 @@ export async function createThemedRoomReservation(data: {
   timeSlot: TimeSlot;
   theme: RoomTheme;
 }) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  if (!session?.session.userId) {
-    throw new Error("Not authenticated. Please sign in.");
-  }
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { room_reservations: ["create"] },
+  );
 
   const existing = await db.query.themedRoomReservation.findFirst({
     where: {

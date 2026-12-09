@@ -7,7 +7,7 @@ import { headers } from "next/headers";
 import {
   getErrorMessage,
   getOrCreateJudgingConfig,
-} from "@/app/actions/judging/admin/analysis";
+} from "@/app/actions/judging/judging";
 import {
   auditLog as auditLogTable,
   challenge as challengeTable,
