@@ -11,6 +11,7 @@ import {
   twoFactor,
 } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
+import { headers } from "next/headers";
 import { forbidden, unauthorized } from "next/navigation";
 import { jsx } from "react/jsx-runtime";
 import MagicLink from "@/components/email/MagicLink";
@@ -25,6 +26,7 @@ import {
   user as userTable,
   verification as verificationTable,
 } from "@/db/schema";
+import { devSeedLogin } from "@/lib/auth/dev-seed-login";
 import { ac, roles } from "@/lib/auth/permissions";
 import { db } from "@/lib/db";
 import { resend } from "@/lib/resend";
@@ -33,6 +35,10 @@ import type { MLHUserProfile } from "@/types/oauth/mymlh";
 type PermissionMap = {
   [Resource in keyof typeof ac.statements]?: (typeof ac.statements)[Resource][number][];
 };
+
+interface GetAuthorizedSessionOptions {
+  skipCache?: boolean;
+}
 
 const PHONE_NUMBER_PREFIX_REGEX = /^\+/;
 
@@ -197,13 +203,15 @@ export const auth = betterAuth({
     customSession(async ({ user, session }) => {
       const typedUser = user as typeof user & {
         isRegistered: boolean;
-        role: "HACKER" | "MENTOR" | "JUDGE" | "SPONSOR" | "VOLUNTEER" | "ADMIN";
+        twoFactorEnabled: boolean;
+        role: "hacker" | "mentor" | "judge" | "sponsor" | "volunteer" | "admin";
       };
       return {
         session: {
           ...session,
           isRegistered: typedUser.isRegistered,
           role: typedUser.role,
+          twoFactorEnabled: typedUser.twoFactorEnabled,
         },
       };
     }),
@@ -225,6 +233,7 @@ export const auth = betterAuth({
     organization({
       allowUserToCreateOrganization: true,
     }),
+    ...(process.env.NODE_ENV === "development" ? [devSeedLogin()] : []),
   ],
   onAPIError: {
     errorURL: "/auth-error",
@@ -262,12 +271,22 @@ export const auth = betterAuth({
   },
 });
 
-export async function hasPermissions(
-  session: Awaited<ReturnType<typeof auth.api.getSession>>,
-  resources: PermissionMap,
-): Promise<boolean> {
+export async function getAuthorizedSession(
+  options: GetAuthorizedSessionOptions,
+  resources?: PermissionMap,
+): Promise<NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>> {
+  const session = await auth.api.getSession({
+    headers: await headers(),
+    query: { disableCookieCache: options.skipCache ?? false },
+  });
   if (!session) {
     unauthorized();
+  }
+  if (session.session.role === "admin" && !session.session.twoFactorEnabled) {
+    forbidden();
+  }
+  if (!resources || Object.keys(resources).length === 0) {
+    return session;
   }
   const data = await auth.api.userHasPermission({
     body: {
@@ -276,7 +295,18 @@ export async function hasPermissions(
     },
   });
   if (data.success) {
-    return data.success;
+    return session;
   }
   forbidden();
+}
+
+export async function getAuthorizedAdminSessionNoThrow(
+  options: GetAuthorizedSessionOptions,
+  resources: PermissionMap,
+): Promise<Awaited<ReturnType<typeof auth.api.getSession>>> {
+  try {
+    return await getAuthorizedSession(options, resources);
+  } catch {
+    return null;
+  }
 }

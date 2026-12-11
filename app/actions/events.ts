@@ -2,9 +2,8 @@
 
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
 import { type EventType, event as eventTable } from "@/db/schema";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 
 export async function fetchEvents() {
@@ -30,10 +29,7 @@ export async function updateEvent(
     endDate: string;
   },
 ) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  await hasPermissions(session, { events: ["manage"] });
+  await getAuthorizedSession({ skipCache: true }, { events: ["manage"] });
   await db
     .update(eventTable)
     .set({

@@ -10,7 +10,8 @@ export default function proxy(request: NextRequest) {
     }
   } else if (
     (request.nextUrl.pathname === "/register" ||
-      request.nextUrl.pathname === "/profile") &&
+      request.nextUrl.pathname === "/profile" ||
+      request.nextUrl.pathname.startsWith("/judging")) &&
     !sessionCookie
   ) {
     return NextResponse.redirect(new URL("/signin", request.url));
@@ -24,6 +25,8 @@ export const config = {
     "/signup",
     "/register",
     "/profile",
+    "/judging",
+    "/judging/:path*",
     "/admin",
     "/admin/:path*",
   ],

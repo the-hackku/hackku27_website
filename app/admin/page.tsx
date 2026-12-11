@@ -21,7 +21,7 @@ import { RoomReservationsTab } from "@/components/admin/RoomReservationsTab";
 import { UserDetailsDialog } from "@/components/admin/UserDetailsDialog";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import constants from "@/constants";
+import { event } from "@/constants";
 import type {
   CheckinSelect,
   checkin as checkinTable,
@@ -103,7 +103,7 @@ export default function AdminTabsPage() {
   // useEffect(() => {
   //   const fetchCheckinCount = async () => {
   //     try {
-  //       const count = await getEventCheckinCount(constants.checkinEventId);
+  //       const count = await getEventCheckinCount(event.checkinEventId);
   //       setHackathonCheckinCount(count);
   //     } catch (error) {
   //       console.error("Failed to fetch check-in count:", error);

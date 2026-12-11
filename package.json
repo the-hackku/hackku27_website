@@ -15,7 +15,9 @@
     "db:dev": "bun run --env-file .env --bun drizzle-kit push",
     "db:generate": "bun run --env-file .env --bun drizzle-kit generate",
     "db:migrate": "bun run --env-file .env --bun drizzle-kit migrate",
-    "db:studio": "bun run --env-file .env --bun drizzle-kit studio"
+    "db:studio": "bun run --env-file .env --bun drizzle-kit studio",
+    "native:judging": "make -C native/judging",
+    "native:judging:release": "make -C native/judging release"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

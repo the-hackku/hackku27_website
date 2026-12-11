@@ -65,7 +65,7 @@
         "noNextAsyncClientComponent": "error",
         "noReactPropAssignments": "warn",
         "noUndeclaredDependencies": "error",
-        "noUndeclaredVariables": "error",
+        "noUndeclaredVariables": "off",
         "noUnusedInstantiation": "warn",
         "useUniqueElementIds": "warn"
       },
@@ -163,6 +163,11 @@
         "useGuardForIn": "warn",
         "useStaticResponseMethods": "warn"
       }
+    }
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
     }
   },
   "javascript": {

@@ -1,6 +1,5 @@
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import { getAuthorizedSession } from "@/lib/auth/auth";
 
 export default async function ScannerLayout({
   children,
@@ -8,10 +7,7 @@ export default async function ScannerLayout({
   children: React.ReactNode;
 }) {
   try {
-    const session = await auth.api.getSession({
-      headers: await headers(),
-    });
-    await hasPermissions(session, { checkins: ["perform"] });
+    await getAuthorizedSession({ skipCache: true }, { checkins: ["perform"] });
   } catch {
     redirect("/signin");
   }

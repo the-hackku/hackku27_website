@@ -1,4 +1,4 @@
-import constants from "@/constants";
+import { event } from "@/constants";
 
 export default function MagicLink({
   email,
@@ -43,9 +43,9 @@ export default function MagicLink({
           If you didn't request this, please ignore this email or reach out to
           us at
           <a
-            href={`mailto:${constants.supportEmail}`}
+            href={`mailto:${event.supportEmail}`}
             style={{ color: "#1a73e8", textDecoration: "none" }}>
-            {constants.supportEmail}
+            {event.supportEmail}
           </a>
         </p>
       </div>

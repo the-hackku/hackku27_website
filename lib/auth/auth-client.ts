@@ -9,6 +9,7 @@ import {
 } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 import type { auth } from "@/lib/auth/auth";
+import { devSeedLoginClient } from "@/lib/auth/dev-seed-login-client";
 import { ac, roles } from "@/lib/auth/permissions";
 
 export const authClient = createAuthClient({
@@ -33,6 +34,7 @@ export const authClient = createAuthClient({
       },
     }),
     organizationClient(),
+    ...(process.env.NODE_ENV === "development" ? [devSeedLoginClient()] : []),
   ],
 });
 

@@ -6,12 +6,12 @@ import { toast } from "sonner";
 import { registerUser } from "@/app/actions/register";
 import { GenericForm } from "@/components/forms/GenericForm";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import constants from "@/constants";
+import { event } from "@/constants";
 import type { FormConfig } from "@/types/form";
 import {
   participantRegistrationSchema,
   type RegistrationData,
-} from "@/types/schemas/participant";
+} from "@/types/schemas/participantForm";
 import {
   predefinedMajors,
   predefinedMinors,
@@ -367,7 +367,7 @@ export function RegistrationForm({
             {/* Please join our discord{" "}
             <a
               className="text-blue-500 font-bold"
-              href={constants.discordInvite}>
+              href={event.socials.discordInvite}>
               here
             </a>
             ! */}
@@ -383,13 +383,13 @@ export function RegistrationForm({
     <Card className="max-w-3xl mx-auto mt-2 border-none shadow-none">
       <CardHeader className="bg-white">
         <CardTitle className="text-center text-xl py-4">
-          {constants.hackathonName} Registration
+          {event.hackathonName} Registration
         </CardTitle>
         <p className="pt-4 text-sm">
-          {constants.hackathonName} will be held at {constants.location} from{" "}
-          {constants.dates}, in-person. For more information, reach out to{" "}
-          <Link href={`mailto:${constants.supportEmail}`} className="underline">
-            {constants.supportEmail}
+          {event.hackathonName} will be held at {event.location} from{" "}
+          {event.dates}, in-person. For more information, reach out to{" "}
+          <Link href={`mailto:${event.supportEmail}`} className="underline">
+            {event.supportEmail}
           </Link>
           .
         </p>
@@ -400,8 +400,8 @@ export function RegistrationForm({
         <p className="pt-2 text-sm">
           You must be a student to attend, if you are a working professional and
           would like to volunteer, please contact us via{" "}
-          <Link href={`mailto:${constants.supportEmail}`} className="underline">
-            {constants.supportEmail}
+          <Link href={`mailto:${event.supportEmail}`} className="underline">
+            {event.supportEmail}
           </Link>
           .
         </p>
@@ -423,8 +423,8 @@ export function RegistrationForm({
 
         <p className="text-xs text-center mt-8 text-gray-500">
           Have questions? Email us at{" "}
-          <Link href={`mailto:${constants.supportEmail}`} className="underline">
-            {constants.supportEmail}
+          <Link href={`mailto:${event.supportEmail}`} className="underline">
+            {event.supportEmail}
           </Link>
           .
         </p>
