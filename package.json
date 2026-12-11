@@ -9,6 +9,10 @@
     "start": "bun run --env-file .env --bun next start",
     "fix": "bun run --bun biome check --write .",
     "fix:error": "bun run --bun biome check --write --diagnostic-level=error .",
+    "test": "bun test",
+    "test:watch": "bun test --watch",
+    "test:e2e": "bunx --bun playwright test",
+    "test:e2e:report": "bunx playwright show-report",
     "db:up": "docker compose up -d",
     "db:down": "docker compose down -v",
     "db:seed": "bun run --env-file .env --bun ./db/seed.ts",
@@ -86,6 +90,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.6",
+    "@playwright/test": "^1.66.0",
     "@types/adm-zip": "^0.5.8",
     "@types/bun": "^1.4.4",
     "@types/google.maps": "^3.66.9",
