@@ -8,7 +8,7 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   createJudgingChallenge,
@@ -72,6 +72,24 @@ interface ChallengesTabProps {
   onMutated(): Promise<void>;
 }
 
+const CHALLENGE_TYPE_BADGES = {
+  sponsor: (
+    <Badge variant="secondary">
+      <Building2Icon data-icon="inline-start" />
+      Sponsor
+    </Badge>
+  ),
+  hackathon: (
+    <Badge variant="outline">
+      <AwardIcon data-icon="inline-start" />
+      Hackathon
+    </Badge>
+  ),
+};
+const DISQUALIFIED_BADGE = <Badge variant="destructive">Disqualified</Badge>;
+const ABSENT_BADGE = <Badge variant="secondary">Absent</Badge>;
+const ACTIVE_BADGE = <Badge variant="outline">Active</Badge>;
+
 export function ChallengesTab({
   challenges,
   projects,
@@ -106,12 +124,19 @@ export function ChallengesTab({
   const descriptionId = useId();
   const sponsorSwitchId = useId();
 
+  const challengeById = useMemo(
+    () => new Map(challenges.map((c) => [c.id, c])),
+    [challenges],
+  );
   const selectedChallenge = selectedChallengeId
-    ? (challenges.find((c) => c.id === selectedChallengeId) ?? null)
+    ? (challengeById.get(selectedChallengeId) ?? null)
     : null;
-  const enteredProjects = selectedChallenge
-    ? projects.filter((p) => p.challengeIds.includes(selectedChallenge.id))
-    : [];
+  const enteredProjects = useMemo(() => {
+    if (!selectedChallengeId) {
+      return [];
+    }
+    return projects.filter((p) => p.challengeIds.includes(selectedChallengeId));
+  }, [projects, selectedChallengeId]);
 
   async function handleRemoveProjectFromChallenge(
     project: JudgingProjectRow,
@@ -289,17 +314,11 @@ export function ChallengesTab({
                       </div>
                     </TableCell>
                     <TableCell>
-                      {challenge.isSponsor ? (
-                        <Badge variant="secondary">
-                          <Building2Icon data-icon="inline-start" />
-                          Sponsor
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline">
-                          <AwardIcon data-icon="inline-start" />
-                          Hackathon
-                        </Badge>
-                      )}
+                      {
+                        CHALLENGE_TYPE_BADGES[
+                          challenge.isSponsor ? "sponsor" : "hackathon"
+                        ]
+                      }
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {challenge.entrantCount}
@@ -330,17 +349,11 @@ export function ChallengesTab({
               <DialogHeader>
                 <div className="flex flex-wrap items-center gap-2">
                   <DialogTitle>{selectedChallenge.name}</DialogTitle>
-                  {selectedChallenge.isSponsor ? (
-                    <Badge variant="secondary">
-                      <Building2Icon data-icon="inline-start" />
-                      Sponsor
-                    </Badge>
-                  ) : (
-                    <Badge variant="outline">
-                      <AwardIcon data-icon="inline-start" />
-                      Hackathon
-                    </Badge>
-                  )}
+                  {
+                    CHALLENGE_TYPE_BADGES[
+                      selectedChallenge.isSponsor ? "sponsor" : "hackathon"
+                    ]
+                  }
                   <Badge variant="outline">
                     {enteredProjects.length} projects
                   </Badge>
@@ -369,7 +382,9 @@ export function ChallengesTab({
                   </TableHeader>
                   <TableBody>
                     {enteredProjects.map((project) => (
-                      <TableRow key={project.id}>
+                      <TableRow
+                        key={project.id}
+                        className="[content-visibility:auto] [contain-intrinsic-size:auto_48px]">
                         <TableCell className="font-mono text-xs">
                           {project.location ?? "TBD"}
                         </TableCell>
@@ -385,15 +400,11 @@ export function ChallengesTab({
                         </TableCell>
                         <TableCell>
                           <div className="flex flex-wrap gap-1">
-                            {project.isDisqualified ? (
-                              <Badge variant="destructive">Disqualified</Badge>
-                            ) : null}
-                            {project.isAbsent ? (
-                              <Badge variant="secondary">Absent</Badge>
-                            ) : null}
-                            {!(project.isDisqualified || project.isAbsent) ? (
-                              <Badge variant="outline">Active</Badge>
-                            ) : null}
+                            {project.isDisqualified ? DISQUALIFIED_BADGE : null}
+                            {project.isAbsent ? ABSENT_BADGE : null}
+                            {!(project.isDisqualified || project.isAbsent)
+                              ? ACTIVE_BADGE
+                              : null}
                           </div>
                         </TableCell>
                         <TableCell className="text-right">

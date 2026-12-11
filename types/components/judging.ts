@@ -41,7 +41,6 @@ export interface PodiumProjectDTO {
 export interface JudgeFinalsPanelDTO {
   id: string;
   label: string;
-  isLeader: boolean;
 }
 
 export interface FinalsPanelFinalistDTO {
@@ -51,6 +50,7 @@ export interface FinalsPanelFinalistDTO {
   repoURL: string;
   location: string | null;
   track: EventTrack | null;
+  assignmentLabels: string[];
   visitStatus: "UNVISITED" | "BUSY" | "COMPLETED" | "ABSENT";
 }
 
@@ -61,21 +61,35 @@ export interface FinalsPanelWinnerDTO {
   location: string | null;
 }
 
+export interface FinalsPanelAssignmentDTO {
+  key: string;
+  type: "TRACK" | "CHALLENGE";
+  track: EventTrack | null;
+  challengeId: string | null;
+  label: string;
+  maxPlacements: number;
+  finalistIds: string[];
+  submittedWinners: FinalsPanelWinnerDTO[];
+}
+
+export interface FinalsPanelMemberDTO {
+  id: string;
+  name: string;
+  isReady: boolean;
+}
+
 export interface FinalsPanelStateDTO {
   id: string;
   label: string;
-  panelType: "GENERAL" | "THEME" | "CHALLENGE" | null;
-  challengeId: string | null;
-  isLeader: boolean;
-  leaderName: string;
-  memberNames: string[];
+  assignments: FinalsPanelAssignmentDTO[];
+  members: FinalsPanelMemberDTO[];
+  isCurrentUserReady: boolean;
+  readyCount: number;
   finalists: FinalsPanelFinalistDTO[];
   currentProject: JudgingProjectDTO | null;
   visitedCount: number;
   totalFinalists: number;
   allVisited: boolean;
-  maxPlacements: number;
-  submittedWinners: FinalsPanelWinnerDTO[];
 }
 
 export interface SponsorCandidateProjectDTO {

@@ -7,7 +7,7 @@ import {
   getAuthenticatedJudgingUser,
   getErrorMessage,
 } from "@/app/actions/judging/judging";
-import { judging } from "@/constants";
+import { event, judging } from "@/constants";
 import {
   judgeInfo as judgeInfoTable,
   projectFlag as projectFlagTable,
@@ -47,11 +47,11 @@ export async function checkInJudge(): Promise<
       const requestHeaders = await headers();
       const country =
         requestHeaders.get("x-vercel-ip-country")?.trim().toUpperCase() ?? null;
-      const isOutsideUS =
+      const isOutsideEventCountry =
         process.env.NODE_ENV === "development"
-          ? country !== null && country !== "US"
-          : country !== "US";
-      if (isOutsideUS) {
+          ? country !== null && country !== event.country
+          : country !== event.country;
+      if (isOutsideEventCountry) {
         return {
           success: false,
           error:

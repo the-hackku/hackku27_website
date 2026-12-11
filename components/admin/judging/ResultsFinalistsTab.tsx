@@ -6,7 +6,7 @@ import {
   ChevronDownIcon,
   TrophyIcon,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useDeferredValue, useId, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -45,19 +45,54 @@ interface ResultsFinalistsTabProps {
 
 const TRACKS: readonly EventTrack[] = ["GENERAL", "THEME"];
 
+const FIRST_PLACE_BADGE = <Badge variant="default">1st</Badge>;
+const CHALLENGE_TYPE_BADGES = {
+  sponsor: (
+    <Badge variant="outline" className="text-[10px]">
+      Sponsor
+    </Badge>
+  ),
+  hackathon: (
+    <Badge variant="outline" className="text-[10px]">
+      Hackathon
+    </Badge>
+  ),
+};
+const NOT_SUBMITTED_SPAN = (
+  <span className="text-xs text-muted-foreground">Not submitted yet</span>
+);
+const NOT_SELECTED_SPAN = (
+  <span className="text-xs text-muted-foreground">Not selected</span>
+);
+const TRACK_FINALIST_BADGE = (
+  <Badge variant="default">
+    <TrophyIcon data-icon="inline-start" />
+    Finalist
+  </Badge>
+);
+const CHALLENGE_FINALIST_BADGE = <Badge variant="default">Finalist</Badge>;
+const ABSENT_BADGE = <Badge variant="secondary">Absent</Badge>;
+const DASH_SPAN = <span className="text-xs text-muted-foreground">—</span>;
+
 export function ResultsFinalistsTab({ results }: ResultsFinalistsTabProps) {
   const [finalistsOnly, setFinalistsOnly] = useState(false);
+  const deferredFinalistsOnly = useDeferredValue(finalistsOnly);
   const [tracksOpen, setTracksOpen] = useState(true);
-  const [collapsedChallenges, setCollapsedChallenges] = useState<
-    Record<string, boolean>
-  >({});
+  const [collapsedChallenges, setCollapsedChallenges] = useState<Set<string>>(
+    () => new Set(),
+  );
   const finalistsSwitchId = useId();
 
   const toggleChallenge = (challengeId: string, open: boolean) => {
-    setCollapsedChallenges((prev) => ({
-      ...prev,
-      [challengeId]: !open,
-    }));
+    setCollapsedChallenges((prev) => {
+      const next = new Set(prev);
+      if (open) {
+        next.delete(challengeId);
+      } else {
+        next.add(challengeId);
+      }
+      return next;
+    });
   };
 
   const hasAnySubmittedWinners =
@@ -100,25 +135,21 @@ export function ResultsFinalistsTab({ results }: ResultsFinalistsTabProps) {
                     <span className="text-sm font-semibold">
                       {TRACK_LABELS[track]}
                     </span>
-                    {placements.length === 0 ? (
-                      <span className="text-xs text-muted-foreground">
-                        Not submitted yet
-                      </span>
-                    ) : (
-                      placements.map((p) => (
-                        <div
-                          key={p.rank}
-                          className="flex items-center justify-between gap-2 text-sm">
-                          <div className="flex items-center gap-2">
-                            <Badge variant="secondary">#{p.rank}</Badge>
-                            <span>{p.projectName}</span>
+                    {placements.length === 0
+                      ? NOT_SUBMITTED_SPAN
+                      : placements.map((p) => (
+                          <div
+                            key={p.rank}
+                            className="flex items-center justify-between gap-2 text-sm">
+                            <div className="flex items-center gap-2">
+                              <Badge variant="secondary">#{p.rank}</Badge>
+                              <span>{p.projectName}</span>
+                            </div>
+                            <span className="font-mono text-xs text-muted-foreground">
+                              Table {p.location ?? "TBD"}
+                            </span>
                           </div>
-                          <span className="font-mono text-xs text-muted-foreground">
-                            Table {p.location ?? "TBD"}
-                          </span>
-                        </div>
-                      ))
-                    )}
+                        ))}
                   </div>
                 );
               })}
@@ -142,13 +173,15 @@ export function ResultsFinalistsTab({ results }: ResultsFinalistsTabProps) {
                         <span className="text-sm font-medium">
                           {ch.challengeName}
                         </span>
-                        <Badge variant="outline" className="text-[10px]">
-                          {ch.isSponsor ? "Sponsor" : "Hackathon"}
-                        </Badge>
+                        {
+                          CHALLENGE_TYPE_BADGES[
+                            ch.isSponsor ? "sponsor" : "hackathon"
+                          ]
+                        }
                       </div>
                       {ch.winner ? (
                         <div className="flex items-center gap-2 text-sm">
-                          <Badge variant="default">1st</Badge>
+                          {FIRST_PLACE_BADGE}
                           <span className="font-medium">
                             {ch.winner.projectName}
                           </span>
@@ -157,9 +190,7 @@ export function ResultsFinalistsTab({ results }: ResultsFinalistsTabProps) {
                           </span>
                         </div>
                       ) : (
-                        <span className="text-xs text-muted-foreground">
-                          Not selected
-                        </span>
+                        NOT_SELECTED_SPAN
                       )}
                     </div>
                   ))}
@@ -222,7 +253,7 @@ export function ResultsFinalistsTab({ results }: ResultsFinalistsTabProps) {
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
             {TRACKS.map((track) => {
               const trackData = results.tracks[track];
-              const rows = finalistsOnly
+              const rows = deferredFinalistsOnly
                 ? trackData.shortlist
                 : trackData.projects;
 
@@ -266,7 +297,9 @@ export function ResultsFinalistsTab({ results }: ResultsFinalistsTabProps) {
                         </TableHeader>
                         <TableBody>
                           {rows.map((project) => (
-                            <TableRow key={project.projectId}>
+                            <TableRow
+                              key={project.projectId}
+                              className="[content-visibility:auto] [contain-intrinsic-size:auto_44px]">
                               <TableCell className="font-mono tabular-nums">
                                 {project.rank}
                               </TableCell>
@@ -287,22 +320,13 @@ export function ResultsFinalistsTab({ results }: ResultsFinalistsTabProps) {
                               </TableCell>
                               <TableCell>
                                 <div className="flex flex-wrap gap-1">
-                                  {project.isShortlisted ? (
-                                    <Badge variant="default">
-                                      <TrophyIcon data-icon="inline-start" />
-                                      Finalist
-                                    </Badge>
-                                  ) : null}
-                                  {project.isAbsent ? (
-                                    <Badge variant="secondary">Absent</Badge>
-                                  ) : null}
-                                  {!(
-                                    project.isShortlisted || project.isAbsent
-                                  ) ? (
-                                    <span className="text-xs text-muted-foreground">
-                                      —
-                                    </span>
-                                  ) : null}
+                                  {project.isShortlisted
+                                    ? TRACK_FINALIST_BADGE
+                                    : null}
+                                  {project.isAbsent ? ABSENT_BADGE : null}
+                                  {!(project.isShortlisted || project.isAbsent)
+                                    ? DASH_SPAN
+                                    : null}
                                 </div>
                               </TableCell>
                             </TableRow>
@@ -339,7 +363,7 @@ export function ResultsFinalistsTab({ results }: ResultsFinalistsTabProps) {
         ) : (
           <div className="flex flex-col gap-6">
             {results.challenges.map((challenge) => {
-              const isOpen = !collapsedChallenges[challenge.challengeId];
+              const isOpen = !collapsedChallenges.has(challenge.challengeId);
 
               return (
                 <Collapsible
@@ -387,7 +411,7 @@ export function ResultsFinalistsTab({ results }: ResultsFinalistsTabProps) {
                       <CardContent className="grid grid-cols-1 gap-6 xl:grid-cols-2">
                         {TRACKS.map((track) => {
                           const room = challenge.rooms[track];
-                          const entrants = finalistsOnly
+                          const entrants = deferredFinalistsOnly
                             ? room.finalists
                             : room.entrants;
 
@@ -426,7 +450,9 @@ export function ResultsFinalistsTab({ results }: ResultsFinalistsTabProps) {
                                   </TableHeader>
                                   <TableBody>
                                     {entrants.map((entrant) => (
-                                      <TableRow key={entrant.projectId}>
+                                      <TableRow
+                                        key={entrant.projectId}
+                                        className="[content-visibility:auto] [contain-intrinsic-size:auto_44px]">
                                         <TableCell className="font-mono tabular-nums">
                                           {entrant.rank}
                                         </TableCell>
@@ -455,11 +481,9 @@ export function ResultsFinalistsTab({ results }: ResultsFinalistsTabProps) {
                                         </TableCell>
                                         <TableCell>
                                           <div className="flex flex-wrap gap-1">
-                                            {entrant.advanced ? (
-                                              <Badge variant="default">
-                                                Finalist
-                                              </Badge>
-                                            ) : null}
+                                            {entrant.advanced
+                                              ? CHALLENGE_FINALIST_BADGE
+                                              : null}
                                             {entrant.flagged ? (
                                               <Badge variant="destructive">
                                                 <AlertTriangleIcon data-icon="inline-start" />
@@ -470,11 +494,9 @@ export function ResultsFinalistsTab({ results }: ResultsFinalistsTabProps) {
                                             {!(
                                               entrant.advanced ||
                                               entrant.flagged
-                                            ) ? (
-                                              <span className="text-xs text-muted-foreground">
-                                                —
-                                              </span>
-                                            ) : null}
+                                            )
+                                              ? DASH_SPAN
+                                              : null}
                                           </div>
                                         </TableCell>
                                       </TableRow>

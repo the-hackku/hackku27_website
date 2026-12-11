@@ -6,6 +6,7 @@ import {
   MapPinIcon,
   TrophyIcon,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -16,14 +17,9 @@ import {
   renewProjectLock,
 } from "@/app/actions/judging/judge";
 import { getNextProject } from "@/app/actions/judging/nextProject";
-import { FinalsPanelWorkspace } from "@/components/judging/FinalsPanelWorkspace";
 import { JudgingHeader } from "@/components/judging/JudgingHeader";
 import { JudgingWaitingCard } from "@/components/judging/JudgingWaitingCard";
-import { PodiumWorkspace } from "@/components/judging/PodiumWorkspace";
-import { SponsorVisitView } from "@/components/judging/SponsorVisitView";
-import { SponsorWinnerWorkspace } from "@/components/judging/SponsorWinnerWorkspace";
 import { TableLockGuard } from "@/components/judging/TableLockGuard";
-import { TrackEvaluationForm } from "@/components/judging/TrackEvaluationForm";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -33,6 +29,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { JudgingPhase, ProjectFlagType } from "@/db/schema";
 import {
   type FinalsPanelStateDTO,
@@ -49,6 +46,72 @@ import type {
   ChallengeRubricInput,
   TrackEvaluationFormValues,
 } from "@/types/schemas/judging";
+
+const WORKSPACE_LOADING_FALLBACK = (
+  <Card className="w-full">
+    <CardHeader className="gap-2">
+      <Skeleton className="h-5 w-32" />
+      <Skeleton className="h-6 w-2/3" />
+    </CardHeader>
+    <CardContent className="flex flex-col gap-3">
+      <Skeleton className="h-16 w-full" />
+      <Skeleton className="h-12 w-full" />
+    </CardContent>
+  </Card>
+);
+
+const WorkspaceLoadingFallback = () => WORKSPACE_LOADING_FALLBACK;
+
+const FinalsPanelWorkspace = dynamic(
+  () =>
+    import("@/components/judging/FinalsPanelWorkspace").then(
+      (mod) => mod.FinalsPanelWorkspace,
+    ),
+  { loading: WorkspaceLoadingFallback },
+);
+
+const PodiumWorkspace = dynamic(
+  () =>
+    import("@/components/judging/PodiumWorkspace").then(
+      (mod) => mod.PodiumWorkspace,
+    ),
+  { loading: WorkspaceLoadingFallback },
+);
+
+const SponsorVisitView = dynamic(
+  () =>
+    import("@/components/judging/SponsorVisitView").then(
+      (mod) => mod.SponsorVisitView,
+    ),
+  { loading: WorkspaceLoadingFallback },
+);
+
+const SponsorWinnerWorkspace = dynamic(
+  () =>
+    import("@/components/judging/SponsorWinnerWorkspace").then(
+      (mod) => mod.SponsorWinnerWorkspace,
+    ),
+  { loading: WorkspaceLoadingFallback },
+);
+
+const TrackEvaluationForm = dynamic(
+  () =>
+    import("@/components/judging/TrackEvaluationForm").then(
+      (mod) => mod.TrackEvaluationForm,
+    ),
+  { loading: WorkspaceLoadingFallback },
+);
+
+const REHEARSAL_ALERT = (
+  <Alert className="border-amber-500/60 bg-amber-500/10 text-amber-950 dark:text-amber-100">
+    <FlaskConicalIcon className="text-amber-600 dark:text-amber-400" />
+    <AlertTitle className="font-semibold">Rehearsal Mode</AlertTitle>
+    <AlertDescription>
+      You are judging synthetic demo projects for rehearsal. All ratings and
+      podiums will be reset before real judging begins.
+    </AlertDescription>
+  </Alert>
+);
 
 interface JudgingWorkspaceProps {
   judge: JudgeIdentityDTO;
@@ -170,11 +233,18 @@ export function JudgingWorkspace({
     return list;
   }, [currentProject, challengeById]);
 
+  const visitedProjectById = useMemo(
+    () => new Map(visitedProjects.map((p) => [p.id, p])),
+    [visitedProjects],
+  );
+
+  const currentProjectId = currentProject?.id ?? null;
+
   const handleExtendActiveLock = useCallback(async () => {
-    if (!currentProject) {
+    if (!currentProjectId) {
       return { success: false as const, error: "No active project" };
     }
-    const res = await renewProjectLock({ projectId: currentProject.id });
+    const res = await renewProjectLock({ projectId: currentProjectId });
     if (!(res.success && res.judgeLockExpiresAt)) {
       return {
         success: false as const,
@@ -183,15 +253,15 @@ export function JudgingWorkspace({
     }
     const iso = new Date(res.judgeLockExpiresAt).toISOString();
     setCurrentProject((prev) =>
-      prev && prev.id === currentProject.id
+      prev && prev.id === currentProjectId
         ? { ...prev, judgeLockExpiresAt: iso }
         : prev,
     );
     return { success: true as const, judgeLockExpiresAt: iso };
-  }, [currentProject]);
+  }, [currentProjectId]);
 
   const handleExpiredLockFailure = useCallback(async () => {
-    if (!currentProject) {
+    if (!currentProjectId) {
       setMode("WAITING");
       return;
     }
@@ -215,7 +285,7 @@ export function JudgingWorkspace({
     }
 
     await handleExpiredLockVisit({
-      projectId: currentProject.id,
+      projectId: currentProjectId,
       challengeRatings: hasRubrics ? validRubrics : null,
     });
 
@@ -223,7 +293,18 @@ export function JudgingWorkspace({
     setCurrentProject(null);
     setSuppressOvertimeVibrations(false);
     setMode("WAITING");
-  }, [currentProject, isSponsor]);
+  }, [currentProjectId, isSponsor]);
+
+  const handlePodiumSubmitted = useCallback(
+    (nextPodiumIds: string[], nextVisitedProjects: PodiumProjectDTO[]) => {
+      setSubmittedPodiumIds(nextPodiumIds);
+      setVisitedProjects(nextVisitedProjects);
+      if (!isOnFinalsPanel) {
+        setMode("THANK_YOU");
+      }
+    },
+    [isOnFinalsPanel],
+  );
 
   const handleRequestNextProject = async () => {
     setWaitingError(null);
@@ -421,16 +502,7 @@ export function JudgingWorkspace({
 
   return (
     <div className="flex w-full flex-col gap-4">
-      {isRehearsal ? (
-        <Alert className="border-amber-500/60 bg-amber-500/10 text-amber-950 dark:text-amber-100">
-          <FlaskConicalIcon className="text-amber-600 dark:text-amber-400" />
-          <AlertTitle className="font-semibold">Rehearsal Mode</AlertTitle>
-          <AlertDescription>
-            You are judging synthetic demo projects for rehearsal. All ratings
-            and podiums will be reset before real judging begins.
-          </AlertDescription>
-        </Alert>
-      ) : null}
+      {isRehearsal ? REHEARSAL_ALERT : null}
 
       <JudgingHeader
         judge={judge}
@@ -493,13 +565,7 @@ export function JudgingWorkspace({
           initialVisitedProjects={visitedProjects}
           initialIsLocked={judge.isPodiumLocked}
           needsInitialLoad={needsPodiumLoad}
-          onSubmitted={(nextPodiumIds, nextVisitedProjects) => {
-            setSubmittedPodiumIds(nextPodiumIds);
-            setVisitedProjects(nextVisitedProjects);
-            if (!isOnFinalsPanel) {
-              setMode("THANK_YOU");
-            }
-          }}
+          onSubmitted={handlePodiumSubmitted}
         />
       ) : null}
 
@@ -541,9 +607,7 @@ export function JudgingWorkspace({
                 </h2>
                 <ol className="flex flex-col gap-2">
                   {submittedPodiumIds.map((projectId, index) => {
-                    const project = visitedProjects.find(
-                      (p) => p.id === projectId,
-                    );
+                    const project = visitedProjectById.get(projectId);
                     if (!project) {
                       return null;
                     }

@@ -1,7 +1,7 @@
 "use client";
 
 import { CheckCircle2Icon, SearchIcon, TrophyIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { setSponsorWinner } from "@/app/actions/judging/finals";
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +24,22 @@ interface SponsorWinnerWorkspaceProps {
   canEdit: boolean;
 }
 
+const WINNER_STATUS_BADGES = {
+  selected: (
+    <Badge variant="default">
+      <CheckCircle2Icon data-icon="inline-start" />
+      Winner Selected
+    </Badge>
+  ),
+  none: <Badge variant="outline">No Winner Yet</Badge>,
+};
+
+const VISITED_BADGE = (
+  <Badge variant="secondary" className="text-[10px]">
+    Visited
+  </Badge>
+);
+
 export function SponsorWinnerWorkspace({
   challengeName,
   candidates,
@@ -37,44 +53,49 @@ export function SponsorWinnerWorkspace({
     initialWinnerProjectId,
   );
   const [search, setSearch] = useState("");
-  const [saving, setSaving] = useState(false);
+  const deferredSearch = useDeferredValue(search);
+  const [saving, startSaveTransition] = useTransition();
+
+  const candidateById = useMemo(
+    () => new Map(candidates.map((c) => [c.id, c])),
+    [candidates],
+  );
 
   const filteredCandidates = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     if (!q) {
       return candidates;
     }
-    return candidates.filter((c) =>
-      `${c.name} ${c.location ?? ""} ${c.description}`
-        .toLowerCase()
-        .includes(q),
+    return candidates.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        (c.location?.toLowerCase().includes(q) ?? false) ||
+        c.description.toLowerCase().includes(q),
     );
-  }, [candidates, search]);
+  }, [candidates, deferredSearch]);
 
-  const savedProject = useMemo(
-    () => candidates.find((c) => c.id === savedProjectId) ?? null,
-    [candidates, savedProjectId],
-  );
+  const savedProject = savedProjectId
+    ? (candidateById.get(savedProjectId) ?? null)
+    : null;
 
-  const handleSave = async () => {
+  const handleSave = () => {
     if (!selectedProjectId) {
       toast.error("Select a project first.");
       return;
     }
-    setSaving(true);
-    try {
-      const result = await setSponsorWinner({ projectId: selectedProjectId });
-      if (!result.success) {
-        toast.error(result.error);
-        return;
+    startSaveTransition(async () => {
+      try {
+        const result = await setSponsorWinner({ projectId: selectedProjectId });
+        if (!result.success) {
+          toast.error(result.error);
+          return;
+        }
+        setSavedProjectId(selectedProjectId);
+        toast.success("Sponsor challenge winner saved.");
+      } catch {
+        toast.error("Failed to save sponsor winner.");
       }
-      setSavedProjectId(selectedProjectId);
-      toast.success("Sponsor challenge winner saved.");
-    } catch {
-      toast.error("Failed to save sponsor winner.");
-    } finally {
-      setSaving(false);
-    }
+    });
   };
 
   return (
@@ -85,14 +106,7 @@ export function SponsorWinnerWorkspace({
             <TrophyIcon className="size-5 text-amber-500" />
             {challengeName} · Select Winner
           </CardTitle>
-          {savedProject ? (
-            <Badge variant="default">
-              <CheckCircle2Icon data-icon="inline-start" />
-              Winner Selected
-            </Badge>
-          ) : (
-            <Badge variant="outline">No Winner Yet</Badge>
-          )}
+          {WINNER_STATUS_BADGES[savedProject ? "selected" : "none"]}
         </div>
         <CardDescription>
           {canEdit
@@ -140,7 +154,7 @@ export function SponsorWinnerWorkspace({
                       key={candidate.id}
                       type="button"
                       onClick={() => setSelectedProjectId(candidate.id)}
-                      className={`flex items-start justify-between gap-3 rounded-md border p-3 text-left transition-colors ${
+                      className={`flex items-start justify-between gap-3 rounded-md border p-3 text-left transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_72px] ${
                         isSelected
                           ? "border-primary bg-primary/5 ring-1 ring-primary/30"
                           : "hover:bg-muted/50"
@@ -157,11 +171,7 @@ export function SponsorWinnerWorkspace({
                         <span className="font-mono text-xs text-muted-foreground">
                           Table {candidate.location ?? "TBD"}
                         </span>
-                        {candidate.visitedByJudge ? (
-                          <Badge variant="secondary" className="text-[10px]">
-                            Visited
-                          </Badge>
-                        ) : null}
+                        {candidate.visitedByJudge ? VISITED_BADGE : null}
                       </div>
                     </button>
                   );

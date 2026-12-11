@@ -22,7 +22,7 @@ import {
   UsersIcon,
   UserXIcon,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { toast } from "sonner";
 import {
   pauseJudging,
@@ -101,30 +101,54 @@ const TRANSITION_TARGETS: readonly TransitionTargetPhase[] = [
   "ENDED",
 ];
 
-function getTrackCapacityBadge(status: "OK" | "BELOW_TARGET" | "BELOW_FLOOR") {
-  if (status === "BELOW_FLOOR") {
-    return (
-      <Badge variant="destructive">
-        <ShieldAlertIcon data-icon="inline-start" />
-        Critically Short
-      </Badge>
-    );
-  }
-  if (status === "BELOW_TARGET") {
-    return (
-      <Badge variant="secondary">
-        <AlertTriangleIcon data-icon="inline-start" />
-        Needs More Judges
-      </Badge>
-    );
-  }
-  return (
+const PHASE_INDEX_MAP = new Map(
+  PHASE_ORDER.map((phase, index) => [phase, index]),
+);
+
+const TRACK_CAPACITY_BADGES: Record<
+  "OK" | "BELOW_TARGET" | "BELOW_FLOOR",
+  ReactNode
+> = {
+  BELOW_FLOOR: (
+    <Badge variant="destructive">
+      <ShieldAlertIcon data-icon="inline-start" />
+      Critically Short
+    </Badge>
+  ),
+  BELOW_TARGET: (
+    <Badge variant="secondary">
+      <AlertTriangleIcon data-icon="inline-start" />
+      Needs More Judges
+    </Badge>
+  ),
+  OK: (
     <Badge variant="outline">
       <CheckCircle2Icon data-icon="inline-start" />
       Good
     </Badge>
-  );
-}
+  ),
+};
+
+const SPONSOR_CAPACITY_BADGES: Record<"OK" | "UNDERSTAFFED", ReactNode> = {
+  UNDERSTAFFED: (
+    <Badge variant="destructive">
+      <AlertTriangleIcon data-icon="inline-start" />
+      Needs Judges
+    </Badge>
+  ),
+  OK: (
+    <Badge variant="outline">
+      <CheckCircle2Icon data-icon="inline-start" />
+      Good
+    </Badge>
+  ),
+};
+
+const PAUSED_BADGE = (
+  <div className="flex flex-wrap items-center gap-2">
+    <Badge variant="destructive">Paused</Badge>
+  </div>
+);
 
 export function OverviewLifecycleTab({
   status,
@@ -212,7 +236,7 @@ export function OverviewLifecycleTab({
   }
 
   const { config, summary } = status;
-  const currentPhaseIndex = PHASE_ORDER.indexOf(config.phase);
+  const currentPhaseIndex = PHASE_INDEX_MAP.get(config.phase) ?? -1;
   const canPauseOrResume =
     config.phase !== "NOT_STARTED" && config.phase !== "ENDED";
 
@@ -336,11 +360,7 @@ export function OverviewLifecycleTab({
                 {PHASE_META[config.phase].description}
               </CardDescription>
             </div>
-            {config.isPaused ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="destructive">Paused</Badge>
-              </div>
-            ) : null}
+            {config.isPaused ? PAUSED_BADGE : null}
           </div>
         </CardHeader>
         <CardContent className="flex flex-col gap-6">
@@ -379,7 +399,7 @@ export function OverviewLifecycleTab({
             </p>
             <div className="flex flex-wrap items-center gap-2">
               {TRANSITION_TARGETS.map((phase) => {
-                const targetIndex = PHASE_ORDER.indexOf(phase);
+                const targetIndex = PHASE_INDEX_MAP.get(phase) ?? -1;
                 const isCurrent = config.phase === phase;
                 const isDisabled =
                   !canManage ||
@@ -605,7 +625,7 @@ export function OverviewLifecycleTab({
                     <TableCell className="text-right tabular-nums">
                       {track.minJudgesForFloor} / {track.targetJudges}
                     </TableCell>
-                    <TableCell>{getTrackCapacityBadge(track.status)}</TableCell>
+                    <TableCell>{TRACK_CAPACITY_BADGES[track.status]}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -656,17 +676,7 @@ export function OverviewLifecycleTab({
                         {sponsor.recommendedReps}
                       </TableCell>
                       <TableCell>
-                        {sponsor.status === "UNDERSTAFFED" ? (
-                          <Badge variant="destructive">
-                            <AlertTriangleIcon data-icon="inline-start" />
-                            Needs Judges
-                          </Badge>
-                        ) : (
-                          <Badge variant="outline">
-                            <CheckCircle2Icon data-icon="inline-start" />
-                            Good
-                          </Badge>
-                        )}
+                        {SPONSOR_CAPACITY_BADGES[sponsor.status]}
                       </TableCell>
                     </TableRow>
                   ))}

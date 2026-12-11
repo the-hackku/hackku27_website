@@ -3,6 +3,7 @@ export const event = {
   hackathonName: "HackKU 2027",
   dates: "April 9th - 11th, 2027",
   location: "The University of Kansas School of Engineering",
+  country: "US",
   supportEmail: "hack@ku.edu",
   socials: {
     discordInvite: "https://discord.gg/...",
@@ -44,12 +45,12 @@ export const judging = {
       "How did you test or validate that your core feature actually works accurately?",
     ],
     theme: [
-      "How did the HackKU theme shape your core idea rather than just the visual styling?",
+      "How did the theme shape your core idea rather than just the visual styling?",
       "What creative or unexpected twist did you bring to the theme?",
       "Why does this project belong in the Theme track specifically?",
       "How does the user experience reinforce the theme throughout the demo?",
       "What inspired this particular interpretation of the theme?",
-      "If someone used this without knowing the hackathon theme, what would stand out most?",
+      "If someone used this without knowing the theme, what would stand out most?",
     ],
   },
 } as const;

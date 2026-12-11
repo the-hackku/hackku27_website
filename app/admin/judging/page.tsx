@@ -5,10 +5,7 @@ import { JudgingAdminSkeleton } from "@/components/admin/judging/JudgingAdminSke
 import { getAuthorizedSession } from "@/lib/auth/auth";
 
 async function JudgingAdminPageContent() {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["view"] },
-  );
+  await getAuthorizedSession({ skipCache: true }, { judging: ["view"] });
 
   const initialData = await getJudgingAdminDashboardData();
 

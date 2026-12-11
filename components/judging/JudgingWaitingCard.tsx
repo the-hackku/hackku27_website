@@ -5,6 +5,7 @@ import {
   ArrowRightIcon,
   CheckCircle2Icon,
 } from "lucide-react";
+import { memo } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,7 +27,7 @@ interface JudgingWaitingCardProps {
   onRequestNext(): void;
 }
 
-export function JudgingWaitingCard({
+function JudgingWaitingCardImpl({
   isFirstProject,
   lastJudgedProject,
   isSponsor,
@@ -95,3 +96,5 @@ export function JudgingWaitingCard({
     </Card>
   );
 }
+
+export const JudgingWaitingCard = memo(JudgingWaitingCardImpl);

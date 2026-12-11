@@ -14,7 +14,7 @@ import {
   UserCheckIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useDeferredValue, useEffect, useId, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   adminUnlockProject,
@@ -122,6 +122,11 @@ const STATUS_FILTER_ITEMS = [
   { label: "Ready for Judges", value: "AVAILABLE" },
 ];
 
+const DISQUALIFIED_BADGE = <Badge variant="destructive">Disqualified</Badge>;
+const ABSENT_BADGE = <Badge variant="secondary">Absent</Badge>;
+const READY_BADGE = <Badge variant="outline">Ready</Badge>;
+const DASH_SPAN = <span className="text-xs text-muted-foreground">—</span>;
+
 export function ProjectsModerationTab({
   projects,
   challenges,
@@ -136,7 +141,9 @@ export function ProjectsModerationTab({
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
     null,
   );
-  const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
+  const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [autoAssignConfirmOpen, setAutoAssignConfirmOpen] = useState(false);
   const [batchDisqualifyOpen, setBatchDisqualifyOpen] = useState(false);
   const [batchDisqualifyReason, setBatchDisqualifyReason] = useState("");
@@ -153,9 +160,18 @@ export function ProjectsModerationTab({
   const locationInputId = useId();
   const visitLimitInputId = useId();
 
-  const challengeNameById = new Map(challenges.map((c) => [c.id, c.name]));
+  const deferredSearch = useDeferredValue(search);
+
+  const challengeNameById = useMemo(
+    () => new Map(challenges.map((c) => [c.id, c.name])),
+    [challenges],
+  );
+  const projectById = useMemo(
+    () => new Map(projects.map((p) => [p.id, p])),
+    [projects],
+  );
   const selectedProject = selectedProjectId
-    ? (projects.find((p) => p.id === selectedProjectId) ?? null)
+    ? (projectById.get(selectedProjectId) ?? null)
     : null;
 
   useEffect(() => {
@@ -175,73 +191,81 @@ export function ProjectsModerationTab({
     }
   }, [selectedProject]);
 
-  const normalizedSearch = search.trim().toLowerCase();
-  const filteredProjects = projects.filter((project) => {
-    if (trackFilter !== "ALL" && project.track !== trackFilter) {
-      return false;
-    }
-    if (statusFilter === "PRIORITIZED" && !project.isPrioritized) {
-      return false;
-    }
-    if (statusFilter === "FLAGGED" && project.flags.length === 0) {
-      return false;
-    }
-    if (statusFilter === "LOCKED" && project.currentJudgeId === null) {
-      return false;
-    }
-    if (statusFilter === "ABSENT" && !project.isAbsent) {
-      return false;
-    }
-    if (statusFilter === "DISQUALIFIED" && !project.isDisqualified) {
-      return false;
-    }
-    if (
-      statusFilter === "AVAILABLE" &&
-      (project.isDisqualified ||
-        project.isAbsent ||
-        project.currentJudgeId !== null)
-    ) {
-      return false;
-    }
-    if (normalizedSearch.length === 0) {
-      return true;
-    }
-    const haystack = [
-      project.name,
-      project.location ?? "",
-      project.currentJudgeName ?? "",
-      project.disqualificationReason ?? "",
-    ]
-      .join(" ")
-      .toLowerCase();
-    return haystack.includes(normalizedSearch);
-  });
+  const filteredProjects = useMemo(() => {
+    const normalizedSearch = deferredSearch.trim().toLowerCase();
+    return projects.filter((project) => {
+      if (trackFilter !== "ALL" && project.track !== trackFilter) {
+        return false;
+      }
+      if (statusFilter === "PRIORITIZED" && !project.isPrioritized) {
+        return false;
+      }
+      if (statusFilter === "FLAGGED" && project.flags.length === 0) {
+        return false;
+      }
+      if (statusFilter === "LOCKED" && project.currentJudgeId === null) {
+        return false;
+      }
+      if (statusFilter === "ABSENT" && !project.isAbsent) {
+        return false;
+      }
+      if (statusFilter === "DISQUALIFIED" && !project.isDisqualified) {
+        return false;
+      }
+      if (
+        statusFilter === "AVAILABLE" &&
+        (project.isDisqualified ||
+          project.isAbsent ||
+          project.currentJudgeId !== null)
+      ) {
+        return false;
+      }
+      if (normalizedSearch.length === 0) {
+        return true;
+      }
+      return (
+        project.name.toLowerCase().includes(normalizedSearch) ||
+        (project.location?.toLowerCase().includes(normalizedSearch) ?? false) ||
+        (project.currentJudgeName?.toLowerCase().includes(normalizedSearch) ??
+          false) ||
+        (project.disqualificationReason
+          ?.toLowerCase()
+          .includes(normalizedSearch) ??
+          false)
+      );
+    });
+  }, [projects, trackFilter, statusFilter, deferredSearch]);
 
-  const visibleIds = filteredProjects.map((p) => p.id);
-  const selectedSet = new Set(selectedRowIds);
-  const selectedVisibleCount = visibleIds.filter((id) =>
-    selectedSet.has(id),
-  ).length;
   const allVisibleSelected =
-    visibleIds.length > 0 && selectedVisibleCount === visibleIds.length;
+    filteredProjects.length > 0 &&
+    filteredProjects.every((p) => selectedRowIds.has(p.id));
 
   function toggleRowSelection(projectId: string) {
-    setSelectedRowIds((prev) =>
-      prev.includes(projectId)
-        ? prev.filter((id) => id !== projectId)
-        : [...prev, projectId],
-    );
+    setSelectedRowIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(projectId)) {
+        next.delete(projectId);
+      } else {
+        next.add(projectId);
+      }
+      return next;
+    });
   }
 
   function toggleSelectAllVisible() {
-    if (allVisibleSelected) {
-      const visibleSet = new Set(visibleIds);
-      setSelectedRowIds((prev) => prev.filter((id) => !visibleSet.has(id)));
-    } else {
-      setSelectedRowIds((prev) =>
-        Array.from(new Set([...prev, ...visibleIds])),
-      );
-    }
+    setSelectedRowIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const p of filteredProjects) {
+          next.delete(p.id);
+        }
+      } else {
+        for (const p of filteredProjects) {
+          next.add(p.id);
+        }
+      }
+      return next;
+    });
   }
 
   async function handleSaveLocation(project: JudgingProjectRow) {
@@ -315,14 +339,14 @@ export function ProjectsModerationTab({
   }
 
   async function handleBatchDisqualify() {
-    if (selectedRowIds.length === 0) {
+    if (selectedRowIds.size === 0) {
       return;
     }
     setBusyKey("batch-disqualify");
     try {
       const trimmedReason = batchDisqualifyReason.trim();
       const result = await batchDisqualifyProjects({
-        projectIds: selectedRowIds,
+        projectIds: Array.from(selectedRowIds),
         reason: trimmedReason.length > 0 ? trimmedReason : undefined,
       });
       if (!result.success) {
@@ -332,7 +356,7 @@ export function ProjectsModerationTab({
       toast.success(`Disqualified ${result.count} project(s).`);
       setBatchDisqualifyOpen(false);
       setBatchDisqualifyReason("");
-      setSelectedRowIds([]);
+      setSelectedRowIds(new Set());
       await onMutated();
     } catch {
       toast.error("Failed to disqualify selected projects.");
@@ -342,22 +366,23 @@ export function ProjectsModerationTab({
   }
 
   async function handleBatchClearFlags() {
-    if (selectedRowIds.length === 0) {
+    if (selectedRowIds.size === 0) {
       return;
     }
     setBusyKey("batch-clear-flags");
     try {
+      const projectIds = Array.from(selectedRowIds);
       const result = await batchClearProjectFlags({
-        projectIds: selectedRowIds,
+        projectIds,
       });
       if (!result.success) {
         toast.error(result.error);
         return;
       }
       toast.success(
-        `Cleared ${result.count} flag(s) across ${selectedRowIds.length} project(s).`,
+        `Cleared ${result.count} flag(s) across ${projectIds.length} project(s).`,
       );
-      setSelectedRowIds([]);
+      setSelectedRowIds(new Set());
       await onMutated();
     } catch {
       toast.error("Failed to clear flags on selected projects.");
@@ -561,7 +586,7 @@ export function ProjectsModerationTab({
                 size="sm"
                 disabled={
                   !canDisqualify ||
-                  selectedRowIds.length === 0 ||
+                  selectedRowIds.size === 0 ||
                   busyKey !== null
                 }
                 onClick={() => {
@@ -575,7 +600,7 @@ export function ProjectsModerationTab({
                 variant="outline"
                 size="sm"
                 disabled={
-                  !canManage || selectedRowIds.length === 0 || busyKey !== null
+                  !canManage || selectedRowIds.size === 0 || busyKey !== null
                 }
                 onClick={handleBatchClearFlags}>
                 {busyKey === "batch-clear-flags" ? (
@@ -587,7 +612,7 @@ export function ProjectsModerationTab({
               </Button>
             </div>
             <span className="text-xs text-muted-foreground tabular-nums">
-              {selectedRowIds.length} selected
+              {selectedRowIds.size} selected
             </span>
           </div>
         </CardHeader>
@@ -619,12 +644,12 @@ export function ProjectsModerationTab({
                 {filteredProjects.map((project) => (
                   <TableRow
                     key={project.id}
-                    className="cursor-pointer"
+                    className="cursor-pointer [content-visibility:auto] [contain-intrinsic-size:auto_56px]"
                     onClick={() => setSelectedProjectId(project.id)}>
                     <TableCell onClick={(e) => e.stopPropagation()}>
                       <Checkbox
                         aria-label={`Select ${project.name}`}
-                        checked={selectedSet.has(project.id)}
+                        checked={selectedRowIds.has(project.id)}
                         onCheckedChange={() => toggleRowSelection(project.id)}
                       />
                     </TableCell>
@@ -660,12 +685,8 @@ export function ProjectsModerationTab({
                             )
                           </Badge>
                         ) : null}
-                        {project.isDisqualified ? (
-                          <Badge variant="destructive">Disqualified</Badge>
-                        ) : null}
-                        {project.isAbsent ? (
-                          <Badge variant="secondary">Absent</Badge>
-                        ) : null}
+                        {project.isDisqualified ? DISQUALIFIED_BADGE : null}
+                        {project.isAbsent ? ABSENT_BADGE : null}
                         {project.currentJudgeId ? (
                           <Badge variant="default">
                             With {project.currentJudgeName} (ends{" "}
@@ -682,9 +703,9 @@ export function ProjectsModerationTab({
                           project.isDisqualified ||
                           project.isAbsent ||
                           project.currentJudgeId
-                        ) ? (
-                          <Badge variant="outline">Ready</Badge>
-                        ) : null}
+                        )
+                          ? READY_BADGE
+                          : null}
                       </div>
                     </TableCell>
                     <TableCell>
@@ -700,7 +721,7 @@ export function ProjectsModerationTab({
                           ))}
                         </div>
                       ) : (
-                        <span className="text-xs text-muted-foreground">—</span>
+                        DASH_SPAN
                       )}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
@@ -1143,8 +1164,8 @@ export function ProjectsModerationTab({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              Disqualify {selectedRowIds.length} Selected Project
-              {selectedRowIds.length === 1 ? "" : "s"}?
+              Disqualify {selectedRowIds.size} Selected Project
+              {selectedRowIds.size === 1 ? "" : "s"}?
             </DialogTitle>
             <DialogDescription>
               This removes all selected projects from judging queues and

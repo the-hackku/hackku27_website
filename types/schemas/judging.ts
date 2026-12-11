@@ -192,38 +192,44 @@ export const disqualifyProjectInputSchema = z.object({
   reason: z.string().max(1000).nullable().optional(),
 });
 
-export const createPanelInputSchema = z
-  .object({
-    panelUserIds: z
-      .array(z.string().min(1))
-      .min(1, "At least one panel member is required")
-      .refine((ids) => new Set(ids).size === ids.length, {
-        message: "Panel members must be unique",
-      }),
-    track: eventTrackSchema.nullable().optional(),
-    challengeId: z.string().min(1).nullable().optional(),
-  })
-  .refine((v) => !(v.track && v.challengeId), {
-    message: "A panel cannot be assigned to both a track and a challenge",
-  });
-
-export const assignPanelToTrackInputSchema = z.object({
-  panelId: z.string().min(1, "Panel ID is required"),
-  track: eventTrackSchema,
+export const createPanelInputSchema = z.object({
+  panelUserIds: z
+    .array(z.string().min(1))
+    .min(1, "At least one panel member is required")
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: "Panel members must be unique",
+    }),
+  tracks: z
+    .array(eventTrackSchema)
+    .refine((tracks) => new Set(tracks).size === tracks.length, {
+      message: "Assigned tracks must be unique",
+    })
+    .default([]),
+  challengeIds: z
+    .array(z.string().min(1))
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: "Assigned challenges must be unique",
+    })
+    .default([]),
 });
 
-export const assignPanelToChallengeInputSchema = z.object({
-  panelId: z.string().min(1, "Panel ID is required"),
-  challengeId: z.string().min(1, "Challenge ID is required"),
-});
-
-export const updatePanelMembersInputSchema = z.object({
+export const updatePanelInputSchema = z.object({
   panelId: z.string().min(1, "Panel ID is required"),
   panelUserIds: z
     .array(z.string().min(1))
     .min(1, "A panel must have at least one member")
     .refine((ids) => new Set(ids).size === ids.length, {
       message: "Panel members must be unique",
+    }),
+  tracks: z
+    .array(eventTrackSchema)
+    .refine((tracks) => new Set(tracks).size === tracks.length, {
+      message: "Assigned tracks must be unique",
+    }),
+  challengeIds: z
+    .array(z.string().min(1))
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: "Assigned challenges must be unique",
     }),
 });
 
@@ -235,16 +241,8 @@ export type TransitionJudgingPhaseInput = z.infer<
 export type DisqualifyProjectInput = z.infer<
   typeof disqualifyProjectInputSchema
 >;
-export type CreatePanelInput = z.infer<typeof createPanelInputSchema>;
-export type AssignPanelToTrackInput = z.infer<
-  typeof assignPanelToTrackInputSchema
->;
-export type AssignPanelToChallengeInput = z.infer<
-  typeof assignPanelToChallengeInputSchema
->;
-export type UpdatePanelMembersInput = z.infer<
-  typeof updatePanelMembersInputSchema
->;
+export type CreatePanelInput = z.input<typeof createPanelInputSchema>;
+export type UpdatePanelInput = z.infer<typeof updatePanelInputSchema>;
 export type CreateChallengeInput = z.infer<typeof createChallengeInputSchema>;
 export type UpdateChallengeInput = z.infer<typeof updateChallengeInputSchema>;
 export type DeleteChallengeInput = z.infer<typeof deleteChallengeInputSchema>;
@@ -355,16 +353,27 @@ export const completeFinalsVisitInputSchema = z.object({
   status: z.enum(["COMPLETED", "ABSENT"]),
 });
 
-export const submitFinalsWinnersInputSchema = z.object({
+export const toggleFinalsPanelReadyInputSchema = z.object({
   panelId: z.string().min(1, "Panel ID is required"),
-  projectIds: z
-    .array(z.string().min(1))
-    .min(1, "Select at least one winner")
-    .max(3, "At most 3 placements can be submitted")
-    .refine((ids) => new Set(ids).size === ids.length, {
-      message: "Winner projects must be unique",
-    }),
+  ready: z.boolean(),
 });
+
+export const submitFinalsWinnersInputSchema = z
+  .object({
+    panelId: z.string().min(1, "Panel ID is required"),
+    track: eventTrackSchema.nullable().optional(),
+    challengeId: z.string().min(1).nullable().optional(),
+    projectIds: z
+      .array(z.string().min(1))
+      .min(1, "Select at least one winner")
+      .max(3, "At most 3 placements can be submitted")
+      .refine((ids) => new Set(ids).size === ids.length, {
+        message: "Winner projects must be unique",
+      }),
+  })
+  .refine((v) => Boolean(v.track) !== Boolean(v.challengeId), {
+    message: "Specify either a track or a challenge for winner submission",
+  });
 
 export const setSponsorWinnerInputSchema = z.object({
   projectId: z.string().min(1, "Project ID is required"),
@@ -381,6 +390,9 @@ export const handleExpiredLockVisitInputSchema = z.object({
 export type FinalsPanelIdInput = z.infer<typeof finalsPanelIdInputSchema>;
 export type CompleteFinalsVisitInput = z.infer<
   typeof completeFinalsVisitInputSchema
+>;
+export type ToggleFinalsPanelReadyInput = z.infer<
+  typeof toggleFinalsPanelReadyInputSchema
 >;
 export type SubmitFinalsWinnersInput = z.infer<
   typeof submitFinalsWinnersInputSchema

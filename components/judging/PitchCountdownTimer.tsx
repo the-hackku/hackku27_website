@@ -10,17 +10,40 @@ import {
   TimerIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { judging } from "@/constants";
 
-export type QuestionBankMode = "GENERIC" | "GENERAL" | "THEME";
-
 interface PitchCountdownTimerProps {
   questionMode?: QuestionBankMode;
   suppressOvertimeVibrations?: boolean;
+}
+
+const QUESTION_POOLS: Record<QuestionBankMode, readonly string[]> = {
+  GENERIC: [...judging.questionBank.generic],
+  GENERAL: [...judging.questionBank.generic, ...judging.questionBank.general],
+  THEME: [...judging.questionBank.generic, ...judging.questionBank.theme],
+};
+
+const OVERTIME_BADGE = <Badge variant="destructive">Overtime</Badge>;
+const QA_PROMPT_BADGE = (
+  <Badge
+    variant="outline"
+    className="border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-400">
+    <MessageSquareIcon data-icon="inline-start" />
+    Good time for Q&amp;A
+  </Badge>
+);
+const QA_PROMPT_MESSAGE = (
+  <p className="text-xs text-amber-700 dark:text-amber-400">
+    3:30 elapsed — consider wrapping up the pitch and asking questions.
+  </p>
+);
+
+function getDisplaySecond(ms: number): number {
+  return ms < 0 ? -Math.floor(Math.abs(ms) / 1000) : Math.ceil(ms / 1000);
 }
 
 function triggerVibration(pattern: number | number[]) {
@@ -43,7 +66,7 @@ function formatSignedMs(ms: number): string {
   return `${prefix}${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
-export function PitchCountdownTimer({
+function PitchCountdownTimerImpl({
   questionMode = "GENERIC",
   suppressOvertimeVibrations = false,
 }: PitchCountdownTimerProps) {
@@ -56,7 +79,9 @@ export function PitchCountdownTimer({
   const [currentQuestion, setCurrentQuestion] = useState<string | null>(null);
 
   const endTimeRef = useRef<number | null>(null);
-  const hasVibratedQaRef = useRef(false);
+  const remainingMsRef = useRef(durationMs);
+  const lastDisplaySecondRef = useRef(getDisplaySecond(durationMs));
+  const hasVibratedQaRef = useRef<boolean>(false);
   const lastOvertimeMilestoneRef = useRef(-1);
   const suppressRef = useRef(suppressOvertimeVibrations);
   const usedQuestionIndicesRef = useRef<Set<number>>(new Set());
@@ -74,15 +99,7 @@ export function PitchCountdownTimer({
     }
   }, [suppressOvertimeVibrations]);
 
-  const questionPool = useMemo(() => {
-    if (questionMode === "GENERAL") {
-      return [...judging.questionBank.generic, ...judging.questionBank.general];
-    }
-    if (questionMode === "THEME") {
-      return [...judging.questionBank.generic, ...judging.questionBank.theme];
-    }
-    return [...judging.questionBank.generic];
-  }, [questionMode]);
+  const questionPool = QUESTION_POOLS[questionMode];
 
   useEffect(() => {
     if (!isRunning) {
@@ -90,7 +107,7 @@ export function PitchCountdownTimer({
     }
 
     if (endTimeRef.current === null) {
-      endTimeRef.current = Date.now() + remainingMs;
+      endTimeRef.current = Date.now() + remainingMsRef.current;
     }
 
     const intervalId = window.setInterval(() => {
@@ -98,7 +115,13 @@ export function PitchCountdownTimer({
         return;
       }
       const nextRemaining = endTimeRef.current - Date.now();
-      setRemainingMs(nextRemaining);
+      remainingMsRef.current = nextRemaining;
+
+      const nextDisplaySecond = getDisplaySecond(nextRemaining);
+      if (nextDisplaySecond !== lastDisplaySecondRef.current) {
+        lastDisplaySecondRef.current = nextDisplaySecond;
+        setRemainingMs(nextRemaining);
+      }
 
       const elapsedMs = durationMs - nextRemaining;
 
@@ -133,16 +156,19 @@ export function PitchCountdownTimer({
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [isRunning, remainingMs]);
+  }, [isRunning]);
 
   const handleStartOrResume = () => {
-    endTimeRef.current = Date.now() + remainingMs;
+    endTimeRef.current = Date.now() + remainingMsRef.current;
     setIsRunning(true);
   };
 
   const handlePause = () => {
     if (endTimeRef.current !== null) {
-      setRemainingMs(endTimeRef.current - Date.now());
+      const nextRemaining = endTimeRef.current - Date.now();
+      remainingMsRef.current = nextRemaining;
+      lastDisplaySecondRef.current = getDisplaySecond(nextRemaining);
+      setRemainingMs(nextRemaining);
     }
     endTimeRef.current = null;
     setIsRunning(false);
@@ -150,6 +176,8 @@ export function PitchCountdownTimer({
 
   const handleReset = () => {
     endTimeRef.current = null;
+    remainingMsRef.current = durationMs;
+    lastDisplaySecondRef.current = getDisplaySecond(durationMs);
     hasVibratedQaRef.current = false;
     lastOvertimeMilestoneRef.current = -1;
     setIsRunning(false);
@@ -196,16 +224,11 @@ export function PitchCountdownTimer({
               }`}>
               {formatSignedMs(remainingMs)}
             </span>
-            {isOvertime ? (
-              <Badge variant="destructive">Overtime</Badge>
-            ) : isQaPromptActive ? (
-              <Badge
-                variant="outline"
-                className="border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-400">
-                <MessageSquareIcon data-icon="inline-start" />
-                Good time for Q&amp;A
-              </Badge>
-            ) : null}
+            {isOvertime
+              ? OVERTIME_BADGE
+              : isQaPromptActive
+                ? QA_PROMPT_BADGE
+                : null}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {isRunning ? (
@@ -248,11 +271,7 @@ export function PitchCountdownTimer({
           </div>
         </div>
 
-        {isQaPromptActive ? (
-          <p className="text-xs text-amber-700 dark:text-amber-400">
-            3:30 elapsed — consider wrapping up the pitch and asking questions.
-          </p>
-        ) : null}
+        {isQaPromptActive ? QA_PROMPT_MESSAGE : null}
 
         {currentQuestion ? (
           <div className="flex items-start justify-between gap-2 rounded-md border bg-muted/40 p-2.5 text-sm">
@@ -286,3 +305,6 @@ export function PitchCountdownTimer({
     </Card>
   );
 }
+
+export const PitchCountdownTimer = memo(PitchCountdownTimerImpl);
+export type QuestionBankMode = "GENERIC" | "GENERAL" | "THEME";

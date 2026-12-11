@@ -3,7 +3,6 @@
 import { createId } from "@paralleldrive/cuid2";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
 import {
   getErrorMessage,
   getOrCreateJudgingConfig,

@@ -2,7 +2,7 @@
 
 import { format } from "date-fns";
 import { ScrollTextIcon, SearchIcon } from "lucide-react";
-import { useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -28,24 +28,23 @@ interface AuditLogsTabProps {
 
 export function AuditLogsTab({ logs }: AuditLogsTabProps) {
   const [search, setSearch] = useState("");
-  const normalizedSearch = search.trim().toLowerCase();
+  const deferredSearch = useDeferredValue(search);
 
-  const filteredLogs = logs.filter((log) => {
+  const filteredLogs = useMemo(() => {
+    const normalizedSearch = deferredSearch.trim().toLowerCase();
     if (normalizedSearch.length === 0) {
-      return true;
+      return logs;
     }
-    const haystack = [
-      log.action,
-      log.summary,
-      log.actorName,
-      log.actorEmail ?? "",
-      log.targetType ?? "",
-      log.targetId ?? "",
-    ]
-      .join(" ")
-      .toLowerCase();
-    return haystack.includes(normalizedSearch);
-  });
+    return logs.filter(
+      (log) =>
+        log.action.toLowerCase().includes(normalizedSearch) ||
+        log.summary.toLowerCase().includes(normalizedSearch) ||
+        log.actorName.toLowerCase().includes(normalizedSearch) ||
+        (log.actorEmail?.toLowerCase().includes(normalizedSearch) ?? false) ||
+        (log.targetType?.toLowerCase().includes(normalizedSearch) ?? false) ||
+        (log.targetId?.toLowerCase().includes(normalizedSearch) ?? false),
+    );
+  }, [logs, deferredSearch]);
 
   return (
     <Card>
@@ -88,7 +87,9 @@ export function AuditLogsTab({ logs }: AuditLogsTabProps) {
             </TableHeader>
             <TableBody>
               {filteredLogs.map((log) => (
-                <TableRow key={log.id}>
+                <TableRow
+                  key={log.id}
+                  className="[content-visibility:auto] [contain-intrinsic-size:auto_52px]">
                   <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">
                     {format(new Date(log.createdAt), "MMM d, pp")}
                   </TableCell>

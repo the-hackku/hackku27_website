@@ -537,6 +537,18 @@ export const judgeInfo = pgTable(
     isDemo: boolean().default(false).notNull(),
     panelType: judgePanelType(),
     panelChallengeId: text(),
+    panelTracks: eventTrack("panel_tracks")
+      .array()
+      .notNull()
+      .default(sql`ARRAY[]::"EventTrack"[]`),
+    panelChallengeIds: text("panel_challenge_ids")
+      .array()
+      .notNull()
+      .default(sql`ARRAY[]::text[]`),
+    panelReadyUserIds: text("panel_ready_user_ids")
+      .array()
+      .notNull()
+      .default(sql`ARRAY[]::text[]`),
     panelUserIds: text("panel_user_ids")
       .array()
       .notNull()

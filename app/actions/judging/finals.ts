@@ -4,12 +4,20 @@ import { and, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { computeRoomAndChallengeAnalysis } from "@/app/actions/judging/admin/analysis";
 import {
+  advanceFinalsPanelToNextProject,
+  deterministicShuffle,
+  formatPanelLabel,
   getAuthenticatedJudgingUser,
   getErrorMessage,
+  getFinalistIdsForAssignments,
+  getPanelChallengeIds,
+  getPanelTracks,
 } from "@/app/actions/judging/judging";
 import { judging } from "@/constants";
 import {
+  challenge as challengeTable,
   type EventTrack,
+  judgeInfo as judgeInfoTable,
   judgingResult as judgingResultTable,
   project as projectTable,
   projectVisit as projectVisitTable,
@@ -18,6 +26,7 @@ import {
 import { logAuditEvent } from "@/lib/auditLog";
 import { db } from "@/lib/db";
 import {
+  type FinalsPanelAssignmentDTO,
   type FinalsPanelStateDTO,
   type JudgingProjectDTO,
   toJudgingProjectDTO,
@@ -25,57 +34,13 @@ import {
 import {
   type CompleteFinalsVisitInput,
   completeFinalsVisitInputSchema,
-  type FinalsPanelIdInput,
-  finalsPanelIdInputSchema,
   type SetSponsorWinnerInput,
   type SubmitFinalsWinnersInput,
   setSponsorWinnerInputSchema,
   submitFinalsWinnersInputSchema,
+  type ToggleFinalsPanelReadyInput,
+  toggleFinalsPanelReadyInputSchema,
 } from "@/types/schemas/judging";
-
-function getPanelLabel(panel: {
-  panelType: "GENERAL" | "THEME" | "CHALLENGE" | null;
-  panelChallenge: { name: string } | null;
-}): string {
-  if (panel.panelType === "GENERAL") {
-    return "General Track Finals";
-  }
-  if (panel.panelType === "THEME") {
-    return "Theme Track Finals";
-  }
-  if (panel.panelType === "CHALLENGE" && panel.panelChallenge) {
-    return `${panel.panelChallenge.name} Finals`;
-  }
-  return "Finals Panel";
-}
-
-function getFinalistIdsForPanel(
-  panel: {
-    panelType: "GENERAL" | "THEME" | "CHALLENGE" | null;
-    panelChallengeId: string | null;
-  },
-  analysis: Awaited<ReturnType<typeof computeRoomAndChallengeAnalysis>>,
-): string[] {
-  if (panel.panelType === "GENERAL") {
-    return analysis.tracks.GENERAL.shortlist.map((p) => p.projectId);
-  }
-  if (panel.panelType === "THEME") {
-    return analysis.tracks.THEME.shortlist.map((p) => p.projectId);
-  }
-  if (panel.panelType === "CHALLENGE" && panel.panelChallengeId) {
-    const ch = analysis.challenges.find(
-      (c) => c.challengeId === panel.panelChallengeId,
-    );
-    if (!ch) {
-      return [];
-    }
-    return [
-      ...ch.rooms.GENERAL.finalists.map((e) => e.projectId),
-      ...ch.rooms.THEME.finalists.map((e) => e.projectId),
-    ];
-  }
-  return [];
-}
 
 export async function buildJudgeFinalsPanelStates(
   userId: string,
@@ -93,14 +58,6 @@ export async function buildJudgeFinalsPanelStates(
       isPanel: true,
       isDemo: isRehearsal,
     },
-    with: {
-      panelChallenge: {
-        columns: {
-          id: true,
-          name: true,
-        },
-      },
-    },
   });
 
   const userPanels = allPanels.filter((panel) =>
@@ -115,57 +72,167 @@ export async function buildJudgeFinalsPanelStates(
   );
   const userPanelIds = userPanels.map((p) => p.id);
 
-  const [analysis, panelVisits, panelResults, memberUsers, scopedProjects] =
-    await Promise.all([
-      computeRoomAndChallengeAnalysis(phase),
-      db
-        .select()
-        .from(projectVisitTable)
-        .where(
-          and(
-            inArray(projectVisitTable.judgeId, userPanelIds),
-            eq(projectVisitTable.type, "FINALS"),
-          ),
+  const [
+    analysis,
+    panelVisits,
+    panelResults,
+    memberUsers,
+    scopedProjects,
+    allChallenges,
+  ] = await Promise.all([
+    computeRoomAndChallengeAnalysis(phase),
+    db
+      .select()
+      .from(projectVisitTable)
+      .where(
+        and(
+          inArray(projectVisitTable.judgeId, userPanelIds),
+          eq(projectVisitTable.type, "FINALS"),
         ),
-      db
-        .select()
-        .from(judgingResultTable)
-        .where(eq(judgingResultTable.isDemo, isRehearsal)),
-      allMemberUserIds.length > 0
-        ? db
-            .select({
-              id: userTable.id,
-              name: userTable.name,
-              email: userTable.email,
-            })
-            .from(userTable)
-            .where(inArray(userTable.id, allMemberUserIds))
-        : Promise.resolve([]),
-      db.query.project.findMany({
-        where: {
-          isDemo: isRehearsal,
-          isDisqualified: false,
-        },
-      }),
-    ]);
+      ),
+    db
+      .select()
+      .from(judgingResultTable)
+      .where(eq(judgingResultTable.isDemo, isRehearsal)),
+    allMemberUserIds.length > 0
+      ? db
+          .select({
+            id: userTable.id,
+            name: userTable.name,
+            email: userTable.email,
+          })
+          .from(userTable)
+          .where(inArray(userTable.id, allMemberUserIds))
+      : Promise.resolve([]),
+    db.query.project.findMany({
+      where: {
+        isDemo: isRehearsal,
+        isDisqualified: false,
+      },
+    }),
+    db
+      .select({ id: challengeTable.id, name: challengeTable.name })
+      .from(challengeTable),
+  ]);
 
   const userNameById = new Map(
     memberUsers.map((u) => [u.id, u.name || u.email]),
   );
   const projectById = new Map(scopedProjects.map((p) => [p.id, p]));
+  const challengeNameById = new Map(allChallenges.map((c) => [c.id, c.name]));
   const now = new Date();
 
   return userPanels.map((panel) => {
-    const finalistIds = getFinalistIdsForPanel(panel, analysis);
+    const tracks = getPanelTracks(panel);
+    const challengeIds = getPanelChallengeIds(panel);
     const visitsForPanel = panelVisits.filter((v) => v.judgeId === panel.id);
     const visitByProjectId = new Map(
       visitsForPanel.map((v) => [v.currentProjectId, v]),
     );
 
-    let currentProject: JudgingProjectDTO | null = null;
-    const finalists: FinalsPanelStateDTO["finalists"] = [];
+    const assignmentLabelsByProjectId = new Map<string, string[]>();
+    const assignments: FinalsPanelAssignmentDTO[] = [];
 
-    for (const projectId of finalistIds) {
+    for (const track of tracks) {
+      const label = track === "GENERAL" ? "General Track" : "Theme Track";
+      const trackFinalistIds = analysis.tracks[track].shortlist
+        .map((p) => p.projectId)
+        .filter((id) => projectById.has(id));
+
+      for (const pid of trackFinalistIds) {
+        const list = assignmentLabelsByProjectId.get(pid) ?? [];
+        list.push(label);
+        assignmentLabelsByProjectId.set(pid, list);
+      }
+
+      const submittedWinners = panelResults
+        .filter((r) => r.type === "TRACK" && r.track === track)
+        .sort((a, b) => a.rank - b.rank)
+        .map((r) => {
+          const proj = projectById.get(r.projectId);
+          return {
+            rank: r.rank,
+            projectId: r.projectId,
+            projectName: proj?.name ?? "Unknown Project",
+            location: proj?.location ?? null,
+          };
+        });
+
+      assignments.push({
+        key: `TRACK:${track}`,
+        type: "TRACK",
+        track,
+        challengeId: null,
+        label,
+        maxPlacements: Math.min(3, trackFinalistIds.length),
+        finalistIds: deterministicShuffle(
+          `${panel.id}:TRACK:${track}`,
+          trackFinalistIds,
+          (id) => id,
+        ),
+        submittedWinners,
+      });
+    }
+
+    for (const challengeId of challengeIds) {
+      const challengeName = challengeNameById.get(challengeId) ?? "Challenge";
+      const challengeAnalysis = analysis.challenges.find(
+        (c) => c.challengeId === challengeId,
+      );
+      const challengeFinalistIds = challengeAnalysis
+        ? [
+            ...challengeAnalysis.rooms.GENERAL.finalists.map(
+              (p) => p.projectId,
+            ),
+            ...challengeAnalysis.rooms.THEME.finalists.map((p) => p.projectId),
+          ].filter((id) => projectById.has(id))
+        : [];
+
+      for (const pid of challengeFinalistIds) {
+        const list = assignmentLabelsByProjectId.get(pid) ?? [];
+        list.push(challengeName);
+        assignmentLabelsByProjectId.set(pid, list);
+      }
+
+      const submittedWinners = panelResults
+        .filter((r) => r.type === "CHALLENGE" && r.challengeId === challengeId)
+        .sort((a, b) => a.rank - b.rank)
+        .map((r) => {
+          const proj = projectById.get(r.projectId);
+          return {
+            rank: r.rank,
+            projectId: r.projectId,
+            projectName: proj?.name ?? "Unknown Project",
+            location: proj?.location ?? null,
+          };
+        });
+
+      assignments.push({
+        key: `CHALLENGE:${challengeId}`,
+        type: "CHALLENGE",
+        track: null,
+        challengeId,
+        label: challengeName,
+        maxPlacements: challengeFinalistIds.length > 0 ? 1 : 0,
+        finalistIds: deterministicShuffle(
+          `${panel.id}:CHALLENGE:${challengeId}`,
+          challengeFinalistIds,
+          (id) => id,
+        ),
+        submittedWinners,
+      });
+    }
+
+    const combinedFinalistIds = getFinalistIdsForAssignments(
+      tracks,
+      challengeIds,
+      analysis,
+    );
+
+    let currentProject: JudgingProjectDTO | null = null;
+    const rawFinalists: FinalsPanelStateDTO["finalists"] = [];
+
+    for (const projectId of combinedFinalistIds) {
       const project = projectById.get(projectId);
       if (!project) {
         continue;
@@ -188,16 +255,20 @@ export async function buildJudgeFinalsPanelStates(
         currentProject = toJudgingProjectDTO(project);
       }
 
-      finalists.push({
+      rawFinalists.push({
         id: project.id,
         name: project.name,
         description: project.description,
         repoURL: project.repoURL,
         location: project.location,
         track: project.track,
+        assignmentLabels: assignmentLabelsByProjectId.get(project.id) ?? [],
         visitStatus,
       });
     }
+
+    // Randomly shuffle finalists per panel so order does not reveal expo placement.
+    const finalists = deterministicShuffle(panel.id, rawFinalists, (f) => f.id);
 
     const visitedCount = finalists.filter(
       (f) => f.visitStatus === "COMPLETED" || f.visitStatus === "ABSENT",
@@ -205,52 +276,26 @@ export async function buildJudgeFinalsPanelStates(
     const totalFinalists = finalists.length;
     const allVisited = totalFinalists > 0 && visitedCount >= totalFinalists;
 
-    const matchingResults = panelResults
-      .filter((r) => {
-        if (panel.panelType === "GENERAL" || panel.panelType === "THEME") {
-          return r.type === "TRACK" && r.track === panel.panelType;
-        }
-        if (panel.panelType === "CHALLENGE" && panel.panelChallengeId) {
-          return (
-            r.type === "CHALLENGE" && r.challengeId === panel.panelChallengeId
-          );
-        }
-        return false;
-      })
-      .sort((a, b) => a.rank - b.rank)
-      .map((r) => {
-        const proj = projectById.get(r.projectId);
-        return {
-          rank: r.rank,
-          projectId: r.projectId,
-          projectName: proj?.name ?? "Unknown Project",
-          location: proj?.location ?? null,
-        };
-      });
-
-    const leaderUserId = panel.panelUserIds[0] ?? null;
-    const maxPlacements =
-      panel.panelType === "CHALLENGE" ? 1 : Math.min(3, totalFinalists);
+    const readySet = new Set(panel.panelReadyUserIds);
+    const members = panel.panelUserIds.map((id) => ({
+      id,
+      name: userNameById.get(id) ?? "Judge",
+      isReady: readySet.has(id),
+    }));
+    const readyCount = members.filter((m) => m.isReady).length;
 
     return {
       id: panel.id,
-      label: getPanelLabel(panel),
-      panelType: panel.panelType,
-      challengeId: panel.panelChallengeId,
-      isLeader: leaderUserId === userId,
-      leaderName: leaderUserId
-        ? (userNameById.get(leaderUserId) ?? "Panel Leader")
-        : "Unassigned",
-      memberNames: panel.panelUserIds.map(
-        (id) => userNameById.get(id) ?? "Judge",
-      ),
+      label: formatPanelLabel(tracks, challengeIds, challengeNameById),
+      assignments,
+      members,
+      isCurrentUserReady: readySet.has(userId),
+      readyCount,
       finalists,
       currentProject,
       visitedCount,
       totalFinalists,
       allVisited,
-      maxPlacements,
-      submittedWinners: matchingResults,
     };
   });
 }
@@ -285,18 +330,26 @@ export async function getJudgeFinalsState(): Promise<
   }
 }
 
-export async function requestNextFinalsProject(
-  input: FinalsPanelIdInput,
+export async function toggleFinalsPanelReady(
+  input: ToggleFinalsPanelReadyInput,
 ): Promise<
-  | { success: true; project: JudgingProjectDTO }
+  | {
+      success: true;
+      advanced: boolean;
+      nextProject: JudgingProjectDTO | null;
+      completedAll: boolean;
+      readyCount: number;
+      totalMembers: number;
+      message: string;
+    }
   | { success: false; error: string }
 > {
   const { userId, config } = await getAuthenticatedJudgingUser();
-  const parsed = finalsPanelIdInputSchema.safeParse(input);
+  const parsed = toggleFinalsPanelReadyInputSchema.safeParse(input);
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid panel ID",
+      error: parsed.error.issues[0]?.message ?? "Invalid ready status input",
     };
   }
 
@@ -306,252 +359,120 @@ export async function requestNextFinalsProject(
   if (config.phase !== "FINALS") {
     return {
       success: false,
-      error: "Finals table routing is only available during the Finals phase",
+      error:
+        "Panel ready check-offs are only available during the Finals phase",
     };
   }
 
+  const { panelId, ready } = parsed.data;
+
   try {
-    const allPanels = await db.query.judgeInfo.findMany({
-      where: {
-        isPanel: true,
-        isDemo: config.isRehearsal,
-      },
-      with: {
-        panelChallenge: {
-          columns: { id: true, name: true },
-        },
-      },
-    });
-
-    const targetPanel = allPanels.find((p) => p.id === parsed.data.panelId);
-    if (!targetPanel) {
-      return { success: false, error: "Finals panel not found" };
-    }
-    if (targetPanel.panelUserIds[0] !== userId) {
-      return {
-        success: false,
-        error: "Only the panel leader can request the next finalist table",
-      };
-    }
-
-    const now = new Date();
-    // Prevent a leader of multiple panels from holding locks on two panels at once.
-    const ledPanelIds = allPanels
-      .filter((p) => p.panelUserIds[0] === userId)
-      .map((p) => p.id);
-
-    const activeLedLocks = await db.query.project.findMany({
-      where: {
-        isDemo: config.isRehearsal,
-      },
-      columns: {
-        id: true,
-        name: true,
-        currentJudgeId: true,
-        judgeLockExpiresAt: true,
-      },
-    });
-
-    for (const proj of activeLedLocks) {
-      if (
-        proj.currentJudgeId &&
-        ledPanelIds.includes(proj.currentJudgeId) &&
-        (proj.judgeLockExpiresAt === null || proj.judgeLockExpiresAt > now)
-      ) {
-        if (proj.currentJudgeId === targetPanel.id) {
-          return {
-            success: false,
-            error: `This panel already has an active table (${proj.name}). Finish it before requesting another.`,
-          };
-        }
-        const otherPanel = allPanels.find((p) => p.id === proj.currentJudgeId);
-        return {
-          success: false,
-          error: `Finish or release your active table for ${otherPanel ? getPanelLabel(otherPanel) : "your other panel"} before starting a table here.`,
-        };
-      }
-    }
-
-    const [analysis, allFinalsVisits, scopedProjects] = await Promise.all([
-      computeRoomAndChallengeAnalysis(config.phase),
-      db
+    const updateResult = await db.transaction(async (tx) => {
+      const [panel] = await tx
         .select()
-        .from(projectVisitTable)
-        .where(eq(projectVisitTable.type, "FINALS")),
-      db.query.project.findMany({
-        where: {
-          isDemo: config.isRehearsal,
-          isDisqualified: false,
-        },
-      }),
-    ]);
-
-    const projectById = new Map(scopedProjects.map((p) => [p.id, p]));
-    const targetFinalistIds = getFinalistIdsForPanel(targetPanel, analysis);
-
-    if (targetFinalistIds.length === 0) {
-      return {
-        success: false,
-        error: "No finalists are available for this panel yet.",
-      };
-    }
-
-    // Completed or absent visits for target panel
-    const doneProjectIds = new Set(
-      allFinalsVisits
-        .filter(
-          (v) =>
-            v.judgeId === targetPanel.id &&
-            (v.status === "COMPLETED" || v.status === "ABSENT"),
+        .from(judgeInfoTable)
+        .where(
+          and(
+            eq(judgeInfoTable.id, panelId),
+            eq(judgeInfoTable.isPanel, true),
+            eq(judgeInfoTable.isDemo, config.isRehearsal),
+          ),
         )
-        .map((v) => v.currentProjectId),
-    );
+        .limit(1)
+        .for("update");
 
-    const unvisitedIds = targetFinalistIds.filter(
-      (id) => !doneProjectIds.has(id) && projectById.has(id),
-    );
-
-    if (unvisitedIds.length === 0) {
-      return {
-        success: false,
-        error:
-          "All finalists for this panel have been visited! You can now select the winners.",
-      };
-    }
-
-    // Most-constrained-first heuristic: count how many OTHER panels still need each finalist.
-    const demandByProjectId = new Map<string, number>();
-    for (const panel of allPanels) {
-      const pFinalists = getFinalistIdsForPanel(panel, analysis);
-      const pDone = new Set(
-        allFinalsVisits
-          .filter(
-            (v) =>
-              v.judgeId === panel.id &&
-              (v.status === "COMPLETED" || v.status === "ABSENT"),
-          )
-          .map((v) => v.currentProjectId),
-      );
-      for (const pid of pFinalists) {
-        if (!pDone.has(pid)) {
-          demandByProjectId.set(pid, (demandByProjectId.get(pid) ?? 0) + 1);
-        }
+      if (!panel) {
+        return { error: "Finals panel not found" as const };
       }
-    }
+      if (!panel.panelUserIds.includes(userId)) {
+        return { error: "You are not a member of this finals panel" as const };
+      }
 
-    // Filter to currently unlocked candidates and sort by descending demand with random tie-break.
-    const candidates = unvisitedIds
-      .flatMap((id) => {
-        const project = projectById.get(id);
-        if (!project) {
-          return [];
-        }
-        return [
-          {
-            project,
-            demand: demandByProjectId.get(id) ?? 1,
-            jitter: Math.random(),
-          },
-        ];
-      })
-      .filter(({ project }) => {
-        const isLocked =
-          project.currentJudgeId !== null &&
-          (project.judgeLockExpiresAt === null ||
-            project.judgeLockExpiresAt > now);
-        return !isLocked;
-      })
-      .sort((a, b) => b.demand - a.demand || b.jitter - a.jitter);
+      const memberSet = new Set(panel.panelUserIds);
+      const nextReadySet = new Set(
+        panel.panelReadyUserIds.filter((id) => memberSet.has(id)),
+      );
+      if (ready) {
+        nextReadySet.add(userId);
+      } else {
+        nextReadySet.delete(userId);
+      }
 
-    if (candidates.length === 0) {
+      const nextReadyUserIds = Array.from(nextReadySet);
+      await tx
+        .update(judgeInfoTable)
+        .set({ panelReadyUserIds: nextReadyUserIds })
+        .where(eq(judgeInfoTable.id, panel.id));
+
+      const allReady =
+        panel.panelUserIds.length > 0 &&
+        panel.panelUserIds.every((memberId) => nextReadySet.has(memberId));
+
       return {
-        success: false,
-        error:
-          "All remaining finalists are currently being visited by other panels. Please try again in a moment.",
+        allReady,
+        readyCount: nextReadyUserIds.length,
+        totalMembers: panel.panelUserIds.length,
       };
+    });
+
+    if ("error" in updateResult && updateResult.error) {
+      return { success: false, error: updateResult.error };
     }
 
-    const leaseExpiresAt = new Date(Date.now() + judging.lockDuration);
+    if (updateResult.allReady) {
+      const [analysis, allChallenges] = await Promise.all([
+        computeRoomAndChallengeAnalysis(config.phase),
+        db
+          .select({ id: challengeTable.id, name: challengeTable.name })
+          .from(challengeTable),
+      ]);
+      const challengeNameById = new Map(
+        allChallenges.map((c) => [c.id, c.name]),
+      );
 
-    for (const { project } of candidates) {
-      const acquired = await db.transaction(async (tx) => {
-        const [locked] = await tx
-          .update(projectTable)
-          .set({
-            currentJudgeId: targetPanel.id,
-            judgeLockExpiresAt: leaseExpiresAt,
-          })
-          .where(
-            and(
-              eq(projectTable.id, project.id),
-              eq(projectTable.isDisqualified, false),
-              or(
-                isNull(projectTable.currentJudgeId),
-                lte(projectTable.judgeLockExpiresAt, now),
-              ),
-            ),
-          )
-          .returning();
-
-        if (!locked) {
-          return null;
-        }
-
-        // Upsert or insert BUSY FINALS visit (handles expired BUSY visit cleanly).
-        const existingVisit = await tx.query.projectVisit.findFirst({
-          where: {
-            judgeId: targetPanel.id,
-            currentProjectId: project.id,
-          },
-          columns: { id: true },
-        });
-
-        if (existingVisit) {
-          await tx
-            .update(projectVisitTable)
-            .set({ status: "BUSY", type: "FINALS" })
-            .where(eq(projectVisitTable.id, existingVisit.id));
-        } else {
-          await tx.insert(projectVisitTable).values({
-            judgeId: targetPanel.id,
-            currentProjectId: project.id,
-            type: "FINALS",
-            status: "BUSY",
-          });
-        }
-
-        await logAuditEvent(
-          {
-            type: config.isRehearsal ? "judging_rehearsal" : "judging",
-            action: "FINALS_START_VISIT",
-            actorId: userId,
-            targetType: "project",
-            targetId: project.id,
-            summary: `${getPanelLabel(targetPanel)} started visiting "${project.name}"`,
-            metadata: { panelId: targetPanel.id, projectId: project.id },
-          },
-          tx,
-        );
-
-        return locked;
+      const advanceResult = await advanceFinalsPanelToNextProject({
+        panelId,
+        actorId: userId,
+        config,
+        analysis,
+        challengeNameById,
+        auditAction: "FINALS_START_VISIT",
       });
 
-      if (acquired) {
-        revalidatePath("/judging");
-        revalidatePath("/admin/judging");
-        return { success: true, project: toJudgingProjectDTO(acquired) };
+      if (!advanceResult.success) {
+        return advanceResult;
       }
+
+      revalidatePath("/judging");
+      revalidatePath("/admin/judging");
+      return {
+        success: true,
+        advanced: true,
+        nextProject: advanceResult.nextProject,
+        completedAll: advanceResult.completedAll,
+        readyCount: 0,
+        totalMembers: updateResult.totalMembers,
+        message: advanceResult.message,
+      };
     }
 
+    revalidatePath("/judging");
+    revalidatePath("/admin/judging");
     return {
-      success: false,
-      error:
-        "Another panel just claimed that table. Please tap Next Finalist again.",
+      success: true,
+      advanced: false,
+      nextProject: null,
+      completedAll: false,
+      readyCount: updateResult.readyCount,
+      totalMembers: updateResult.totalMembers,
+      message: ready
+        ? `Marked ready (${updateResult.readyCount}/${updateResult.totalMembers} panel members ready).`
+        : "Unmarked ready.",
     };
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to request next finalist"),
+      error: getErrorMessage(error, "Failed to update ready status"),
     };
   }
 }
@@ -574,33 +495,42 @@ export async function completeFinalsVisit(
   if (config.phase !== "FINALS") {
     return {
       success: false,
-      error: "Finals visits can only be completed during the Finals phase",
+      error: "Finals visits can only be updated during the Finals phase",
     };
   }
 
   const { panelId, projectId, status } = parsed.data;
 
   try {
-    const panel = await db.query.judgeInfo.findFirst({
-      where: {
-        id: panelId,
-        isPanel: true,
-        isDemo: config.isRehearsal,
-      },
-      with: {
-        panelChallenge: { columns: { name: true } },
-      },
-    });
+    const [panel, allChallenges] = await Promise.all([
+      db.query.judgeInfo.findFirst({
+        where: {
+          id: panelId,
+          isPanel: true,
+          isDemo: config.isRehearsal,
+        },
+      }),
+      db
+        .select({ id: challengeTable.id, name: challengeTable.name })
+        .from(challengeTable),
+    ]);
 
     if (!panel) {
       return { success: false, error: "Finals panel not found" };
     }
-    if (panel.panelUserIds[0] !== userId) {
+    if (!panel.panelUserIds.includes(userId)) {
       return {
         success: false,
-        error: "Only the panel leader can complete or release a finalist table",
+        error: "You are not a member of this finals panel",
       };
     }
+
+    const challengeNameById = new Map(allChallenges.map((c) => [c.id, c.name]));
+    const panelLabel = formatPanelLabel(
+      getPanelTracks(panel),
+      getPanelChallengeIds(panel),
+      challengeNameById,
+    );
 
     await db.transaction(async (tx) => {
       const activeVisit = await tx.query.projectVisit.findFirst({
@@ -635,6 +565,11 @@ export async function completeFinalsVisit(
           ),
         );
 
+      await tx
+        .update(judgeInfoTable)
+        .set({ panelReadyUserIds: [] })
+        .where(eq(judgeInfoTable.id, panel.id));
+
       await logAuditEvent(
         {
           type: config.isRehearsal ? "judging_rehearsal" : "judging",
@@ -645,7 +580,7 @@ export async function completeFinalsVisit(
           actorId: userId,
           targetType: "project",
           targetId: projectId,
-          summary: `${getPanelLabel(panel)} marked finalist visit as ${status}`,
+          summary: `${panelLabel} marked finalist visit as ${status}`,
           metadata: { panelId: panel.id, projectId, status },
         },
         tx,
@@ -684,8 +619,8 @@ export async function renewFinalsProjectLock(input: {
       },
       columns: { id: true, panelUserIds: true },
     });
-    if (!panel || panel.panelUserIds[0] !== userId) {
-      return { success: false, error: "Not panel leader" };
+    if (!panel?.panelUserIds.includes(userId)) {
+      return { success: false, error: "Not a member of this panel" };
     }
 
     const now = new Date();
@@ -740,8 +675,8 @@ export async function abandonExpiredFinalsVisit(input: {
       },
       columns: { id: true, panelUserIds: true },
     });
-    if (!panel || panel.panelUserIds[0] !== userId) {
-      return { success: false, error: "Not panel leader" };
+    if (!panel?.panelUserIds.includes(userId)) {
+      return { success: false, error: "Not a member of this panel" };
     }
 
     await db.transaction(async (tx) => {
@@ -765,6 +700,11 @@ export async function abandonExpiredFinalsVisit(input: {
             eq(projectTable.currentJudgeId, panel.id),
           ),
         );
+
+      await tx
+        .update(judgeInfoTable)
+        .set({ panelReadyUserIds: [] })
+        .where(eq(judgeInfoTable.id, panel.id));
     });
 
     revalidatePath("/judging");
@@ -800,27 +740,45 @@ export async function submitFinalsWinners(
     };
   }
 
-  const { panelId, projectIds } = parsed.data;
+  const { panelId, track, challengeId, projectIds } = parsed.data;
 
   try {
-    const panel = await db.query.judgeInfo.findFirst({
-      where: {
-        id: panelId,
-        isPanel: true,
-        isDemo: config.isRehearsal,
-      },
-      with: {
-        panelChallenge: { columns: { id: true, name: true } },
-      },
-    });
+    const [panel, allChallenges] = await Promise.all([
+      db.query.judgeInfo.findFirst({
+        where: {
+          id: panelId,
+          isPanel: true,
+          isDemo: config.isRehearsal,
+        },
+      }),
+      db
+        .select({ id: challengeTable.id, name: challengeTable.name })
+        .from(challengeTable),
+    ]);
 
     if (!panel) {
       return { success: false, error: "Finals panel not found" };
     }
-    if (panel.panelUserIds[0] !== userId) {
+    if (!panel.panelUserIds.includes(userId)) {
       return {
         success: false,
-        error: "Only the panel leader can submit winners",
+        error: "You are not a member of this finals panel",
+      };
+    }
+
+    const panelTracks = getPanelTracks(panel);
+    const panelChallengeIds = getPanelChallengeIds(panel);
+
+    if (track && !panelTracks.includes(track)) {
+      return {
+        success: false,
+        error: "This panel is not assigned to that track",
+      };
+    }
+    if (challengeId && !panelChallengeIds.includes(challengeId)) {
+      return {
+        success: false,
+        error: "This panel is not assigned to that challenge",
       };
     }
 
@@ -837,15 +795,18 @@ export async function submitFinalsWinners(
         ),
     ]);
 
-    const finalistIds = getFinalistIdsForPanel(panel, analysis);
+    const finalistIds = getFinalistIdsForAssignments(
+      track ? [track] : [],
+      challengeId ? [challengeId] : [],
+      analysis,
+    );
     if (finalistIds.length === 0) {
       return {
         success: false,
-        error: "No finalists found for this panel",
+        error: "No finalists found for this assignment",
       };
     }
 
-    // Enforce visiting every finalist in-app before picking winners.
     const visitedIds = new Set(
       panelVisits
         .filter((v) => v.status === "COMPLETED" || v.status === "ABSENT")
@@ -857,7 +818,7 @@ export async function submitFinalsWinners(
     if (unvisitedCount > 0) {
       return {
         success: false,
-        error: `Visit all finalists in the app before selecting winners (${unvisitedCount} remaining).`,
+        error: `Visit all finalists for this category before selecting winners (${unvisitedCount} remaining).`,
       };
     }
 
@@ -866,32 +827,37 @@ export async function submitFinalsWinners(
       if (!finalistSet.has(pid)) {
         return {
           success: false,
-          error: "Every selected winner must be a finalist for this panel",
+          error: "Every selected winner must be a finalist for this category",
         };
       }
     }
 
-    const isChallengePanel = panel.panelType === "CHALLENGE";
-    const expectedCount = isChallengePanel
-      ? 1
-      : Math.min(3, finalistIds.length);
+    const isChallenge = Boolean(challengeId);
+    const expectedCount = isChallenge ? 1 : Math.min(3, finalistIds.length);
     if (projectIds.length !== expectedCount) {
       return {
         success: false,
-        error: isChallengePanel
+        error: isChallenge
           ? "Select exactly 1 first-place winner for this challenge"
           : `Select ${expectedCount} winner${expectedCount === 1 ? "" : "s"} for this track`,
       };
     }
 
+    const challengeNameById = new Map(allChallenges.map((c) => [c.id, c.name]));
+    const categoryLabel = track
+      ? track === "GENERAL"
+        ? "General Track"
+        : "Theme Track"
+      : (challengeNameById.get(challengeId ?? "") ?? "Challenge");
+
     await db.transaction(async (tx) => {
-      if (isChallengePanel && panel.panelChallengeId) {
+      if (challengeId) {
         await tx
           .delete(judgingResultTable)
           .where(
             and(
               eq(judgingResultTable.type, "CHALLENGE"),
-              eq(judgingResultTable.challengeId, panel.panelChallengeId),
+              eq(judgingResultTable.challengeId, challengeId),
               eq(judgingResultTable.isDemo, config.isRehearsal),
             ),
           );
@@ -899,20 +865,20 @@ export async function submitFinalsWinners(
         await tx.insert(judgingResultTable).values({
           type: "CHALLENGE",
           track: null,
-          challengeId: panel.panelChallengeId,
+          challengeId,
           projectId: projectIds[0],
           rank: 1,
           submittedByUserId: userId,
           isDemo: config.isRehearsal,
         });
-      } else if (panel.panelType === "GENERAL" || panel.panelType === "THEME") {
-        const track: EventTrack = panel.panelType;
+      } else if (track) {
+        const targetTrack: EventTrack = track;
         await tx
           .delete(judgingResultTable)
           .where(
             and(
               eq(judgingResultTable.type, "TRACK"),
-              eq(judgingResultTable.track, track),
+              eq(judgingResultTable.track, targetTrack),
               eq(judgingResultTable.isDemo, config.isRehearsal),
             ),
           );
@@ -920,7 +886,7 @@ export async function submitFinalsWinners(
         await tx.insert(judgingResultTable).values(
           projectIds.map((pid, index) => ({
             type: "TRACK" as const,
-            track,
+            track: targetTrack,
             challengeId: null,
             projectId: pid,
             rank: index + 1,
@@ -928,8 +894,6 @@ export async function submitFinalsWinners(
             isDemo: config.isRehearsal,
           })),
         );
-      } else {
-        throw new Error("Panel has no track or challenge assignment");
       }
 
       await logAuditEvent(
@@ -939,8 +903,8 @@ export async function submitFinalsWinners(
           actorId: userId,
           targetType: "panel",
           targetId: panel.id,
-          summary: `${getPanelLabel(panel)} submitted ${projectIds.length} winner${projectIds.length === 1 ? "" : "s"}`,
-          metadata: { panelId: panel.id, projectIds },
+          summary: `Submitted ${projectIds.length} winner${projectIds.length === 1 ? "" : "s"} for ${categoryLabel}`,
+          metadata: { panelId: panel.id, track, challengeId, projectIds },
         },
         tx,
       );

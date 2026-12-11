@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { JudgingPhaseIcon } from "@/components/judging/JudgingPhaseIcon";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -15,7 +16,7 @@ interface JudgingHeaderProps {
   completedCount: number;
 }
 
-export function JudgingHeader({
+function JudgingHeaderImpl({
   judge,
   mode,
   completedCount,
@@ -64,3 +65,5 @@ export function JudgingHeader({
     </Card>
   );
 }
+
+export const JudgingHeader = memo(JudgingHeaderImpl);

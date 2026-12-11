@@ -11,7 +11,7 @@ import {
   TrophyIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import {
   getJudgePodiumWorkspaceData,
@@ -72,6 +72,51 @@ interface DragPayload {
 
 const PODIUM_SLOT_RANKS = [1, 2, 3, 4] as const;
 
+const LOADING_SKELETON_CARD = (
+  <Card className="w-full">
+    <CardHeader>
+      <Skeleton className="h-6 w-48" />
+      <Skeleton className="h-4 w-72" />
+    </CardHeader>
+    <CardContent className="flex flex-col gap-3">
+      <Skeleton className="h-16 w-full" />
+      <Skeleton className="h-16 w-full" />
+      <Skeleton className="h-16 w-full" />
+      <Skeleton className="h-16 w-full" />
+    </CardContent>
+  </Card>
+);
+
+const EMPTY_VISITED_CARD = (
+  <Card className="w-full">
+    <CardContent>
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <TrophyIcon />
+          </EmptyMedia>
+          <EmptyTitle>No Visited Projects</EmptyTitle>
+          <EmptyDescription>
+            You did not complete any track visits during the main expo, so there
+            are no projects to rank on your podium.
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    </CardContent>
+  </Card>
+);
+
+const PHASE_2_PODIUM_BADGE = (
+  <Badge variant="default">
+    <JudgingPhaseIcon phase="PODIUM" data-icon="inline-start" />
+    Phase 2 · Podium
+  </Badge>
+);
+
+const GRIP_ICON = (
+  <GripVerticalIcon className="size-4 shrink-0 text-muted-foreground" />
+);
+
 export function PodiumWorkspace({
   initialPodiumIds,
   initialVisitedProjects,
@@ -91,7 +136,7 @@ export function PodiumWorkspace({
   const [podiumIds, setPodiumIds] = useState<string[]>(initialPodiumIds);
   const [isLocked, setIsLocked] = useState(initialIsLocked);
   const [isLoading, setIsLoading] = useState(shouldFetchInitial);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSubmitting, startSubmitTransition] = useTransition();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -166,22 +211,24 @@ export function PodiumWorkspace({
   const visibleSlotRanks = PODIUM_SLOT_RANKS.slice(0, targetCount);
 
   const movePodiumItem = (fromIndex: number, toIndex: number) => {
-    if (isLocked || isSubmitting) {
+    if (isLocked || isSubmitting || fromIndex === toIndex) {
       return;
     }
-    if (
-      fromIndex < 0 ||
-      toIndex < 0 ||
-      fromIndex >= sanitizedPodiumIds.length ||
-      toIndex >= sanitizedPodiumIds.length ||
-      fromIndex === toIndex
-    ) {
-      return;
-    }
-    const next = [...sanitizedPodiumIds];
-    const [moved] = next.splice(fromIndex, 1);
-    next.splice(toIndex, 0, moved);
-    setPodiumIds(next);
+    setPodiumIds((prev) => {
+      const clean = prev.filter((id) => projectById.has(id));
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= clean.length ||
+        toIndex >= clean.length
+      ) {
+        return clean;
+      }
+      const next = [...clean];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next;
+    });
   };
 
   const removeFromPodium = (projectId: string) => {
@@ -265,73 +312,42 @@ export function PodiumWorkspace({
     clearDragState();
   };
 
-  const handleSubmitPodium = async () => {
+  const handleSubmitPodium = () => {
     if (isLocked || isSubmitting || sanitizedPodiumIds.length !== targetCount) {
       return;
     }
     setErrorMessage(null);
-    setIsSubmitting(true);
 
-    try {
-      const submitResult = await submitJudgePodium({
-        projectIds: sanitizedPodiumIds,
-      });
-      if (!submitResult.success) {
-        setErrorMessage(submitResult.error);
-        toast.error(submitResult.error);
-        return;
+    startSubmitTransition(async () => {
+      try {
+        const submitResult = await submitJudgePodium({
+          projectIds: sanitizedPodiumIds,
+        });
+        if (!submitResult.success) {
+          setErrorMessage(submitResult.error);
+          toast.error(submitResult.error);
+          return;
+        }
+
+        setIsLocked(true);
+        setConfirmOpen(false);
+        toast.success(`Top-${targetCount} podium submitted and locked`);
+        onSubmitted?.(sanitizedPodiumIds, visitedProjects);
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Failed to submit podium.";
+        setErrorMessage(message);
+        toast.error(message);
       }
-
-      setIsLocked(true);
-      setConfirmOpen(false);
-      toast.success(`Top-${targetCount} podium submitted and locked`);
-      onSubmitted?.(sanitizedPodiumIds, visitedProjects);
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Failed to submit podium.";
-      setErrorMessage(message);
-      toast.error(message);
-    } finally {
-      setIsSubmitting(false);
-    }
+    });
   };
 
   if (isLoading) {
-    return (
-      <Card className="w-full">
-        <CardHeader>
-          <Skeleton className="h-6 w-48" />
-          <Skeleton className="h-4 w-72" />
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3">
-          <Skeleton className="h-16 w-full" />
-          <Skeleton className="h-16 w-full" />
-          <Skeleton className="h-16 w-full" />
-          <Skeleton className="h-16 w-full" />
-        </CardContent>
-      </Card>
-    );
+    return LOADING_SKELETON_CARD;
   }
 
   if (visitedProjects.length === 0) {
-    return (
-      <Card className="w-full">
-        <CardContent>
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <TrophyIcon />
-              </EmptyMedia>
-              <EmptyTitle>No Visited Projects</EmptyTitle>
-              <EmptyDescription>
-                You did not complete any track visits during the main expo, so
-                there are no projects to rank on your podium.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        </CardContent>
-      </Card>
-    );
+    return EMPTY_VISITED_CARD;
   }
 
   const canSubmit = !isLocked && sanitizedPodiumIds.length === targetCount;
@@ -352,10 +368,7 @@ export function PodiumWorkspace({
       <Card className="w-full">
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <Badge variant="default">
-              <JudgingPhaseIcon phase="PODIUM" data-icon="inline-start" />
-              Phase 2 · Podium
-            </Badge>
+            {PHASE_2_PODIUM_BADGE}
             <Badge variant="outline" className="tabular-nums">
               {sanitizedPodiumIds.length} / {targetCount} ranked
             </Badge>
@@ -411,9 +424,7 @@ export function PodiumWorkspace({
                   isDropTarget ? "border-primary bg-primary/5" : "",
                 )}>
                 <div className="flex min-w-0 flex-1 items-center gap-3">
-                  {project && !isLocked ? (
-                    <GripVerticalIcon className="size-4 shrink-0 text-muted-foreground" />
-                  ) : null}
+                  {project && !isLocked ? GRIP_ICON : null}
                   <Badge
                     variant={rank === 1 ? "default" : "secondary"}
                     className="shrink-0 font-bold tabular-nums">
@@ -572,11 +583,9 @@ export function PodiumWorkspace({
                       });
                     }}
                     onDragEnd={clearDragState}
-                    className="flex items-center justify-between gap-3 rounded-lg border bg-background p-3">
+                    className="flex items-center justify-between gap-3 rounded-lg border bg-background p-3 [content-visibility:auto] [contain-intrinsic-size:auto_72px]">
                     <div className="flex min-w-0 flex-1 items-center gap-3">
-                      {!isLocked ? (
-                        <GripVerticalIcon className="size-4 shrink-0 text-muted-foreground" />
-                      ) : null}
+                      {!isLocked ? GRIP_ICON : null}
                       <div className="flex min-w-0 flex-col gap-0.5">
                         <span className="truncate text-sm font-medium">
                           {project.name}

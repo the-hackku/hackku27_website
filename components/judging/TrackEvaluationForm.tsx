@@ -65,6 +65,12 @@ interface TrackEvaluationFormProps {
 const ACTIVE_TOGGLE_ITEM_CLASSES =
   "min-h-12 h-auto w-full flex-col gap-0.5 px-2.5 py-2 text-center whitespace-normal aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground hover:aria-pressed:bg-primary/90 hover:aria-pressed:text-primary-foreground";
 
+const HACKATHON_CHALLENGE_BADGE = (
+  <Badge variant="secondary">Hackathon Challenge</Badge>
+);
+const INTEGRATION_TITLE = <FieldTitle>Integration (0–3)</FieldTitle>;
+const EXECUTION_TITLE = <FieldTitle>Execution (0–3)</FieldTitle>;
+
 export function TrackEvaluationForm({
   currentProject,
   previousProject,
@@ -107,17 +113,28 @@ export function TrackEvaluationForm({
     },
   });
 
-  const watchedValues = useWatch({ control: form.control });
-  const isComplete = formSchema.safeParse(watchedValues).success;
+  const [watchedRating, watchedChallengeRatings] = useWatch({
+    control: form.control,
+    name: ["rating", "challengeRatings"],
+  });
+  const isComplete = useMemo(
+    () =>
+      formSchema.safeParse({
+        rating: watchedRating,
+        challengeRatings: watchedChallengeRatings,
+        comment: "",
+      }).success,
+    [formSchema, watchedRating, watchedChallengeRatings],
+  );
   const isBusy = isSubmitting || isFlagging;
 
   useEffect(() => {
-    if (onChallengeRatingsChange && watchedValues.challengeRatings) {
+    if (onChallengeRatingsChange && watchedChallengeRatings) {
       onChallengeRatingsChange(
-        watchedValues.challengeRatings as TrackEvaluationFormValues["challengeRatings"],
+        watchedChallengeRatings as TrackEvaluationFormValues["challengeRatings"],
       );
     }
-  }, [watchedValues.challengeRatings, onChallengeRatingsChange]);
+  }, [watchedChallengeRatings, onChallengeRatingsChange]);
 
   return (
     <form
@@ -216,7 +233,7 @@ export function TrackEvaluationForm({
             {participatingChallenges.map((challenge) => (
               <Card key={challenge.id} className="w-full">
                 <CardHeader>
-                  <Badge variant="secondary">Hackathon Challenge</Badge>
+                  {HACKATHON_CHALLENGE_BADGE}
                   <CardTitle className="text-base font-bold">
                     {challenge.name}
                   </CardTitle>
@@ -235,7 +252,7 @@ export function TrackEvaluationForm({
                           data-invalid={
                             fieldState.invalid ? "true" : undefined
                           }>
-                          <FieldTitle>Integration (0–3)</FieldTitle>
+                          {INTEGRATION_TITLE}
                           <ToggleGroup
                             variant="outline"
                             spacing={2}
@@ -279,7 +296,7 @@ export function TrackEvaluationForm({
                           data-invalid={
                             fieldState.invalid ? "true" : undefined
                           }>
-                          <FieldTitle>Execution (0–3)</FieldTitle>
+                          {EXECUTION_TITLE}
                           <ToggleGroup
                             variant="outline"
                             spacing={2}

@@ -3,24 +3,24 @@
 import {
   AlertCircleIcon,
   CheckCircle2Icon,
-  CrownIcon,
+  CircleIcon,
   LockIcon,
   MapPinIcon,
-  PlayIcon,
   RefreshCwIcon,
+  ShuffleIcon,
   TrophyIcon,
   UsersIcon,
   UserXIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   abandonExpiredFinalsVisit,
   completeFinalsVisit,
   getJudgeFinalsState,
   renewFinalsProjectLock,
-  requestNextFinalsProject,
   submitFinalsWinners,
+  toggleFinalsPanelReady,
 } from "@/app/actions/judging/finals";
 import { PitchCountdownTimer } from "@/components/judging/PitchCountdownTimer";
 import { ProjectSummaryCard } from "@/components/judging/ProjectSummaryCard";
@@ -43,45 +43,75 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
-import type { FinalsPanelStateDTO } from "@/types/components/judging";
+import type {
+  FinalsPanelAssignmentDTO,
+  FinalsPanelStateDTO,
+} from "@/types/components/judging";
 
 interface FinalsPanelWorkspaceProps {
   initialPanels: FinalsPanelStateDTO[];
   isPaused?: boolean;
 }
 
-const MEMBER_SYNC_INTERVAL_MS = 15 * 1000;
-
+const SYNC_INTERVAL_MS = 10 * 1000;
 const PLACEMENT_LABELS = ["1st Place", "2nd Place", "3rd Place"] as const;
 
+const PAUSED_ALERT = (
+  <Alert variant="destructive">
+    <AlertCircleIcon className="size-4" />
+    <AlertTitle>Judging is Paused</AlertTitle>
+    <AlertDescription>
+      Finals table routing and winner submission are temporarily paused by
+      organizers.
+    </AlertDescription>
+  </Alert>
+);
+
+const NO_PANELS_CARD = (
+  <Card>
+    <CardContent className="py-8 text-center text-sm text-muted-foreground">
+      You are not currently assigned to any Finals panels.
+    </CardContent>
+  </Card>
+);
+
+const FINALIST_STATUS_BADGES = {
+  COMPLETED: (
+    <Badge variant="secondary">
+      <CheckCircle2Icon data-icon="inline-start" />
+      Visited
+    </Badge>
+  ),
+  BUSY: <Badge variant="default">At Table</Badge>,
+  ABSENT: <Badge variant="outline">Absent</Badge>,
+  UNVISITED: <Badge variant="outline">Remaining</Badge>,
+};
+
 function getDefaultPanelId(panels: FinalsPanelStateDTO[]): string {
-  const activeLed = panels.find((p) => p.isLeader && p.currentProject !== null);
-  if (activeLed) {
-    return activeLed.id;
-  }
-  const firstLed = panels.find((p) => p.isLeader);
-  if (firstLed) {
-    return firstLed.id;
-  }
-  const activeMember = panels.find((p) => p.currentProject !== null);
-  if (activeMember) {
-    return activeMember.id;
-  }
-  return panels[0]?.id ?? "";
+  const active = panels.find((p) => p.currentProject !== null);
+  return active?.id ?? panels[0]?.id ?? "";
 }
 
 function getPanelStatusLabel(panel: FinalsPanelStateDTO): string {
   if (panel.currentProject) {
     return `At Table ${panel.currentProject.location ?? "TBD"}`;
   }
-  if (panel.submittedWinners.length > 0) {
+  const allSubmitted =
+    panel.assignments.length > 0 &&
+    panel.assignments.every((a) => a.submittedWinners.length > 0);
+  if (allSubmitted) {
     return "Winners Submitted";
   }
   if (panel.allVisited) {
     return "Ready to Pick Winners";
   }
   return `${panel.visitedCount}/${panel.totalFinalists} Visited`;
+}
+
+function getDraftKey(panelId: string, assignmentKey: string): string {
+  return `${panelId}::${assignmentKey}`;
 }
 
 export function FinalsPanelWorkspace({
@@ -93,30 +123,42 @@ export function FinalsPanelWorkspace({
   const [selectedPanelId, setSelectedPanelId] = useState<string>(() =>
     getDefaultPanelId(initialPanels),
   );
-  const [draftWinnersByPanel, setDraftWinnersByPanel] = useState<
+  const [draftWinnersByKey, setDraftWinnersByKey] = useState<
     Record<string, string[]>
   >(() => {
     const map: Record<string, string[]> = {};
     for (const panel of initialPanels) {
-      map[panel.id] = panel.submittedWinners.map((w) => w.projectId);
+      for (const assignment of panel.assignments) {
+        map[getDraftKey(panel.id, assignment.key)] =
+          assignment.submittedWinners.map((w) => w.projectId);
+      }
     }
     return map;
   });
 
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [isRequestingNext, setIsRequestingNext] = useState(false);
+  const [isTogglingReady, setIsTogglingReady] = useState(false);
   const [isCompletingVisit, setIsCompletingVisit] = useState(false);
-  const [isSubmittingWinners, setIsSubmittingWinners] = useState(false);
+  const [submittingAssignmentKey, setSubmittingAssignmentKey] = useState<
+    string | null
+  >(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [suppressOvertimeVibrations, setSuppressOvertimeVibrations] =
     useState(false);
+  const isRefreshingRef = useRef<boolean>(false);
 
-  const selectedPanel = useMemo(
-    () => panels.find((p) => p.id === selectedPanelId) ?? panels[0] ?? null,
-    [panels, selectedPanelId],
+  const panelById = useMemo(
+    () => new Map(panels.map((p) => [p.id, p])),
+    [panels],
   );
 
+  const selectedPanel = panelById.get(selectedPanelId) ?? panels[0] ?? null;
+
   const refreshState = useCallback(async (silent = false) => {
+    if (isRefreshingRef.current) {
+      return;
+    }
+    isRefreshingRef.current = true;
     if (!silent) {
       setIsRefreshing(true);
     }
@@ -125,72 +167,124 @@ export function FinalsPanelWorkspace({
       if (result.success) {
         setPanels(result.panels);
         setIsPaused(result.isPaused);
-        setDraftWinnersByPanel((prev) => {
+        setDraftWinnersByKey((prev) => {
           const next = { ...prev };
           for (const panel of result.panels) {
-            if (!next[panel.id] || next[panel.id].length === 0) {
-              next[panel.id] = panel.submittedWinners.map((w) => w.projectId);
+            for (const assignment of panel.assignments) {
+              const key = getDraftKey(panel.id, assignment.key);
+              if (!next[key] || next[key].length === 0) {
+                next[key] = assignment.submittedWinners.map((w) => w.projectId);
+              }
             }
           }
           return next;
         });
       }
     } finally {
+      isRefreshingRef.current = false;
       if (!silent) {
         setIsRefreshing(false);
       }
     }
   }, []);
 
-  // Periodic sync so non-leader members (and multi-panel judges) stay up to date.
+  // Periodic sync so all panel members see ready check-offs and table transitions live.
   useEffect(() => {
     const id = window.setInterval(() => {
+      if (document.hidden) {
+        return;
+      }
       refreshState(true).catch(() => {});
-    }, MEMBER_SYNC_INTERVAL_MS);
+    }, SYNC_INTERVAL_MS);
     return () => window.clearInterval(id);
   }, [refreshState]);
 
-  if (!selectedPanel) {
-    return (
-      <Card>
-        <CardContent className="py-8 text-center text-sm text-muted-foreground">
-          You are not currently assigned to any Finals panels.
-        </CardContent>
-      </Card>
+  const activeSelectedPanelId = selectedPanel?.id ?? null;
+  const activeProjectId = selectedPanel?.currentProject?.id ?? null;
+
+  const handleExtendFinalsLock = useCallback(async () => {
+    if (!(activeSelectedPanelId && activeProjectId)) {
+      return {
+        success: false as const,
+        error: "No active project",
+      };
+    }
+    const res = await renewFinalsProjectLock({
+      panelId: activeSelectedPanelId,
+      projectId: activeProjectId,
+    });
+    if (res.success) {
+      setPanels((prev) =>
+        prev.map((panel) =>
+          panel.id === activeSelectedPanelId && panel.currentProject
+            ? {
+                ...panel,
+                currentProject: {
+                  ...panel.currentProject,
+                  judgeLockExpiresAt: res.judgeLockExpiresAt,
+                },
+              }
+            : panel,
+        ),
+      );
+    }
+    return res;
+  }, [activeSelectedPanelId, activeProjectId]);
+
+  const handleFinalsLockExtensionFailed = useCallback(async () => {
+    if (activeSelectedPanelId && activeProjectId) {
+      await abandonExpiredFinalsVisit({
+        panelId: activeSelectedPanelId,
+        projectId: activeProjectId,
+      });
+    }
+    toast.error("Your panel's table lock expired and was released.");
+    setActionError(
+      "Your panel's table lock expired and was released. Check ready together to request the next available finalist.",
     );
+    await refreshState(true);
+  }, [activeSelectedPanelId, activeProjectId, refreshState]);
+
+  if (!selectedPanel) {
+    return NO_PANELS_CARD;
   }
 
+  const finalistById = new Map(selectedPanel.finalists.map((f) => [f.id, f]));
   const isMultiPanel = panels.length > 1;
-  const draftWinners = draftWinnersByPanel[selectedPanel.id] ?? [];
-  const otherActiveLedPanel = panels.find(
-    (p) => p.id !== selectedPanel.id && p.isLeader && p.currentProject !== null,
-  );
+  const singleTrackType =
+    selectedPanel.assignments.length === 1 &&
+    selectedPanel.assignments[0].type === "TRACK"
+      ? selectedPanel.assignments[0].track
+      : null;
 
-  const handleRequestNext = async () => {
+  async function handleToggleReady() {
+    if (!selectedPanel) {
+      return;
+    }
     setActionError(null);
-    setIsRequestingNext(true);
+    setIsTogglingReady(true);
     try {
-      const result = await requestNextFinalsProject({
+      const nextReady = !selectedPanel.isCurrentUserReady;
+      const result = await toggleFinalsPanelReady({
         panelId: selectedPanel.id,
+        ready: nextReady,
       });
       if (!result.success) {
         setActionError(result.error);
         toast.error(result.error);
         return;
       }
-      toast.success(
-        `Assigned to ${result.project.name} (Table ${result.project.location ?? "TBD"}).`,
-      );
+      toast.success(result.message);
       await refreshState(true);
     } catch {
-      toast.error("Failed to request next finalist.");
+      toast.error("Failed to update ready status.");
     } finally {
-      setIsRequestingNext(false);
+      setIsTogglingReady(false);
     }
-  };
+  }
 
-  const handleCompleteVisit = async (status: "COMPLETED" | "ABSENT") => {
-    if (!selectedPanel.currentProject) {
+  async function handleMarkAbsent() {
+    if (!selectedPanel?.currentProject) {
       return;
     }
     setActionError(null);
@@ -199,102 +293,94 @@ export function FinalsPanelWorkspace({
       const result = await completeFinalsVisit({
         panelId: selectedPanel.id,
         projectId: selectedPanel.currentProject.id,
-        status,
+        status: "ABSENT",
       });
       if (!result.success) {
         setActionError(result.error);
         toast.error(result.error);
         return;
       }
-      toast.success(
-        status === "COMPLETED"
-          ? "Finalist visit completed and table released."
-          : "Finalist marked absent and table released.",
-      );
+      toast.success("Marked finalist table as absent and released lock.");
       await refreshState(true);
     } catch {
-      toast.error("Failed to update finalist visit.");
+      toast.error("Failed to mark table absent.");
     } finally {
       setIsCompletingVisit(false);
     }
-  };
+  }
 
-  const handleSelectPlacement = (slotIndex: number, projectId: string) => {
-    setDraftWinnersByPanel((prev) => {
-      const existing = [...(prev[selectedPanel.id] ?? [])];
-      while (existing.length < selectedPanel.maxPlacements) {
-        existing.push("");
-      }
-      // If another slot already has this project, clear that slot to avoid duplicates.
-      for (let i = 0; i < existing.length; i++) {
-        if (i !== slotIndex && existing[i] === projectId) {
-          existing[i] = "";
-        }
-      }
-      existing[slotIndex] = projectId;
-      return {
-        ...prev,
-        [selectedPanel.id]: existing,
-      };
+  function handleWinnerChange(
+    assignmentKey: string,
+    rankIndex: number,
+    projectId: string,
+  ) {
+    if (!selectedPanel) {
+      return;
+    }
+    const key = getDraftKey(selectedPanel.id, assignmentKey);
+    setDraftWinnersByKey((prev) => {
+      const current = [...(prev[key] ?? [])];
+      current[rankIndex] = projectId;
+      return { ...prev, [key]: current };
     });
-  };
+  }
 
-  const handleSubmitWinners = async () => {
-    const picks = (draftWinnersByPanel[selectedPanel.id] ?? []).filter(
-      (id) => id.length > 0,
+  async function handleSubmitWinners(assignment: FinalsPanelAssignmentDTO) {
+    if (!selectedPanel) {
+      return;
+    }
+    const key = getDraftKey(selectedPanel.id, assignment.key);
+    const chosen = (draftWinnersByKey[key] ?? []).slice(
+      0,
+      assignment.maxPlacements,
     );
-    if (picks.length !== selectedPanel.maxPlacements) {
+    if (
+      chosen.length !== assignment.maxPlacements ||
+      chosen.some((id) => !id)
+    ) {
       toast.error(
-        selectedPanel.maxPlacements === 1
-          ? "Select a 1st place winner before submitting."
-          : `Select all ${selectedPanel.maxPlacements} placements before submitting.`,
+        assignment.type === "CHALLENGE"
+          ? `Select a 1st place winner for ${assignment.label}.`
+          : `Select all ${assignment.maxPlacements} placements for ${assignment.label}.`,
       );
+      return;
+    }
+    if (new Set(chosen).size !== chosen.length) {
+      toast.error("Each placement must be a different project.");
       return;
     }
 
     setActionError(null);
-    setIsSubmittingWinners(true);
+    setSubmittingAssignmentKey(assignment.key);
     try {
       const result = await submitFinalsWinners({
         panelId: selectedPanel.id,
-        projectIds: picks,
+        track: assignment.track,
+        challengeId: assignment.challengeId,
+        projectIds: chosen,
       });
       if (!result.success) {
         setActionError(result.error);
         toast.error(result.error);
         return;
       }
-      toast.success("Finals winners saved!");
+      toast.success(`Winners submitted for ${assignment.label}!`);
       await refreshState(true);
     } catch {
-      toast.error("Failed to save winners.");
+      toast.error("Failed to submit winners.");
     } finally {
-      setIsSubmittingWinners(false);
+      setSubmittingAssignmentKey(null);
     }
-  };
-
-  const finalistSelectItems = selectedPanel.finalists.map((f) => ({
-    value: f.id,
-    label: `${f.name}${f.location ? ` (Table ${f.location})` : ""}`,
-  }));
+  }
 
   return (
-    <div className="flex flex-col gap-6">
-      {isPaused ? (
-        <Alert variant="destructive">
-          <AlertCircleIcon className="size-4" />
-          <AlertTitle>Judging is Paused</AlertTitle>
-          <AlertDescription>
-            Finals table routing and winner submission are temporarily paused by
-            organizers.
-          </AlertDescription>
-        </Alert>
-      ) : null}
+    <div className="flex flex-col gap-5">
+      {isPaused ? PAUSED_ALERT : null}
 
       {isMultiPanel ? (
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-muted-foreground uppercase">
+            <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
               Your Finals Panels ({panels.length})
             </p>
             <Button
@@ -306,7 +392,7 @@ export function FinalsPanelWorkspace({
                 className={isRefreshing ? "animate-spin" : ""}
                 data-icon="inline-start"
               />
-              Refresh
+              Sync All
             </Button>
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -329,16 +415,9 @@ export function FinalsPanelWorkspace({
                     <span className="truncate text-sm font-semibold">
                       {panel.label}
                     </span>
-                    {panel.isLeader ? (
-                      <Badge variant="default" className="shrink-0">
-                        <CrownIcon data-icon="inline-start" />
-                        Leader
-                      </Badge>
-                    ) : (
-                      <Badge variant="secondary" className="shrink-0">
-                        Member
-                      </Badge>
-                    )}
+                    <Badge variant="outline" className="shrink-0">
+                      {panel.readyCount}/{panel.members.length} ready
+                    </Badge>
                   </div>
                   <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                     <span>{getPanelStatusLabel(panel)}</span>
@@ -357,25 +436,11 @@ export function FinalsPanelWorkspace({
         <CardHeader>
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="flex flex-col gap-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <CardTitle className="text-xl">{selectedPanel.label}</CardTitle>
-                {selectedPanel.isLeader ? (
-                  <Badge variant="default">
-                    <CrownIcon data-icon="inline-start" />
-                    Panel Leader
-                  </Badge>
-                ) : (
-                  <Badge variant="secondary">
-                    <UsersIcon data-icon="inline-start" />
-                    Panel Member
-                  </Badge>
-                )}
-              </div>
+              <CardTitle className="text-xl">{selectedPanel.label}</CardTitle>
               <CardDescription>
-                Leader: {selectedPanel.leaderName} ·{" "}
-                {selectedPanel.memberNames.length}{" "}
-                {selectedPanel.memberNames.length === 1 ? "member" : "members"}{" "}
-                · {selectedPanel.visitedCount} of {selectedPanel.totalFinalists}{" "}
+                {selectedPanel.members.length}{" "}
+                {selectedPanel.members.length === 1 ? "member" : "members"} ·{" "}
+                {selectedPanel.visitedCount} of {selectedPanel.totalFinalists}{" "}
                 finalists visited
               </CardDescription>
             </div>
@@ -405,54 +470,12 @@ export function FinalsPanelWorkspace({
 
           {selectedPanel.currentProject ? (
             <div className="flex flex-col gap-4">
-              {selectedPanel.isLeader ? (
-                <TableLockGuard
-                  lockExpiresAt={
-                    selectedPanel.currentProject.judgeLockExpiresAt
-                  }
-                  onExtendLock={async () => {
-                    const activeProjId = selectedPanel.currentProject?.id;
-                    if (!activeProjId) {
-                      return {
-                        success: false as const,
-                        error: "No active project",
-                      };
-                    }
-                    const res = await renewFinalsProjectLock({
-                      panelId: selectedPanel.id,
-                      projectId: activeProjId,
-                    });
-                    if (res.success) {
-                      setPanels((prev) =>
-                        prev.map((p) =>
-                          p.id === selectedPanel.id && p.currentProject
-                            ? {
-                                ...p,
-                                currentProject: {
-                                  ...p.currentProject,
-                                  judgeLockExpiresAt: res.judgeLockExpiresAt,
-                                },
-                              }
-                            : p,
-                        ),
-                      );
-                    }
-                    return res;
-                  }}
-                  onLockExtensionFailed={async () => {
-                    const activeProjId = selectedPanel.currentProject?.id;
-                    if (activeProjId) {
-                      await abandonExpiredFinalsVisit({
-                        panelId: selectedPanel.id,
-                        projectId: activeProjId,
-                      });
-                    }
-                    setSuppressOvertimeVibrations(false);
-                    await refreshState(true);
-                  }}
-                  onLockWarningChange={setSuppressOvertimeVibrations}
-                />
-              ) : null}
+              <TableLockGuard
+                lockExpiresAt={selectedPanel.currentProject.judgeLockExpiresAt}
+                onExtendLock={handleExtendFinalsLock}
+                onLockExtensionFailed={handleFinalsLockExtensionFailed}
+                onLockWarningChange={setSuppressOvertimeVibrations}
+              />
               <div className="flex items-center justify-between gap-2">
                 <Badge variant="default">
                   <MapPinIcon data-icon="inline-start" />
@@ -467,258 +490,260 @@ export function FinalsPanelWorkspace({
               <PitchCountdownTimer
                 key={selectedPanel.currentProject.id}
                 questionMode={
-                  selectedPanel.panelType === "GENERAL"
+                  singleTrackType === "GENERAL"
                     ? "GENERAL"
-                    : selectedPanel.panelType === "THEME"
+                    : singleTrackType === "THEME"
                       ? "THEME"
                       : "GENERIC"
                 }
                 suppressOvertimeVibrations={suppressOvertimeVibrations}
               />
-              {selectedPanel.isLeader ? (
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    className="flex-1"
-                    disabled={isCompletingVisit || isPaused}
-                    onClick={() => handleCompleteVisit("COMPLETED")}>
-                    {isCompletingVisit ? (
-                      <Spinner data-icon="inline-start" />
-                    ) : (
+            </div>
+          ) : selectedPanel.allVisited ? (
+            <Alert>
+              <CheckCircle2Icon className="size-4" />
+              <AlertTitle>All Finalists Visited</AlertTitle>
+              <AlertDescription>
+                Your panel has visited every finalist. Deliberate together and
+                submit your winner selections below.
+              </AlertDescription>
+            </Alert>
+          ) : selectedPanel.totalFinalists === 0 ? (
+            <Alert>
+              <UsersIcon className="size-4" />
+              <AlertTitle>No Finalists Yet</AlertTitle>
+              <AlertDescription>
+                No finalists are currently assigned to this panel.
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
+          {/* Consensus Ready Check-Off Bar */}
+          {!selectedPanel.allVisited && selectedPanel.totalFinalists > 0 ? (
+            <div className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-col gap-0.5">
+                  <p className="text-sm font-semibold">
+                    {selectedPanel.currentProject
+                      ? "Ready to Move to Next Project?"
+                      : "Ready to Start Next Finalist Table?"}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Every panel member must check off ready. Once everyone is
+                    ready, the panel automatically moves to the next project.
+                  </p>
+                </div>
+                <Badge variant="outline">
+                  {selectedPanel.readyCount} / {selectedPanel.members.length}{" "}
+                  ready
+                </Badge>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {selectedPanel.members.map((member) => (
+                  <Badge
+                    key={member.id}
+                    variant={member.isReady ? "default" : "outline"}>
+                    {member.isReady ? (
                       <CheckCircle2Icon data-icon="inline-start" />
+                    ) : (
+                      <CircleIcon data-icon="inline-start" />
                     )}
-                    Done &amp; Release Table
-                  </Button>
+                    {member.name}
+                  </Badge>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  className="flex-1"
+                  variant={
+                    selectedPanel.isCurrentUserReady ? "secondary" : "default"
+                  }
+                  disabled={isTogglingReady || isPaused}
+                  onClick={handleToggleReady}>
+                  {isTogglingReady ? (
+                    <Spinner data-icon="inline-start" />
+                  ) : (
+                    <CheckCircle2Icon data-icon="inline-start" />
+                  )}
+                  {selectedPanel.isCurrentUserReady
+                    ? "Ready ✓ (Click to Undo)"
+                    : "I'm Ready to Move On"}
+                </Button>
+
+                {selectedPanel.currentProject ? (
                   <Button
                     variant="outline"
                     disabled={isCompletingVisit || isPaused}
-                    onClick={() => handleCompleteVisit("ABSENT")}>
-                    <UserXIcon data-icon="inline-start" />
+                    onClick={handleMarkAbsent}>
+                    {isCompletingVisit ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : (
+                      <UserXIcon data-icon="inline-start" />
+                    )}
                     Mark Absent
                   </Button>
-                </div>
-              ) : (
-                <Alert>
-                  <UsersIcon className="size-4" />
-                  <AlertTitle>Following Panel Leader</AlertTitle>
-                  <AlertDescription>
-                    Your panel leader ({selectedPanel.leaderName}) is currently
-                    at Table {selectedPanel.currentProject.location ?? "TBD"}.
-                    They will release the table when your panel finishes.
-                  </AlertDescription>
-                </Alert>
-              )}
-            </div>
-          ) : selectedPanel.isLeader ? (
-            <div className="flex flex-col gap-3">
-              {otherActiveLedPanel ? (
-                <Alert>
-                  <AlertCircleIcon className="size-4" />
-                  <AlertTitle>Active Table on Another Panel</AlertTitle>
-                  <AlertDescription>
-                    You currently hold a table lock for{" "}
-                    <strong>{otherActiveLedPanel.label}</strong> (Table{" "}
-                    {otherActiveLedPanel.currentProject?.location ?? "TBD"}).
-                    Finish or release that table before requesting a finalist
-                    here.
-                  </AlertDescription>
-                </Alert>
-              ) : null}
-              {!selectedPanel.allVisited ? (
-                <Button
-                  size="lg"
-                  disabled={
-                    isRequestingNext ||
-                    isPaused ||
-                    Boolean(otherActiveLedPanel) ||
-                    selectedPanel.totalFinalists === 0
-                  }
-                  onClick={handleRequestNext}>
-                  {isRequestingNext ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : (
-                    <PlayIcon data-icon="inline-start" />
-                  )}
-                  Next Finalist Table
-                </Button>
-              ) : (
-                <Alert>
-                  <CheckCircle2Icon className="size-4" />
-                  <AlertTitle>All Finalists Visited</AlertTitle>
-                  <AlertDescription>
-                    Your panel has visited every finalist. Deliberate with your
-                    panelists and submit your winner selection below.
-                  </AlertDescription>
-                </Alert>
-              )}
-            </div>
-          ) : (
-            <Alert>
-              <UsersIcon className="size-4" />
-              <AlertTitle>
-                {selectedPanel.allVisited
-                  ? "All Finalists Visited"
-                  : "Waiting for Panel Leader"}
-              </AlertTitle>
-              <AlertDescription>
-                {selectedPanel.allVisited
-                  ? `${selectedPanel.leaderName} can now submit your panel's final winner selection.`
-                  : `Meet with ${selectedPanel.leaderName} to visit the next finalist. This view updates automatically.`}
-              </AlertDescription>
-            </Alert>
-          )}
-
-          {/* Finalist Checklist */}
-          <div className="flex flex-col gap-2">
-            <p className="text-xs font-medium text-muted-foreground uppercase">
-              Finalists ({selectedPanel.visitedCount}/
-              {selectedPanel.totalFinalists} visited)
-            </p>
-            {selectedPanel.finalists.length === 0 ? (
-              <p className="rounded-md border p-3 text-sm text-muted-foreground">
-                No finalists available for this panel yet.
-              </p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {selectedPanel.finalists.map((finalist) => (
-                  <div
-                    key={finalist.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2">
-                    <div className="flex min-w-0 flex-col">
-                      <span className="truncate text-sm font-medium">
-                        {finalist.name}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        Table {finalist.location ?? "TBD"}
-                        {finalist.track ? ` · ${finalist.track}` : ""}
-                      </span>
-                    </div>
-                    {finalist.visitStatus === "COMPLETED" ? (
-                      <Badge variant="secondary">
-                        <CheckCircle2Icon data-icon="inline-start" />
-                        Visited
-                      </Badge>
-                    ) : finalist.visitStatus === "BUSY" ? (
-                      <Badge variant="default">At Table</Badge>
-                    ) : finalist.visitStatus === "ABSENT" ? (
-                      <Badge variant="outline">Absent</Badge>
-                    ) : (
-                      <Badge variant="outline">Remaining</Badge>
-                    )}
-                  </div>
-                ))}
+                ) : null}
               </div>
-            )}
-          </div>
+            </div>
+          ) : null}
         </CardContent>
       </Card>
 
-      {/* Winner Selection Card */}
+      {/* Finalists List (Randomly Ordered) */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-lg">
-            <TrophyIcon className="size-5 text-amber-500" />
-            {selectedPanel.maxPlacements === 1
-              ? "Challenge Winner"
-              : "Track Finals Placements"}
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ShuffleIcon className="size-4 text-muted-foreground" />
+            Finalists ({selectedPanel.visitedCount}/
+            {selectedPanel.totalFinalists} visited)
           </CardTitle>
           <CardDescription>
-            {selectedPanel.maxPlacements === 1
-              ? "Select the 1st place winner for this challenge. Can be updated anytime before judging ends."
-              : "Select 1st, 2nd, and 3rd place for this track. Can be updated anytime before judging ends."}
+            Projects below are listed in random order — this order does not
+            reflect how they placed during the main expo.
           </CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          {selectedPanel.submittedWinners.length > 0 ? (
-            <div className="flex flex-col gap-2 rounded-md border bg-muted/30 p-3">
-              <p className="text-xs font-medium text-muted-foreground uppercase">
-                Current Submitted{" "}
-                {selectedPanel.maxPlacements === 1 ? "Winner" : "Placements"}
-              </p>
-              {selectedPanel.submittedWinners.map((winner) => (
+        <CardContent>
+          {selectedPanel.finalists.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No finalists are assigned to this panel yet.
+            </p>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {selectedPanel.finalists.map((finalist) => (
                 <div
-                  key={winner.rank}
-                  className="flex items-center justify-between gap-2 text-sm">
-                  <div className="flex items-center gap-2">
-                    <Badge variant="secondary">#{winner.rank}</Badge>
-                    <span className="font-medium">{winner.projectName}</span>
+                  key={finalist.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
+                  <div className="flex flex-col gap-1">
+                    <span className="text-sm font-medium">{finalist.name}</span>
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                      <span>Table {finalist.location ?? "TBD"}</span>
+                      {selectedPanel.assignments.length > 1
+                        ? finalist.assignmentLabels.map((label) => (
+                            <Badge
+                              key={`${finalist.id}-${label}`}
+                              variant="outline"
+                              className="text-[11px]">
+                              {label}
+                            </Badge>
+                          ))
+                        : null}
+                    </div>
                   </div>
-                  <span className="font-mono text-xs text-muted-foreground">
-                    Table {winner.location ?? "TBD"}
-                  </span>
+                  {FINALIST_STATUS_BADGES[finalist.visitStatus]}
                 </div>
               ))}
             </div>
-          ) : null}
-
-          {!selectedPanel.isLeader ? (
-            <p className="text-sm text-muted-foreground">
-              Only the panel leader ({selectedPanel.leaderName}) can submit or
-              update the panel&apos;s winners.
-            </p>
-          ) : !selectedPanel.allVisited ? (
-            <Alert>
-              <LockIcon className="size-4" />
-              <AlertTitle>Visit All Finalists First</AlertTitle>
-              <AlertDescription>
-                Visit every finalist in the app ({selectedPanel.visitedCount} of{" "}
-                {selectedPanel.totalFinalists} completed) to unlock winner
-                selection.
-              </AlertDescription>
-            </Alert>
-          ) : (
-            <div className="flex flex-col gap-3">
-              {Array.from({ length: selectedPanel.maxPlacements }).map(
-                (_, idx) => {
-                  const selectedId = draftWinners[idx] ?? "";
-                  return (
-                    <div
-                      key={PLACEMENT_LABELS[idx]}
-                      className="flex flex-col gap-1.5">
-                      <span className="text-sm font-medium">
-                        {PLACEMENT_LABELS[idx]}
-                      </span>
-                      <Select
-                        items={finalistSelectItems}
-                        value={selectedId}
-                        onValueChange={(value) => {
-                          if (value) {
-                            handleSelectPlacement(idx, value);
-                          }
-                        }}>
-                        <SelectTrigger className="w-full">
-                          <SelectValue placeholder="Choose a finalist..." />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectGroup>
-                            {finalistSelectItems.map((item) => (
-                              <SelectItem key={item.value} value={item.value}>
-                                {item.label}
-                              </SelectItem>
-                            ))}
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  );
-                },
-              )}
-
-              <Button
-                disabled={isSubmittingWinners || isPaused}
-                onClick={handleSubmitWinners}>
-                {isSubmittingWinners ? (
-                  <Spinner data-icon="inline-start" />
-                ) : (
-                  <TrophyIcon data-icon="inline-start" />
-                )}
-                {selectedPanel.submittedWinners.length > 0
-                  ? "Update Winners"
-                  : "Submit Winners"}
-              </Button>
-            </div>
           )}
         </CardContent>
       </Card>
+
+      {/* Per-Assignment Winner Selection */}
+      {selectedPanel.assignments.map((assignment) => {
+        const assignmentFinalists = assignment.finalistIds
+          .map((id) => finalistById.get(id))
+          .filter((f): f is NonNullable<typeof f> => Boolean(f));
+        const assignmentAllVisited =
+          assignmentFinalists.length > 0 &&
+          assignmentFinalists.every(
+            (f) => f.visitStatus === "COMPLETED" || f.visitStatus === "ABSENT",
+          );
+        const draftKey = getDraftKey(selectedPanel.id, assignment.key);
+        const draftWinners = draftWinnersByKey[draftKey] ?? [];
+        const winnerSelectItems = assignmentFinalists.map((f) => ({
+          value: f.id,
+          label: `${f.name} (Table ${f.location ?? "TBD"})`,
+        }));
+        const isSubmitting = submittingAssignmentKey === assignment.key;
+
+        return (
+          <Card key={assignment.key}>
+            <CardHeader>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <TrophyIcon className="size-4 text-muted-foreground" />
+                  Winners · {assignment.label}
+                </CardTitle>
+                {assignment.submittedWinners.length > 0 ? (
+                  <Badge variant="default">Submitted</Badge>
+                ) : null}
+              </div>
+              <CardDescription>
+                {assignment.type === "CHALLENGE"
+                  ? "Choose the 1st place winner for this challenge once your panel has visited all of its finalists."
+                  : `Choose the top ${assignment.maxPlacements} winners for ${assignment.label} once your panel has visited all of its finalists.`}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              {!assignmentAllVisited ? (
+                <div className="flex items-center gap-2 rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
+                  <LockIcon className="size-4 shrink-0" />
+                  <span>
+                    Visit every finalist for {assignment.label} to unlock winner
+                    selection.
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-col gap-3">
+                    {PLACEMENT_LABELS.slice(0, assignment.maxPlacements).map(
+                      (placementLabel, idx) => (
+                        <div
+                          key={`${assignment.key}-${placementLabel}`}
+                          className="flex flex-col gap-1.5">
+                          <span className="text-xs font-medium text-muted-foreground">
+                            {placementLabel}
+                          </span>
+                          <Select
+                            items={winnerSelectItems}
+                            disabled={isPaused || isSubmitting}
+                            value={draftWinners[idx] ?? null}
+                            onValueChange={(value) => {
+                              if (value) {
+                                handleWinnerChange(assignment.key, idx, value);
+                              }
+                            }}>
+                            <SelectTrigger className="w-full">
+                              <SelectValue placeholder="Select finalist..." />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectGroup>
+                                {winnerSelectItems.map((item) => (
+                                  <SelectItem
+                                    key={item.value}
+                                    value={item.value}>
+                                    {item.label}
+                                  </SelectItem>
+                                ))}
+                              </SelectGroup>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      ),
+                    )}
+                  </div>
+
+                  <Separator />
+
+                  <Button
+                    disabled={isPaused || isSubmitting}
+                    onClick={() => handleSubmitWinners(assignment)}>
+                    {isSubmitting ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : (
+                      <TrophyIcon data-icon="inline-start" />
+                    )}
+                    {assignment.submittedWinners.length > 0
+                      ? `Update ${assignment.label} Winners`
+                      : `Submit ${assignment.label} Winners`}
+                  </Button>
+                </>
+              )}
+            </CardContent>
+          </Card>
+        );
+      })}
     </div>
   );
 }

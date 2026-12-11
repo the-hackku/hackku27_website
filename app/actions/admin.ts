@@ -112,10 +112,7 @@ export async function batchUpdateCheckins(
 }
 
 export async function createEvent(data: typeof eventTable.$inferInsert) {
-  await getAuthorizedSession(
-    { skipCache: true },
-    { events: ["create"] },
-  );
+  await getAuthorizedSession({ skipCache: true }, { events: ["create"] });
 
   return await db
     .insert(eventTable)
@@ -142,10 +139,7 @@ export async function updateEvent(
   eventId: string,
   data: typeof eventTable.$inferInsert,
 ) {
-  await getAuthorizedSession(
-    { skipCache: true },
-    { events: ["manage"] },
-  );
+  await getAuthorizedSession({ skipCache: true }, { events: ["manage"] });
 
   return await db
     .update(eventTable)
@@ -170,10 +164,7 @@ export async function updateEvent(
 }
 
 export async function deleteEvent(eventId: string) {
-  await getAuthorizedSession(
-    { skipCache: true },
-    { events: ["delete"] },
-  );
+  await getAuthorizedSession({ skipCache: true }, { events: ["delete"] });
 
   return await db
     .delete(eventTable)
@@ -412,10 +403,7 @@ export async function manualCheckIn(
 }
 
 export async function fetchScanHistory() {
-  await getAuthorizedSession(
-    { skipCache: true },
-    { checkins: ["view"] },
-  );
+  await getAuthorizedSession({ skipCache: true }, { checkins: ["view"] });
 
   const history = await db.query.scanAttempt.findMany({
     with: {
@@ -447,10 +435,7 @@ export async function updateUserField(
   field: string,
   value: unknown,
 ) {
-  await getAuthorizedSession(
-    { skipCache: true },
-    { user_data: ["manage"] },
-  );
+  await getAuthorizedSession({ skipCache: true }, { user_data: ["manage"] });
   return await db
     .update(userTable)
     .set({ [field]: value })
@@ -463,10 +448,7 @@ export async function updateParticipantField(
   field: string,
   value: unknown,
 ) {
-  await getAuthorizedSession(
-    { skipCache: true },
-    { user_data: ["manage"] },
-  );
+  await getAuthorizedSession({ skipCache: true }, { user_data: ["manage"] });
   return await db
     .update(participantInfoTable)
     .set({ [field]: value })
@@ -477,10 +459,7 @@ export async function updateParticipantField(
 export async function batchUpdateUsers(
   changes: Record<string, Partial<typeof userTable.$inferInsert>>,
 ) {
-  await getAuthorizedSession(
-    { skipCache: true },
-    { user_data: ["manage"] },
-  );
+  await getAuthorizedSession({ skipCache: true }, { user_data: ["manage"] });
 
   const updatedUsers = await db.transaction(async (tx) => {
     const updatePromises = Object.entries(changes).map(([userId, fields]) =>
@@ -496,10 +475,7 @@ export async function batchUpdateUsers(
 }
 
 export async function getEventById(eventId: string) {
-  await getAuthorizedSession(
-    { skipCache: true },
-    { events: ["manage"] },
-  );
+  await getAuthorizedSession({ skipCache: true }, { events: ["manage"] });
   return await db.query.event.findFirst({
     where: { id: eventId },
     columns: {
@@ -515,10 +491,7 @@ export async function getEventById(eventId: string) {
 }
 
 export async function getUserById(userId: string) {
-  await getAuthorizedSession(
-    { skipCache: true },
-    { user_data: ["view"] },
-  );
+  await getAuthorizedSession({ skipCache: true }, { user_data: ["view"] });
   return await db.query.user.findFirst({
     where: { id: userId },
     with: {
@@ -537,10 +510,7 @@ export async function getUserById(userId: string) {
 export async function batchUpdateParticipants(
   changes: Record<string, Partial<typeof participantInfoTable.$inferInsert>>,
 ) {
-  await getAuthorizedSession(
-    { skipCache: true },
-    { user_data: ["manage"] },
-  );
+  await getAuthorizedSession({ skipCache: true }, { user_data: ["manage"] });
 
   const updatedParticipants = await db.transaction(async (tx) => {
     const updatePromises = Object.entries(changes).map(
@@ -557,26 +527,17 @@ export async function batchUpdateParticipants(
 }
 
 export async function getTotalRegistrationNumber() {
-  await getAuthorizedSession(
-    { skipCache: true },
-    { user_data: ["view"] },
-  );
+  await getAuthorizedSession({ skipCache: true }, { user_data: ["view"] });
   return await db.$count(participantInfoTable);
 }
 
 export async function getEventCheckinCount(eventId: string) {
-  await getAuthorizedSession(
-    { skipCache: true },
-    { checkins: ["view"] },
-  );
+  await getAuthorizedSession({ skipCache: true }, { checkins: ["view"] });
   return await db.$count(checkinTable, eq(checkinTable.eventId, eventId));
 }
 
 export async function searchUsers(searchQuery: string) {
-  await getAuthorizedSession(
-    { skipCache: true },
-    { user_data: ["view"] },
-  );
+  await getAuthorizedSession({ skipCache: true }, { user_data: ["view"] });
   const trimmed = searchQuery.trim();
   const [first, last] = trimmed.split(" ", 2);
 
@@ -712,10 +673,7 @@ export async function createThemedRoom(data: {
   name: string;
   location: string;
 }): Promise<void> {
-  await getAuthorizedSession(
-    { skipCache: true },
-    { themed_rooms: ["create"] },
-  );
+  await getAuthorizedSession({ skipCache: true }, { themed_rooms: ["create"] });
   await db.insert(themedRoomTable).values(data);
 }
 
@@ -723,17 +681,11 @@ export async function updateThemedRoom(
   id: string,
   data: { name?: string; location?: string },
 ): Promise<void> {
-  await getAuthorizedSession(
-    { skipCache: true },
-    { themed_rooms: ["manage"] },
-  );
+  await getAuthorizedSession({ skipCache: true }, { themed_rooms: ["manage"] });
   await db.update(themedRoomTable).set(data).where(eq(themedRoomTable.id, id));
 }
 
 export async function deleteThemedRoom(id: string): Promise<void> {
-  await getAuthorizedSession(
-    { skipCache: true },
-    { themed_rooms: ["delete"] },
-  );
+  await getAuthorizedSession({ skipCache: true }, { themed_rooms: ["delete"] });
   await db.delete(themedRoomTable).where(eq(themedRoomTable.id, id));
 }

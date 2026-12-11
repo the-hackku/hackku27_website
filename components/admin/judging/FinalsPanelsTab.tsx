@@ -2,22 +2,32 @@
 
 import {
   AlertTriangleIcon,
-  CrownIcon,
+  CheckCircle2Icon,
+  FastForwardIcon,
+  PencilIcon,
   PlusIcon,
   SearchIcon,
   Trash2Icon,
-  UserCogIcon,
   UsersIcon,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
-  assignPanelToChallenge,
-  assignPanelToTrack,
   createJudgingPanel,
-  updateJudgingPanelMembers,
+  forceAdvanceFinalsPanel,
+  updateJudgingPanel,
 } from "@/app/actions/judging/admin/panels";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -38,16 +48,9 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
-import type { EventTrack } from "@/db/schema";
+import type { EventTrack, JudgingPhase } from "@/db/schema";
 import {
   type JudgingChallengeOption,
   type JudgingPanelCandidate,
@@ -59,194 +62,242 @@ interface FinalsPanelsTabProps {
   panels: JudgingPanelRow[];
   candidates: JudgingPanelCandidate[];
   challenges: JudgingChallengeOption[];
+  phase: JudgingPhase;
   canManage: boolean;
   onMutated(): Promise<void>;
 }
 
-const UNASSIGNED_VALUE = "UNASSIGNED";
+const JUDGE_BADGE = <Badge variant="secondary">Judge</Badge>;
 
-function getPanelAssignmentValue(panel: JudgingPanelRow): string {
-  if (panel.panelType === "GENERAL") {
-    return "TRACK:GENERAL";
-  }
-  if (panel.panelType === "THEME") {
-    return "TRACK:THEME";
-  }
-  if (panel.panelType === "CHALLENGE" && panel.panelChallenge) {
-    return `CHALLENGE:${panel.panelChallenge.id}`;
-  }
-  return UNASSIGNED_VALUE;
+interface AssignmentOption {
+  key: string;
+  type: "TRACK" | "CHALLENGE";
+  track: EventTrack | null;
+  challengeId: string | null;
+  label: string;
 }
 
-function getPanelAssignmentLabel(panel: JudgingPanelRow): string {
-  if (panel.panelType === "GENERAL") {
-    return TRACK_LABELS.GENERAL;
-  }
-  if (panel.panelType === "THEME") {
-    return TRACK_LABELS.THEME;
-  }
-  if (panel.panelType === "CHALLENGE" && panel.panelChallenge) {
-    return `Challenge: ${panel.panelChallenge.name}`;
-  }
-  return "Unassigned";
+function getPanelAssignmentKeys(panel: JudgingPanelRow): string[] {
+  return [
+    ...panel.tracks.map((t) => `TRACK:${t}`),
+    ...panel.challenges.map((c) => `CHALLENGE:${c.id}`),
+  ];
 }
 
 export function FinalsPanelsTab({
   panels,
   candidates,
   challenges,
+  phase,
   canManage,
   onMutated,
 }: FinalsPanelsTabProps) {
-  const [createOpen, setCreateOpen] = useState(false);
-  const [memberSearch, setMemberSearch] = useState("");
-  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
-  const [initialAssignment, setInitialAssignment] = useState(UNASSIGNED_VALUE);
-  const [creating, setCreating] = useState(false);
-  const [assigningPanelId, setAssigningPanelId] = useState<string | null>(null);
-  const [draftAssignments, setDraftAssignments] = useState<
-    Record<string, string>
-  >({});
-  const [managingPanelId, setManagingPanelId] = useState<string | null>(null);
-  const [manageMemberSearch, setManageMemberSearch] = useState("");
-  const [updatingMembers, setUpdatingMembers] = useState(false);
-  const [pendingMultiPanelAdd, setPendingMultiPanelAdd] = useState<{
-    panelId: string;
-    candidate: JudgingPanelCandidate;
-    existingPanelLabels: string[];
-  } | null>(null);
+  const isFinalsPhase = phase === "FINALS";
 
-  const panelLabelsByUserId = useMemo(() => {
-    const map = new Map<string, string[]>();
+  // Create panel dialog state
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createMemberSearch, setCreateMemberSearch] = useState("");
+  const [createUserIds, setCreateUserIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [createAssignments, setCreateAssignments] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [creating, setCreating] = useState(false);
+
+  // Unified Edit Panel dialog state (assignments + members)
+  const [editingPanelId, setEditingPanelId] = useState<string | null>(null);
+  const [editAssignments, setEditAssignments] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [editMemberIds, setEditMemberIds] = useState<string[]>([]);
+  const [editMemberSearch, setEditMemberSearch] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Force next project confirmation state
+  const [forceAdvancePanel, setForceAdvancePanel] =
+    useState<JudgingPanelRow | null>(null);
+  const [forcingAdvance, setForcingAdvance] = useState(false);
+
+  const deferredCreateSearch = useDeferredValue(createMemberSearch);
+  const deferredEditSearch = useDeferredValue(editMemberSearch);
+
+  const candidateById = useMemo(
+    () => new Map(candidates.map((c) => [c.id, c])),
+    [candidates],
+  );
+
+  const panelById = useMemo(
+    () => new Map(panels.map((p) => [p.id, p])),
+    [panels],
+  );
+
+  const allAssignmentOptions = useMemo<AssignmentOption[]>(
+    () => [
+      {
+        key: "TRACK:GENERAL",
+        type: "TRACK",
+        track: "GENERAL",
+        challengeId: null,
+        label: TRACK_LABELS.GENERAL,
+      },
+      {
+        key: "TRACK:THEME",
+        type: "TRACK",
+        track: "THEME",
+        challengeId: null,
+        label: TRACK_LABELS.THEME,
+      },
+      ...challenges.map((challenge) => ({
+        key: `CHALLENGE:${challenge.id}`,
+        type: "CHALLENGE" as const,
+        track: null,
+        challengeId: challenge.id,
+        label: `Challenge: ${challenge.name}`,
+      })),
+    ],
+    [challenges],
+  );
+
+  // Map each assignment key -> owner panel { id, label }
+  const assignmentOwnerByKey = useMemo(() => {
+    const map = new Map<string, { panelId: string; panelLabel: string }>();
     for (const panel of panels) {
-      const label = getPanelAssignmentLabel(panel);
-      for (const member of panel.members) {
-        const list = map.get(member.id) ?? [];
-        list.push(label);
-        map.set(member.id, list);
+      for (const key of getPanelAssignmentKeys(panel)) {
+        map.set(key, { panelId: panel.id, panelLabel: panel.label });
       }
     }
     return map;
   }, [panels]);
 
-  const selectedMultiPanelMembers = useMemo(() => {
-    return selectedUserIds
-      .map((id) => {
-        const existingPanels = panelLabelsByUserId.get(id) ?? [];
-        if (existingPanels.length === 0) {
-          return null;
+  const panelLabelsByUserId = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const panel of panels) {
+      for (const member of panel.members) {
+        const list = map.get(member.id);
+        if (list) {
+          list.push(panel.label);
+        } else {
+          map.set(member.id, [panel.label]);
         }
-        const candidate = candidates.find((c) => c.id === id);
-        return {
-          id,
-          name: candidate?.name ?? "Judge",
-          existingPanels,
-        };
-      })
-      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-  }, [selectedUserIds, panelLabelsByUserId, candidates]);
+      }
+    }
+    return map;
+  }, [panels]);
 
-  const allAssignmentItems = [
-    { label: "Track: General", value: "TRACK:GENERAL" },
-    { label: "Track: Theme", value: "TRACK:THEME" },
-    ...challenges.map((challenge) => ({
-      label: `Challenge: ${challenge.name}`,
-      value: `CHALLENGE:${challenge.id}`,
-    })),
-  ];
-
-  const takenAssignments = new Set(
-    panels
-      .map(getPanelAssignmentValue)
-      .filter((value) => value !== UNASSIGNED_VALUE),
-  );
-
-  const availableCreateAssignments = allAssignmentItems.filter(
-    (item) => !takenAssignments.has(item.value),
-  );
-
-  const managingPanel = managingPanelId
-    ? (panels.find((p) => p.id === managingPanelId) ?? null)
+  const editingPanel = editingPanelId
+    ? (panelById.get(editingPanelId) ?? null)
     : null;
 
-  function openCreateDialog() {
-    setInitialAssignment(
-      availableCreateAssignments[0]?.value ?? UNASSIGNED_VALUE,
+  const filteredCreateCandidates = useMemo(() => {
+    const q = deferredCreateSearch.trim().toLowerCase();
+    if (q.length === 0) {
+      return candidates;
+    }
+    return candidates.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.email.toLowerCase().includes(q) ||
+        (c.role?.toLowerCase().includes(q) ?? false),
     );
-    setSelectedUserIds([]);
-    setMemberSearch("");
+  }, [candidates, deferredCreateSearch]);
+
+  const addableEditCandidates = useMemo(() => {
+    if (!editingPanel) {
+      return [];
+    }
+    const existingSet = new Set(editMemberIds);
+    const q = deferredEditSearch.trim().toLowerCase();
+    return candidates.filter((c) => {
+      if (existingSet.has(c.id)) {
+        return false;
+      }
+      if (q.length === 0) {
+        return true;
+      }
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.email.toLowerCase().includes(q) ||
+        (c.role?.toLowerCase().includes(q) ?? false)
+      );
+    });
+  }, [editingPanel, editMemberIds, candidates, deferredEditSearch]);
+
+  const createMultiPanelWarnings = useMemo(() => {
+    const warnings: Array<{ id: string; name: string; panels: string[] }> = [];
+    for (const id of createUserIds) {
+      const existing = panelLabelsByUserId.get(id);
+      if (existing && existing.length > 0) {
+        warnings.push({
+          id,
+          name: candidateById.get(id)?.name ?? "Judge",
+          panels: existing,
+        });
+      }
+    }
+    return warnings;
+  }, [createUserIds, panelLabelsByUserId, candidateById]);
+
+  function openCreateDialog() {
+    setCreateUserIds(new Set());
+    setCreateAssignments(new Set());
+    setCreateMemberSearch("");
     setCreateOpen(true);
   }
 
-  async function savePanelMembers(
-    panelId: string,
-    nextUserIds: string[],
-    successMessage: string,
-  ) {
-    setUpdatingMembers(true);
-    try {
-      const result = await updateJudgingPanelMembers({
-        panelId,
-        panelUserIds: nextUserIds,
-      });
-      if (!result.success) {
-        toast.error(result.error);
-        return;
-      }
-      toast.success(successMessage);
-      await onMutated();
-    } catch {
-      toast.error("Failed to update panel members.");
-    } finally {
-      setUpdatingMembers(false);
-    }
+  function openEditDialog(panel: JudgingPanelRow) {
+    setEditingPanelId(panel.id);
+    setEditAssignments(new Set(getPanelAssignmentKeys(panel)));
+    setEditMemberIds(panel.members.map((m) => m.id));
+    setEditMemberSearch("");
   }
 
-  const normalizedSearch = memberSearch.trim().toLowerCase();
-  const filteredCandidates = candidates.filter((candidate) => {
-    if (normalizedSearch.length === 0) {
-      return true;
-    }
-    const haystack =
-      `${candidate.name} ${candidate.email} ${candidate.role ?? ""}`.toLowerCase();
-    return haystack.includes(normalizedSearch);
-  });
+  function toggleSetKey(
+    setter: React.Dispatch<React.SetStateAction<Set<string>>>,
+    key: string,
+  ) {
+    setter((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  }
 
-  function toggleMember(userId: string) {
-    setSelectedUserIds((prev) =>
-      prev.includes(userId)
-        ? prev.filter((id) => id !== userId)
-        : [...prev, userId],
-    );
+  function splitAssignmentKeys(keys: Set<string>): {
+    tracks: EventTrack[];
+    challengeIds: string[];
+  } {
+    const tracks: EventTrack[] = [];
+    const challengeIds: string[] = [];
+    for (const key of keys) {
+      if (key === "TRACK:GENERAL") {
+        tracks.push("GENERAL");
+      } else if (key === "TRACK:THEME") {
+        tracks.push("THEME");
+      } else if (key.startsWith("CHALLENGE:")) {
+        challengeIds.push(key.slice("CHALLENGE:".length));
+      }
+    }
+    return { tracks, challengeIds };
   }
 
   async function handleCreatePanel() {
-    if (initialAssignment === UNASSIGNED_VALUE) {
-      toast.error("Select a track or challenge for this panel.");
-      return;
-    }
-    if (selectedUserIds.length === 0) {
+    if (createUserIds.size === 0) {
       toast.error("Select at least one panel member.");
       return;
     }
 
     setCreating(true);
     try {
-      let track: EventTrack | undefined;
-      let challengeId: string | undefined;
-
-      if (initialAssignment === "TRACK:GENERAL") {
-        track = "GENERAL";
-      } else if (initialAssignment === "TRACK:THEME") {
-        track = "THEME";
-      } else if (initialAssignment.startsWith("CHALLENGE:")) {
-        challengeId = initialAssignment.slice("CHALLENGE:".length);
-      }
-
+      const { tracks, challengeIds } = splitAssignmentKeys(createAssignments);
       const result = await createJudgingPanel({
-        panelUserIds: selectedUserIds,
-        track,
-        challengeId,
+        panelUserIds: Array.from(createUserIds),
+        tracks,
+        challengeIds,
       });
       if (!result.success) {
         toast.error(result.error);
@@ -255,9 +306,6 @@ export function FinalsPanelsTab({
 
       toast.success("Finals panel created.");
       setCreateOpen(false);
-      setSelectedUserIds([]);
-      setInitialAssignment(UNASSIGNED_VALUE);
-      setMemberSearch("");
       await onMutated();
     } catch {
       toast.error("Failed to create finals panel.");
@@ -266,35 +314,59 @@ export function FinalsPanelsTab({
     }
   }
 
-  async function handleSaveAssignment(panel: JudgingPanelRow) {
-    const target = draftAssignments[panel.id] ?? getPanelAssignmentValue(panel);
-    if (target === UNASSIGNED_VALUE) {
-      toast.error("Select a track or challenge to assign this panel.");
+  async function handleSaveEditPanel() {
+    if (!editingPanel) {
+      return;
+    }
+    if (editMemberIds.length === 0) {
+      toast.error("A panel must have at least one member.");
       return;
     }
 
-    setAssigningPanelId(panel.id);
+    setSavingEdit(true);
     try {
-      const result = target.startsWith("TRACK:")
-        ? await assignPanelToTrack({
-            panelId: panel.id,
-            track: target.slice("TRACK:".length) as EventTrack,
-          })
-        : await assignPanelToChallenge({
-            panelId: panel.id,
-            challengeId: target.slice("CHALLENGE:".length),
-          });
-
+      const { tracks, challengeIds } = splitAssignmentKeys(editAssignments);
+      const result = await updateJudgingPanel({
+        panelId: editingPanel.id,
+        panelUserIds: editMemberIds,
+        tracks,
+        challengeIds,
+      });
       if (!result.success) {
         toast.error(result.error);
         return;
       }
-      toast.success("Panel assignment updated.");
+
+      toast.success("Finals panel updated.");
+      setEditingPanelId(null);
       await onMutated();
     } catch {
-      toast.error("Failed to update panel assignment.");
+      toast.error("Failed to update finals panel.");
     } finally {
-      setAssigningPanelId(null);
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleConfirmForceAdvance() {
+    if (!forceAdvancePanel) {
+      return;
+    }
+    setForcingAdvance(true);
+    try {
+      const result = await forceAdvanceFinalsPanel({
+        panelId: forceAdvancePanel.id,
+      });
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(result.message);
+      setForceAdvancePanel(null);
+      await onMutated();
+    } catch {
+      toast.error("Failed to force advance panel.");
+    } finally {
+      setForcingAdvance(false);
     }
   }
 
@@ -307,17 +379,14 @@ export function FinalsPanelsTab({
             Finals Panels ({panels.length})
           </h2>
           <p className="text-sm text-muted-foreground">
-            Group judges into panels to evaluate finalists. Each track or
-            hackathon challenge can have one assigned panel.
+            Group judges into panels to evaluate finalists. Each panel can hold
+            multiple tracks or hackathon challenges, and each assignment can
+            only belong to one panel at a time.
           </p>
         </div>
-        <Button
-          disabled={!canManage || availableCreateAssignments.length === 0}
-          onClick={openCreateDialog}>
+        <Button disabled={!canManage} onClick={openCreateDialog}>
           <PlusIcon data-icon="inline-start" />
-          {availableCreateAssignments.length === 0
-            ? "All Panel Types Created"
-            : "Create Panel"}
+          Create Panel
         </Button>
       </div>
 
@@ -328,13 +397,13 @@ export function FinalsPanelsTab({
             <div className="flex flex-col gap-1">
               <p className="font-medium">No finals panels created yet</p>
               <p className="text-sm text-muted-foreground">
-                Create a panel of judges and assign it to a track or hackathon
-                challenge for the Finals round.
+                Create a panel of judges and assign one or more tracks or
+                hackathon challenges for the Finals round.
               </p>
             </div>
             <Button
               variant="outline"
-              disabled={!canManage || availableCreateAssignments.length === 0}
+              disabled={!canManage}
               onClick={openCreateDialog}>
               <PlusIcon data-icon="inline-start" />
               Create First Panel
@@ -344,63 +413,78 @@ export function FinalsPanelsTab({
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {panels.map((panel) => {
-            const currentValue = getPanelAssignmentValue(panel);
-            const selectedValue = draftAssignments[panel.id] ?? currentValue;
-            const hasChanged = selectedValue !== currentValue;
-            const isSaving = assigningPanelId === panel.id;
-            const panelReassignItems = allAssignmentItems.filter(
-              (item) =>
-                item.value === currentValue ||
-                !takenAssignments.has(item.value),
-            );
+            const assignmentCount =
+              panel.tracks.length + panel.challenges.length;
+            const readyCount = panel.members.filter((m) => m.isReady).length;
 
             return (
               <Card key={panel.id}>
                 <CardHeader>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <CardTitle className="text-base">
-                      {getPanelAssignmentLabel(panel)}
-                    </CardTitle>
-                    <Badge
-                      variant={
-                        panel.panelType !== null ? "default" : "secondary"
-                      }>
-                      {panel.members.length}{" "}
-                      {panel.members.length === 1 ? "member" : "members"}
-                    </Badge>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex flex-col gap-1">
+                      <CardTitle className="text-base">{panel.label}</CardTitle>
+                      <CardDescription className="font-mono text-xs">
+                        Panel ID: {panel.id}
+                      </CardDescription>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {isFinalsPhase ? (
+                        <Badge variant="outline">
+                          <CheckCircle2Icon data-icon="inline-start" />
+                          {readyCount}/{panel.members.length} ready
+                        </Badge>
+                      ) : null}
+                      <Badge
+                        variant={assignmentCount > 0 ? "default" : "secondary"}>
+                        {panel.members.length}{" "}
+                        {panel.members.length === 1 ? "member" : "members"}
+                      </Badge>
+                    </div>
                   </div>
-                  <CardDescription className="font-mono text-xs">
-                    Panel ID: {panel.id}
-                  </CardDescription>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-4">
                   <div className="flex flex-col gap-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-medium text-muted-foreground uppercase">
-                        Members
+                    <p className="text-xs font-medium text-muted-foreground uppercase">
+                      Assignments ({assignmentCount})
+                    </p>
+                    {assignmentCount === 0 ? (
+                      <p className="text-xs text-muted-foreground">
+                        Unassigned — edit this panel to add tracks or
+                        challenges.
                       </p>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={!canManage}
-                        onClick={() => {
-                          setManageMemberSearch("");
-                          setManagingPanelId(panel.id);
-                        }}>
-                        <UserCogIcon data-icon="inline-start" />
-                        Manage Members
-                      </Button>
-                    </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {panel.tracks.map((track) => (
+                          <Badge key={`track-${track}`} variant="default">
+                            {TRACK_LABELS[track]}
+                          </Badge>
+                        ))}
+                        {panel.challenges.map((challenge) => (
+                          <Badge
+                            key={`challenge-${challenge.id}`}
+                            variant="secondary">
+                            {challenge.name}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <p className="text-xs font-medium text-muted-foreground uppercase">
+                      Members
+                    </p>
                     <div className="flex flex-wrap gap-1.5">
                       {panel.members.map((member) => (
                         <Badge
                           key={member.id}
-                          variant={member.isLeader ? "secondary" : "outline"}>
-                          {member.isLeader ? (
-                            <CrownIcon
-                              data-icon="inline-start"
-                              className="text-amber-500"
-                            />
+                          variant={
+                            isFinalsPhase && member.isReady
+                              ? "secondary"
+                              : "outline"
+                          }>
+                          {isFinalsPhase && member.isReady ? (
+                            <CheckCircle2Icon data-icon="inline-start" />
                           ) : null}
                           {member.name}
                         </Badge>
@@ -420,46 +504,22 @@ export function FinalsPanelsTab({
                     </div>
                   ) : null}
 
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                    <Select
-                      items={panelReassignItems}
-                      disabled={!canManage || panelReassignItems.length <= 1}
-                      value={
-                        selectedValue === UNASSIGNED_VALUE
-                          ? null
-                          : selectedValue
-                      }
-                      onValueChange={(value) => {
-                        if (value) {
-                          setDraftAssignments((prev) => ({
-                            ...prev,
-                            [panel.id]: value,
-                          }));
-                        }
-                      }}>
-                      <SelectTrigger className="w-full sm:flex-1">
-                        <SelectValue placeholder="Assign to track or challenge..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          {panelReassignItems.map((item) => (
-                            <SelectItem key={item.value} value={item.value}>
-                              {item.label}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
                     <Button
                       variant="outline"
-                      disabled={
-                        !(canManage && hasChanged) ||
-                        selectedValue === UNASSIGNED_VALUE ||
-                        assigningPanelId !== null
-                      }
-                      onClick={() => handleSaveAssignment(panel)}>
-                      {isSaving ? <Spinner data-icon="inline-start" /> : null}
-                      Save Assignment
+                      size="sm"
+                      disabled={!canManage}
+                      onClick={() => openEditDialog(panel)}>
+                      <PencilIcon data-icon="inline-start" />
+                      Edit Panel
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={!(canManage && isFinalsPhase)}
+                      onClick={() => setForceAdvancePanel(panel)}>
+                      <FastForwardIcon data-icon="inline-start" />
+                      Force Next Project
                     </Button>
                   </div>
                 </CardContent>
@@ -469,76 +529,94 @@ export function FinalsPanelsTab({
         </div>
       )}
 
+      {/* Create Finals Panel Dialog */}
       <Dialog
         open={createOpen}
         onOpenChange={(open) => {
           setCreateOpen(open);
           if (!open) {
-            setMemberSearch("");
+            setCreateMemberSearch("");
           }
         }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Create Finals Panel</DialogTitle>
             <DialogDescription>
-              Pick judges or staff members for this panel and optionally assign
-              it to a track or hackathon challenge.
+              Choose one or more assignments (optional) and pick panel members.
+              All members have equal voting rights and must check off ready to
+              advance together.
             </DialogDescription>
           </DialogHeader>
 
           <FieldGroup>
             <Field>
-              <FieldLabel>Panel Assignment</FieldLabel>
-              <Select
-                items={availableCreateAssignments}
-                value={
-                  initialAssignment === UNASSIGNED_VALUE
-                    ? null
-                    : initialAssignment
-                }
-                onValueChange={(value) => {
-                  if (value) {
-                    setInitialAssignment(value);
-                  }
-                }}>
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder="Select track or challenge..." />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {availableCreateAssignments.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
+              <FieldLabel>
+                Assignments ({createAssignments.size} selected)
+              </FieldLabel>
+              <div className="max-h-44 overflow-y-auto rounded-md border p-2">
+                <div className="flex flex-col gap-1">
+                  {allAssignmentOptions.map((opt) => {
+                    const owner = assignmentOwnerByKey.get(opt.key);
+                    const isChecked = createAssignments.has(opt.key);
+                    const checkboxId = `create-assign-${opt.key}`;
+                    return (
+                      <label
+                        key={opt.key}
+                        htmlFor={checkboxId}
+                        className={`flex items-center justify-between gap-2 rounded-md px-2 py-1.5 ${
+                          owner
+                            ? "cursor-not-allowed opacity-50"
+                            : "cursor-pointer hover:bg-muted/50"
+                        }`}>
+                        <div className="flex items-center gap-2.5">
+                          <Checkbox
+                            id={checkboxId}
+                            disabled={Boolean(owner)}
+                            checked={isChecked}
+                            onCheckedChange={() =>
+                              toggleSetKey(setCreateAssignments, opt.key)
+                            }
+                          />
+                          <span className="text-sm">{opt.label}</span>
+                        </div>
+                        {owner ? (
+                          <span className="text-xs text-muted-foreground">
+                            Assigned
+                          </span>
+                        ) : null}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
             </Field>
 
             <Field>
               <FieldLabel>
-                Panel Members ({selectedUserIds.length} selected)
+                Panel Members ({createUserIds.size} selected)
               </FieldLabel>
               <div className="relative">
                 <SearchIcon className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
                 <Input
-                  value={memberSearch}
-                  onChange={(e) => setMemberSearch(e.target.value)}
+                  value={createMemberSearch}
+                  onChange={(e) => setCreateMemberSearch(e.target.value)}
                   placeholder="Filter by name, email, or role..."
                   className="pl-8"
                 />
               </div>
-              <div className="max-h-60 overflow-y-auto rounded-md border p-2">
-                {filteredCandidates.length === 0 ? (
+              <div className="max-h-52 overflow-y-auto rounded-md border p-2">
+                {filteredCreateCandidates.length === 0 ? (
                   <p className="py-4 text-center text-xs text-muted-foreground">
                     No matching users found.
                   </p>
                 ) : (
                   <div className="flex flex-col gap-1">
-                    {filteredCandidates.map((candidate) => {
-                      const isChecked = selectedUserIds.includes(candidate.id);
-                      const checkboxId = `panel-candidate-${candidate.id}`;
+                    {filteredCreateCandidates.map((candidate) => {
+                      const isChecked = createUserIds.has(candidate.id);
+                      const checkboxId = `create-member-${candidate.id}`;
+                      const existingPanels = panelLabelsByUserId.get(
+                        candidate.id,
+                      );
                       return (
                         <label
                           key={candidate.id}
@@ -548,7 +626,9 @@ export function FinalsPanelsTab({
                             <Checkbox
                               id={checkboxId}
                               checked={isChecked}
-                              onCheckedChange={() => toggleMember(candidate.id)}
+                              onCheckedChange={() =>
+                                toggleSetKey(setCreateUserIds, candidate.id)
+                              }
                             />
                             <div className="flex flex-col">
                               <span className="text-sm font-medium">
@@ -559,26 +639,16 @@ export function FinalsPanelsTab({
                               </span>
                             </div>
                           </div>
-                          <div className="flex items-center gap-1">
-                            {(panelLabelsByUserId.get(candidate.id)?.length ??
-                              0) > 0 ? (
-                              <Badge
-                                variant="outline"
-                                className="text-amber-600 border-amber-500/40">
-                                In{" "}
-                                {panelLabelsByUserId.get(candidate.id)?.length}{" "}
-                                {panelLabelsByUserId.get(candidate.id)
-                                  ?.length === 1
+                          <div className="flex flex-wrap items-center justify-end gap-1">
+                            {existingPanels && existingPanels.length > 0 ? (
+                              <Badge variant="outline">
+                                On {existingPanels.length}{" "}
+                                {existingPanels.length === 1
                                   ? "panel"
                                   : "panels"}
                               </Badge>
                             ) : null}
-                            {candidate.isJudge ? (
-                              <Badge variant="secondary">Judge</Badge>
-                            ) : null}
-                            {candidate.track ? (
-                              <Badge variant="outline">{candidate.track}</Badge>
-                            ) : null}
+                            {candidate.isJudge ? JUDGE_BADGE : null}
                           </div>
                         </label>
                       );
@@ -586,18 +656,15 @@ export function FinalsPanelsTab({
                   </div>
                 )}
               </div>
-              {selectedMultiPanelMembers.length > 0 ? (
-                <Alert className="mt-2 border-amber-500/40 bg-amber-500/5">
-                  <AlertTriangleIcon className="size-4 text-amber-600" />
-                  <AlertTitle>Multi-Panel Assignment Warning</AlertTitle>
+              {createMultiPanelWarnings.length > 0 ? (
+                <Alert>
+                  <AlertTriangleIcon className="size-4" />
+                  <AlertTitle>Multiple Panel Membership</AlertTitle>
                   <AlertDescription>
-                    {selectedMultiPanelMembers
-                      .map((m) => `${m.name} (${m.existingPanels.join(", ")})`)
+                    {createMultiPanelWarnings
+                      .map((w) => `${w.name} (${w.panels.join(", ")})`)
                       .join("; ")}{" "}
-                    {selectedMultiPanelMembers.length === 1 ? "is" : "are"}{" "}
-                    already part of another panel. Making a judge part of
-                    multiple panels may slow down the rate at which finals can
-                    progress.
+                    already belong to another finals panel.
                   </AlertDescription>
                 </Alert>
               ) : null}
@@ -612,11 +679,7 @@ export function FinalsPanelsTab({
               Cancel
             </Button>
             <Button
-              disabled={
-                creating ||
-                selectedUserIds.length === 0 ||
-                initialAssignment === UNASSIGNED_VALUE
-              }
+              disabled={creating || createUserIds.size === 0}
               onClick={handleCreatePanel}>
               {creating ? <Spinner data-icon="inline-start" /> : null}
               Create Panel
@@ -625,281 +688,236 @@ export function FinalsPanelsTab({
         </DialogContent>
       </Dialog>
 
+      {/* Unified Edit Panel Dialog (Assignments + Members) */}
       <Dialog
-        open={managingPanel !== null}
+        open={editingPanel !== null}
         onOpenChange={(open) => {
           if (!open) {
-            setManagingPanelId(null);
-            setManageMemberSearch("");
+            setEditingPanelId(null);
+            setEditMemberSearch("");
           }
         }}>
-        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
-          {managingPanel ? (
-            <>
-              <DialogHeader>
-                <DialogTitle>
-                  Manage Members · {getPanelAssignmentLabel(managingPanel)}
-                </DialogTitle>
-                <DialogDescription>
-                  Add or remove panel members and choose the leading judge for
-                  this finals panel.
-                </DialogDescription>
-              </DialogHeader>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Edit Finals Panel</DialogTitle>
+            <DialogDescription>
+              Update this panel&apos;s track/challenge assignments and members.
+              Unchecking an assignment frees it to be assigned to another panel.
+            </DialogDescription>
+          </DialogHeader>
 
-              <div className="flex flex-col gap-5">
-                <div className="flex flex-col gap-2">
-                  <p className="text-xs font-medium text-muted-foreground uppercase">
-                    Current Members ({managingPanel.members.length})
-                  </p>
-                  <div className="flex flex-col gap-2">
-                    {managingPanel.members.map((member) => {
-                      const currentIds = managingPanel.members.map((m) => m.id);
+          {editingPanel ? (
+            <FieldGroup>
+              <Field>
+                <div className="flex items-center justify-between gap-2">
+                  <FieldLabel>
+                    Assignments ({editAssignments.size} selected)
+                  </FieldLabel>
+                  {editAssignments.size > 0 ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setEditAssignments(new Set())}>
+                      Clear All
+                    </Button>
+                  ) : null}
+                </div>
+                <div className="max-h-44 overflow-y-auto rounded-md border p-2">
+                  <div className="flex flex-col gap-1">
+                    {allAssignmentOptions.map((opt) => {
+                      const owner = assignmentOwnerByKey.get(opt.key);
+                      const isTakenByOther =
+                        Boolean(owner) && owner?.panelId !== editingPanel.id;
+                      const isChecked = editAssignments.has(opt.key);
+                      const checkboxId = `edit-assign-${opt.key}`;
                       return (
-                        <div
-                          key={member.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2.5">
-                          <div className="flex min-w-0 items-center gap-2">
-                            {member.isLeader ? (
-                              <CrownIcon className="size-4 shrink-0 text-amber-500" />
-                            ) : null}
-                            <div className="flex min-w-0 flex-col">
-                              <span className="truncate text-sm font-medium">
-                                {member.name}
-                              </span>
-                              {member.email ? (
-                                <span className="truncate text-xs text-muted-foreground">
-                                  {member.email}
-                                </span>
-                              ) : null}
-                            </div>
-                            {member.isLeader ? (
-                              <Badge variant="secondary">Leader</Badge>
-                            ) : null}
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            {!member.isLeader ? (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={!canManage || updatingMembers}
-                                onClick={() => {
-                                  const nextIds = [
-                                    member.id,
-                                    ...currentIds.filter(
-                                      (id) => id !== member.id,
-                                    ),
-                                  ];
-                                  savePanelMembers(
-                                    managingPanel.id,
-                                    nextIds,
-                                    `Set ${member.name} as panel leader.`,
-                                  );
-                                }}>
-                                <CrownIcon data-icon="inline-start" />
-                                Set Leader
-                              </Button>
-                            ) : null}
-                            <Button
-                              variant="destructive"
-                              size="sm"
-                              disabled={
-                                !canManage ||
-                                updatingMembers ||
-                                managingPanel.members.length <= 1
+                        <label
+                          key={opt.key}
+                          htmlFor={checkboxId}
+                          className={`flex items-center justify-between gap-2 rounded-md px-2 py-1.5 ${
+                            isTakenByOther
+                              ? "cursor-not-allowed opacity-50"
+                              : "cursor-pointer hover:bg-muted/50"
+                          }`}>
+                          <div className="flex items-center gap-2.5">
+                            <Checkbox
+                              id={checkboxId}
+                              disabled={isTakenByOther}
+                              checked={isChecked}
+                              onCheckedChange={() =>
+                                toggleSetKey(setEditAssignments, opt.key)
                               }
-                              onClick={() => {
-                                const nextIds = currentIds.filter(
-                                  (id) => id !== member.id,
-                                );
-                                savePanelMembers(
-                                  managingPanel.id,
-                                  nextIds,
-                                  `Removed ${member.name} from panel.`,
-                                );
-                              }}>
-                              <Trash2Icon data-icon="inline-start" />
-                              Remove
-                            </Button>
+                            />
+                            <span className="text-sm">{opt.label}</span>
                           </div>
-                        </div>
+                          {isTakenByOther ? (
+                            <span className="text-xs text-muted-foreground">
+                              Assigned elsewhere
+                            </span>
+                          ) : null}
+                        </label>
                       );
                     })}
                   </div>
                 </div>
+              </Field>
 
-                <div className="flex flex-col gap-2">
-                  <p className="text-xs font-medium text-muted-foreground uppercase">
-                    Add Member
-                  </p>
-                  <div className="relative">
-                    <SearchIcon className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-                    <Input
-                      value={manageMemberSearch}
-                      onChange={(e) => setManageMemberSearch(e.target.value)}
-                      placeholder="Search users to add..."
-                      className="pl-8"
-                    />
-                  </div>
-                  <div className="max-h-52 overflow-y-auto rounded-md border p-2">
-                    {(() => {
-                      const existingIds = new Set(
-                        managingPanel.members.map((m) => m.id),
-                      );
-                      const q = manageMemberSearch.trim().toLowerCase();
-                      const addable = candidates.filter((c) => {
-                        if (existingIds.has(c.id)) {
-                          return false;
-                        }
-                        if (q.length === 0) {
-                          return true;
-                        }
-                        return `${c.name} ${c.email} ${c.role ?? ""}`
-                          .toLowerCase()
-                          .includes(q);
-                      });
+              <Separator />
 
-                      if (addable.length === 0) {
-                        return (
-                          <p className="py-4 text-center text-xs text-muted-foreground">
-                            No available users match your search.
-                          </p>
-                        );
-                      }
+              <Field>
+                <FieldLabel>
+                  Current Members ({editMemberIds.length})
+                </FieldLabel>
+                <div className="flex flex-col gap-1.5 rounded-md border p-2">
+                  {editMemberIds.map((memberId) => {
+                    const existingMember = editingPanel.members.find(
+                      (m) => m.id === memberId,
+                    );
+                    const candidate = candidateById.get(memberId);
+                    const name =
+                      existingMember?.name ?? candidate?.name ?? "Unknown User";
+                    const email =
+                      existingMember?.email ?? candidate?.email ?? null;
 
-                      return (
-                        <div className="flex flex-col gap-1">
-                          {addable.map((candidate) => {
-                            const otherPanels =
-                              panelLabelsByUserId.get(candidate.id) ?? [];
-                            return (
-                              <div
-                                key={candidate.id}
-                                className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-muted/50">
-                                <div className="flex min-w-0 flex-col">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="truncate text-sm font-medium">
-                                      {candidate.name}
-                                    </span>
-                                    {otherPanels.length > 0 ? (
-                                      <Badge
-                                        variant="outline"
-                                        className="shrink-0 border-amber-500/40 text-[10px] text-amber-600">
-                                        In {otherPanels.length}{" "}
-                                        {otherPanels.length === 1
-                                          ? "panel"
-                                          : "panels"}
-                                      </Badge>
-                                    ) : null}
-                                  </div>
-                                  <span className="truncate text-xs text-muted-foreground">
-                                    {candidate.email}
-                                  </span>
-                                </div>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  disabled={!canManage || updatingMembers}
-                                  onClick={() => {
-                                    if (otherPanels.length > 0) {
-                                      setPendingMultiPanelAdd({
-                                        panelId: managingPanel.id,
-                                        candidate,
-                                        existingPanelLabels: otherPanels,
-                                      });
-                                      return;
-                                    }
-                                    const nextIds = [
-                                      ...managingPanel.members.map((m) => m.id),
-                                      candidate.id,
-                                    ];
-                                    savePanelMembers(
-                                      managingPanel.id,
-                                      nextIds,
-                                      `Added ${candidate.name} to panel.`,
-                                    );
-                                  }}>
-                                  <PlusIcon data-icon="inline-start" />
-                                  Add
-                                </Button>
-                              </div>
-                            );
-                          })}
+                    return (
+                      <div
+                        key={memberId}
+                        className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-muted/40">
+                        <div className="flex flex-col">
+                          <span className="text-sm font-medium">{name}</span>
+                          {email ? (
+                            <span className="text-xs text-muted-foreground">
+                              {email}
+                            </span>
+                          ) : null}
                         </div>
-                      );
-                    })()}
-                  </div>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={editMemberIds.length <= 1 || savingEdit}
+                          onClick={() =>
+                            setEditMemberIds((prev) =>
+                              prev.filter((id) => id !== memberId),
+                            )
+                          }>
+                          <Trash2Icon data-icon="inline-start" />
+                          Remove
+                        </Button>
+                      </div>
+                    );
+                  })}
                 </div>
-              </div>
+              </Field>
 
-              <DialogFooter>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setManagingPanelId(null);
-                    setManageMemberSearch("");
-                  }}>
-                  Done
-                </Button>
-              </DialogFooter>
-            </>
+              <Field>
+                <FieldLabel>Add Members</FieldLabel>
+                <div className="relative">
+                  <SearchIcon className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
+                  <Input
+                    value={editMemberSearch}
+                    onChange={(e) => setEditMemberSearch(e.target.value)}
+                    placeholder="Search judges or staff to add..."
+                    className="pl-8"
+                  />
+                </div>
+                <div className="max-h-44 overflow-y-auto rounded-md border p-2">
+                  {addableEditCandidates.length === 0 ? (
+                    <p className="py-4 text-center text-xs text-muted-foreground">
+                      No additional matching users.
+                    </p>
+                  ) : (
+                    <div className="flex flex-col gap-1">
+                      {addableEditCandidates.map((candidate) => {
+                        const existingPanels = panelLabelsByUserId.get(
+                          candidate.id,
+                        );
+                        return (
+                          <div
+                            key={candidate.id}
+                            className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-muted/40">
+                            <div className="flex flex-col">
+                              <span className="text-sm font-medium">
+                                {candidate.name}
+                              </span>
+                              <span className="text-xs text-muted-foreground">
+                                {candidate.email}
+                                {existingPanels && existingPanels.length > 0
+                                  ? ` · Also on ${existingPanels.join(", ")}`
+                                  : ""}
+                              </span>
+                            </div>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={savingEdit}
+                              onClick={() =>
+                                setEditMemberIds((prev) => [
+                                  ...prev,
+                                  candidate.id,
+                                ])
+                              }>
+                              <PlusIcon data-icon="inline-start" />
+                              Add
+                            </Button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </Field>
+            </FieldGroup>
           ) : null}
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={savingEdit}
+              onClick={() => setEditingPanelId(null)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={savingEdit || editMemberIds.length === 0}
+              onClick={handleSaveEditPanel}>
+              {savingEdit ? <Spinner data-icon="inline-start" /> : null}
+              Save Changes
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      <Dialog
-        open={pendingMultiPanelAdd !== null}
+      {/* Force Next Project Confirmation */}
+      <AlertDialog
+        open={forceAdvancePanel !== null}
         onOpenChange={(open) => {
           if (!open) {
-            setPendingMultiPanelAdd(null);
+            setForceAdvancePanel(null);
           }
         }}>
-        <DialogContent>
-          {pendingMultiPanelAdd && managingPanel ? (
-            <>
-              <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
-                  <AlertTriangleIcon className="size-5 text-amber-600" />
-                  Already Assigned to Another Panel
-                </DialogTitle>
-                <DialogDescription>
-                  <strong>{pendingMultiPanelAdd.candidate.name}</strong> is
-                  already a member of{" "}
-                  <strong>
-                    {pendingMultiPanelAdd.existingPanelLabels.join(", ")}
-                  </strong>
-                  . Making them part of multiple panels may slow down the rate
-                  at which finals can progress.
-                </DialogDescription>
-              </DialogHeader>
-              <DialogFooter>
-                <Button
-                  variant="outline"
-                  disabled={updatingMembers}
-                  onClick={() => setPendingMultiPanelAdd(null)}>
-                  Cancel
-                </Button>
-                <Button
-                  disabled={updatingMembers}
-                  onClick={async () => {
-                    const { panelId, candidate } = pendingMultiPanelAdd;
-                    const nextIds = [
-                      ...managingPanel.members.map((m) => m.id),
-                      candidate.id,
-                    ];
-                    setPendingMultiPanelAdd(null);
-                    await savePanelMembers(
-                      panelId,
-                      nextIds,
-                      `Added ${candidate.name} to panel.`,
-                    );
-                  }}>
-                  Add Anyway
-                </Button>
-              </DialogFooter>
-            </>
-          ) : null}
-        </DialogContent>
-      </Dialog>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Force move {forceAdvancePanel?.label} to the next project?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              This will immediately finish the panel&apos;s current table (if
+              any), clear all member ready check-offs, and assign the next
+              available finalist without waiting for every member to check off.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={forcingAdvance}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={forcingAdvance}
+              onClick={handleConfirmForceAdvance}>
+              {forcingAdvance ? <Spinner data-icon="inline-start" /> : null}
+              Force Next Project
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

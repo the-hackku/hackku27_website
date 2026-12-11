@@ -37,6 +37,17 @@ interface JudgeCheckInCardProps {
   isRehearsal: boolean;
 }
 
+const REHEARSAL_ALERT = (
+  <Alert className="border-amber-500/60 bg-amber-500/10 text-amber-950 dark:text-amber-100">
+    <FlaskConicalIcon className="text-amber-600 dark:text-amber-400" />
+    <AlertTitle className="font-semibold">Rehearsal Mode</AlertTitle>
+    <AlertDescription>
+      Judging is currently in demo/rehearsal mode. Geolocation check-in
+      restrictions are bypassed and all demo data will be reset afterward.
+    </AlertDescription>
+  </Alert>
+);
+
 export function JudgeCheckInCard({
   judge,
   phase,
@@ -147,16 +158,7 @@ export function JudgeCheckInCard({
 
   return (
     <div className="flex w-full flex-col gap-4">
-      {isRehearsal ? (
-        <Alert className="border-amber-500/60 bg-amber-500/10 text-amber-950 dark:text-amber-100">
-          <FlaskConicalIcon className="text-amber-600 dark:text-amber-400" />
-          <AlertTitle className="font-semibold">Rehearsal Mode</AlertTitle>
-          <AlertDescription>
-            Judging is currently in demo/rehearsal mode. Geolocation check-in
-            restrictions are bypassed and all demo data will be reset afterward.
-          </AlertDescription>
-        </Alert>
-      ) : null}
+      {isRehearsal ? REHEARSAL_ALERT : null}
       <Card className="w-full">
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">

@@ -16,7 +16,14 @@ import {
   UsersIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 import { toast } from "sonner";
 import { getJudgingAdminDashboardData } from "@/app/actions/judging/admin/dashboard";
 import { JudgingPhaseIcon } from "@/components/judging/JudgingPhaseIcon";
@@ -39,56 +46,38 @@ import { ResultsFinalistsTab } from "./ResultsFinalistsTab";
 
 const AUTO_REFRESH_INTERVAL_SECONDS = 30;
 
-interface JudgingAdminDashboardProps {
-  initialData: JudgingAdminDashboardData;
+const PAUSED_BADGE = <Badge variant="destructive">Paused</Badge>;
+const VIEW_ONLY_BADGE = (
+  <Badge variant="outline">
+    <LockIcon data-icon="inline-start" />
+    View Only
+  </Badge>
+);
+const JUDGE_VIEW_LINK = <Link href="/judging" />;
+
+interface AutoRefreshCountdownProps {
+  enabled: boolean;
+  isRefreshing: boolean;
+  onRefresh(): void;
 }
 
-export function JudgingAdminDashboard({
-  initialData,
-}: JudgingAdminDashboardProps) {
-  const [data, setData] = useState<JudgingAdminDashboardData>(initialData);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
+function AutoRefreshCountdown({
+  enabled,
+  isRefreshing,
+  onRefresh,
+}: AutoRefreshCountdownProps) {
   const [secondsUntilRefresh, setSecondsUntilRefresh] = useState(
     AUTO_REFRESH_INTERVAL_SECONDS,
   );
-  const isRefreshingRef = useRef(false);
   const secondsRef = useRef(AUTO_REFRESH_INTERVAL_SECONDS);
+  const isRefreshingRef = useRef(isRefreshing);
+  isRefreshingRef.current = isRefreshing;
 
   useEffect(() => {
-    setLastRefreshedAt(new Date());
-  }, []);
-
-  const refreshData = useCallback(async () => {
-    if (isRefreshingRef.current) {
-      return;
-    }
-    isRefreshingRef.current = true;
-    setIsRefreshing(true);
     secondsRef.current = AUTO_REFRESH_INTERVAL_SECONDS;
     setSecondsUntilRefresh(AUTO_REFRESH_INTERVAL_SECONDS);
-    try {
-      const nextData = await getJudgingAdminDashboardData();
-      setData(nextData);
-      setLastRefreshedAt(new Date());
-    } catch {
-      toast.error("Failed to refresh judging dashboard data.");
-    } finally {
-      isRefreshingRef.current = false;
-      setIsRefreshing(false);
-      secondsRef.current = AUTO_REFRESH_INTERVAL_SECONDS;
-      setSecondsUntilRefresh(AUTO_REFRESH_INTERVAL_SECONDS);
-    }
-  }, []);
 
-  const { config, summary } = data.status;
-  const { canManageJudging, canDisqualifyProjects } = data.permissions;
-  const isAutoRefreshEnabled = config.phase !== "NOT_STARTED";
-
-  useEffect(() => {
-    if (!isAutoRefreshEnabled) {
-      secondsRef.current = AUTO_REFRESH_INTERVAL_SECONDS;
-      setSecondsUntilRefresh(AUTO_REFRESH_INTERVAL_SECONDS);
+    if (!enabled) {
       return;
     }
 
@@ -99,7 +88,7 @@ export function JudgingAdminDashboard({
       if (secondsRef.current <= 1) {
         secondsRef.current = AUTO_REFRESH_INTERVAL_SECONDS;
         setSecondsUntilRefresh(AUTO_REFRESH_INTERVAL_SECONDS);
-        void refreshData();
+        onRefresh();
       } else {
         secondsRef.current -= 1;
         setSecondsUntilRefresh(secondsRef.current);
@@ -109,7 +98,67 @@ export function JudgingAdminDashboard({
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [isAutoRefreshEnabled, refreshData]);
+  }, [enabled, onRefresh]);
+
+  if (!enabled) {
+    return null;
+  }
+
+  return (
+    <span className="text-xs text-muted-foreground tabular-nums">
+      Auto-refresh in {secondsUntilRefresh}s
+    </span>
+  );
+}
+
+interface JudgingAdminDashboardProps {
+  initialData: JudgingAdminDashboardData;
+}
+
+export function JudgingAdminDashboard({
+  initialData,
+}: JudgingAdminDashboardProps) {
+  const [data, setData] = useState<JudgingAdminDashboardData>(initialData);
+  const [isRefreshing, startRefreshTransition] = useTransition();
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
+  const [refreshCycle, setRefreshCycle] = useState(0);
+  const isRefreshingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    setLastRefreshedAt(new Date());
+  }, []);
+
+  const refreshData = useCallback((): Promise<void> => {
+    if (isRefreshingRef.current) {
+      return Promise.resolve();
+    }
+    isRefreshingRef.current = true;
+    setRefreshCycle((c) => c + 1);
+    return new Promise<void>((resolve) => {
+      startRefreshTransition(async () => {
+        try {
+          const nextData = await getJudgingAdminDashboardData();
+          setData(nextData);
+          setLastRefreshedAt(new Date());
+        } catch {
+          toast.error("Failed to refresh judging dashboard data.");
+        } finally {
+          isRefreshingRef.current = false;
+          setRefreshCycle((c) => c + 1);
+          resolve();
+        }
+      });
+    });
+  }, []);
+
+  const { config, summary } = data.status;
+  const { canManageJudging, canDisqualifyProjects } = data.permissions;
+  const isAutoRefreshEnabled = config.phase !== "NOT_STARTED";
+
+  const sponsorChallenges = useMemo(
+    () => data.challenges.filter((c) => c.isSponsor),
+    [data.challenges],
+  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -139,15 +188,8 @@ export function JudgingAdminDashboard({
               <JudgingPhaseIcon phase={config.phase} data-icon="inline-start" />
               {PHASE_META[config.phase].label}
             </Badge>
-            {config.isPaused ? (
-              <Badge variant="destructive">Paused</Badge>
-            ) : null}
-            {!canManageJudging ? (
-              <Badge variant="outline">
-                <LockIcon data-icon="inline-start" />
-                View Only
-              </Badge>
-            ) : null}
+            {config.isPaused ? PAUSED_BADGE : null}
+            {!canManageJudging ? VIEW_ONLY_BADGE : null}
           </div>
           <p className="text-sm text-muted-foreground">
             Last refreshed at{" "}
@@ -156,11 +198,12 @@ export function JudgingAdminDashboard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {isAutoRefreshEnabled ? (
-            <span className="text-xs text-muted-foreground tabular-nums">
-              Auto-refresh in {secondsUntilRefresh}s
-            </span>
-          ) : null}
+          <AutoRefreshCountdown
+            key={refreshCycle}
+            enabled={isAutoRefreshEnabled}
+            isRefreshing={isRefreshing}
+            onRefresh={refreshData}
+          />
           <Button
             variant="outline"
             disabled={isRefreshing}
@@ -175,7 +218,7 @@ export function JudgingAdminDashboard({
           <Button
             variant="outline"
             nativeButton={false}
-            render={<Link href="/judging" />}>
+            render={JUDGE_VIEW_LINK}>
             <ExternalLinkIcon data-icon="inline-start" />
             Judge View
           </Button>
@@ -228,7 +271,7 @@ export function JudgingAdminDashboard({
             judges={data.activeJudges}
             allJudges={data.allJudges}
             rehearsalCandidates={data.rehearsalCandidates}
-            sponsorChallenges={data.challenges.filter((c) => c.isSponsor)}
+            sponsorChallenges={sponsorChallenges}
             isRehearsal={config.isRehearsal}
             canManage={canManageJudging}
             onMutated={refreshData}
@@ -264,6 +307,7 @@ export function JudgingAdminDashboard({
             panels={data.panels}
             candidates={data.panelOptions.candidates}
             challenges={data.panelOptions.challenges}
+            phase={config.phase}
             canManage={canManageJudging}
             onMutated={refreshData}
           />

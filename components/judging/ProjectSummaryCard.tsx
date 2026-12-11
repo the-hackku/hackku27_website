@@ -1,4 +1,5 @@
 import { ExternalLinkIcon, MapPinIcon } from "lucide-react";
+import { memo } from "react";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -19,10 +20,12 @@ function isSafeHttpUrl(url: string): boolean {
   return url.startsWith("https://") || url.startsWith("http://");
 }
 
-export function ProjectSummaryCard({
-  variant,
-  project,
-}: ProjectSummaryCardProps) {
+const VARIANT_BADGES = {
+  current: <Badge variant="default">Current Project</Badge>,
+  previous: <Badge variant="outline">Previous Project</Badge>,
+};
+
+function ProjectSummaryCardImpl({ variant, project }: ProjectSummaryCardProps) {
   const isCurrent = variant === "current";
   const tableLabel = project.location
     ? `Table ${project.location}`
@@ -37,9 +40,7 @@ export function ProjectSummaryCard({
       )}>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Badge variant={isCurrent ? "default" : "outline"}>
-            {isCurrent ? "Current Project" : "Previous Project"}
-          </Badge>
+          {VARIANT_BADGES[variant]}
           <Badge
             variant="secondary"
             className={cn(isCurrent ? "px-3 py-1 text-sm font-bold" : "")}>
@@ -84,3 +85,5 @@ export function ProjectSummaryCard({
     </Card>
   );
 }
+
+export const ProjectSummaryCard = memo(ProjectSummaryCardImpl);

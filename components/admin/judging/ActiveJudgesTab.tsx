@@ -2,7 +2,6 @@
 
 import { format } from "date-fns";
 import {
-  CrownIcon,
   FlaskConicalIcon,
   LockOpenIcon,
   SearchIcon,
@@ -12,7 +11,7 @@ import {
   UsersIcon,
   UserXIcon,
 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useDeferredValue, useEffect, useId, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   adminSetJudgePresence,
@@ -113,6 +112,26 @@ const COMPARISON_LABELS: Record<number, string> = {
   2: "Much better than prev (+2)",
 };
 
+const DEMO_BADGE = (
+  <Badge variant="secondary" className="text-[10px]">
+    Demo
+  </Badge>
+);
+const UNASSIGNED_BADGE = <Badge variant="outline">Unassigned</Badge>;
+const WAITING_SPAN = <span className="text-muted-foreground">Waiting</span>;
+const PODIUM_STATUS_BADGE = {
+  submitted: <Badge variant="default">Submitted</Badge>,
+  pending: <Badge variant="outline">Pending</Badge>,
+};
+const STARTS_IN_MAIN_EXPO_SPAN = (
+  <span className="text-muted-foreground">Starts in Main Expo</span>
+);
+const NA_SPAN = <span className="text-xs text-muted-foreground">N/A</span>;
+const CHECKED_IN_BADGE = <Badge variant="default">Checked In</Badge>;
+const NOT_CHECKED_IN_BADGE = <Badge variant="secondary">Not Checked In</Badge>;
+
+const MAX_REHEARSAL_CANDIDATES_SHOWN = 50;
+
 export function ActiveJudgesTab({
   judges,
   allJudges,
@@ -141,8 +160,12 @@ export function ActiveJudgesTab({
   const [setupCheckInNow, setSetupCheckInNow] = useState(false);
   const setupCheckInSwitchId = useId();
 
-  const [selectedActiveIds, setSelectedActiveIds] = useState<string[]>([]);
-  const [selectedAllUserIds, setSelectedAllUserIds] = useState<string[]>([]);
+  const [selectedActiveIds, setSelectedActiveIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [selectedAllUserIds, setSelectedAllUserIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [batchSetupOpen, setBatchSetupOpen] = useState(false);
   const [batchSetupAssignment, setBatchSetupAssignment] =
     useState<string>("TRACK:GENERAL");
@@ -161,8 +184,17 @@ export function ActiveJudgesTab({
   const [rehearsalCheckInNow, setRehearsalCheckInNow] = useState(true);
   const rehearsalCheckInSwitchId = useId();
 
+  const deferredSearch = useDeferredValue(search);
+  const deferredAllJudgesSearch = useDeferredValue(allJudgesSearch);
+  const deferredRehearsalUserSearch = useDeferredValue(rehearsalUserSearch);
+
+  const allJudgesByUserId = useMemo(
+    () => new Map(allJudges.map((j) => [j.userId, j])),
+    [allJudges],
+  );
+
   const selectedJudge: AllJudgeRow | null = selectedUserId
-    ? (allJudges.find((j) => j.userId === selectedUserId) ?? null)
+    ? (allJudgesByUserId.get(selectedUserId) ?? null)
     : null;
   const selectedJudgeInfoId = selectedJudge?.judgeInfoId ?? null;
 
@@ -179,14 +211,17 @@ export function ActiveJudgesTab({
     }
   }, [selectedJudge]);
 
-  const setupAssignmentItems = [
-    { label: "Track: General", value: "TRACK:GENERAL" },
-    { label: "Track: Theme", value: "TRACK:THEME" },
-    ...sponsorChallenges.map((challenge) => ({
-      label: `Sponsor: ${challenge.name}`,
-      value: `SPONSOR:${challenge.id}`,
-    })),
-  ];
+  const setupAssignmentItems = useMemo(
+    () => [
+      { label: "Track: General", value: "TRACK:GENERAL" },
+      { label: "Track: Theme", value: "TRACK:THEME" },
+      ...sponsorChallenges.map((challenge) => ({
+        label: `Sponsor: ${challenge.name}`,
+        value: `SPONSOR:${challenge.id}`,
+      })),
+    ],
+    [sponsorChallenges],
+  );
 
   useEffect(() => {
     if (!selectedJudgeInfoId) {
@@ -228,57 +263,89 @@ export function ActiveJudgesTab({
     };
   }, [selectedJudgeInfoId]);
 
-  const normalizedSearch = search.trim().toLowerCase();
-  const filteredJudges = judges.filter((judge) => {
-    if (assignmentFilter === "GENERAL" && judge.track !== "GENERAL") {
-      return false;
-    }
-    if (assignmentFilter === "THEME" && judge.track !== "THEME") {
-      return false;
-    }
-    if (assignmentFilter === "SPONSOR" && !judge.sponsorAssignment) {
-      return false;
-    }
-    if (normalizedSearch.length === 0) {
-      return true;
-    }
-    const haystack = [
-      judge.name,
-      judge.email ?? "",
-      judge.sponsorAssignment?.name ?? "",
-      judge.currentlyJudgingProject?.name ?? "",
-      judge.currentlyJudgingProject?.location ?? "",
-    ]
-      .join(" ")
-      .toLowerCase();
-    return haystack.includes(normalizedSearch);
-  });
+  const filteredJudges = useMemo(() => {
+    const normalizedSearch = deferredSearch.trim().toLowerCase();
+    return judges.filter((judge) => {
+      if (assignmentFilter === "GENERAL" && judge.track !== "GENERAL") {
+        return false;
+      }
+      if (assignmentFilter === "THEME" && judge.track !== "THEME") {
+        return false;
+      }
+      if (assignmentFilter === "SPONSOR" && !judge.sponsorAssignment) {
+        return false;
+      }
+      if (normalizedSearch.length === 0) {
+        return true;
+      }
+      return (
+        judge.name.toLowerCase().includes(normalizedSearch) ||
+        (judge.email?.toLowerCase().includes(normalizedSearch) ?? false) ||
+        (judge.sponsorAssignment?.name
+          .toLowerCase()
+          .includes(normalizedSearch) ??
+          false) ||
+        (judge.currentlyJudgingProject?.name
+          .toLowerCase()
+          .includes(normalizedSearch) ??
+          false) ||
+        (judge.currentlyJudgingProject?.location
+          ?.toLowerCase()
+          .includes(normalizedSearch) ??
+          false)
+      );
+    });
+  }, [judges, assignmentFilter, deferredSearch]);
 
-  const normalizedAllSearch = allJudgesSearch.trim().toLowerCase();
-  const filteredAllJudges = allJudges.filter((judge) => {
-    if (presenceFilter === "NOT_CHECKED_IN" && judge.isPresent === true) {
-      return false;
+  const filteredAllJudges = useMemo(() => {
+    const normalizedAllSearch = deferredAllJudgesSearch.trim().toLowerCase();
+    return allJudges.filter((judge) => {
+      if (presenceFilter === "NOT_CHECKED_IN" && judge.isPresent === true) {
+        return false;
+      }
+      if (presenceFilter === "CHECKED_IN" && judge.isPresent !== true) {
+        return false;
+      }
+      if (presenceFilter === "NEEDS_SETUP" && judge.judgeInfoId !== null) {
+        return false;
+      }
+      if (normalizedAllSearch.length === 0) {
+        return true;
+      }
+      return (
+        judge.name.toLowerCase().includes(normalizedAllSearch) ||
+        (judge.email?.toLowerCase().includes(normalizedAllSearch) ?? false) ||
+        judge.role.toLowerCase().includes(normalizedAllSearch) ||
+        (judge.sponsorAssignment?.name
+          .toLowerCase()
+          .includes(normalizedAllSearch) ??
+          false) ||
+        (judge.track?.toLowerCase().includes(normalizedAllSearch) ?? false)
+      );
+    });
+  }, [allJudges, presenceFilter, deferredAllJudgesSearch]);
+
+  const filteredRehearsalCandidates = useMemo(() => {
+    if (!addRehearsalOpen) {
+      return [];
     }
-    if (presenceFilter === "CHECKED_IN" && judge.isPresent !== true) {
-      return false;
+    const q = deferredRehearsalUserSearch.trim().toLowerCase();
+    const matches: ActiveJudgesTabProps["rehearsalCandidates"] = [];
+    for (const u of rehearsalCandidates) {
+      if (
+        q.length === 0 ||
+        u.name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.role.toLowerCase().includes(q)
+      ) {
+        matches.push(u);
+        if (matches.length >= MAX_REHEARSAL_CANDIDATES_SHOWN) {
+          break;
+        }
+      }
     }
-    if (presenceFilter === "NEEDS_SETUP" && judge.judgeInfoId !== null) {
-      return false;
-    }
-    if (normalizedAllSearch.length === 0) {
-      return true;
-    }
-    const haystack = [
-      judge.name,
-      judge.email ?? "",
-      judge.role,
-      judge.sponsorAssignment?.name ?? "",
-      judge.track ?? "",
-    ]
-      .join(" ")
-      .toLowerCase();
-    return haystack.includes(normalizedAllSearch);
-  });
+    return matches;
+  }, [addRehearsalOpen, rehearsalCandidates, deferredRehearsalUserSearch]);
 
   function openJudgeDialog(userId: string) {
     setSetupAssignment("TRACK:GENERAL");
@@ -286,28 +353,34 @@ export function ActiveJudgesTab({
     setSelectedUserId(userId);
   }
 
-  const activeVisibleIds = filteredJudges.map((j) => j.judgeInfoId);
-  const activeSelectedSet = new Set(selectedActiveIds);
   const allActiveVisibleSelected =
-    activeVisibleIds.length > 0 &&
-    activeVisibleIds.every((id) => activeSelectedSet.has(id));
+    filteredJudges.length > 0 &&
+    filteredJudges.every((j) => selectedActiveIds.has(j.judgeInfoId));
 
-  const allVisibleUserIds = filteredAllJudges.map((j) => j.userId);
-  const allUserSelectedSet = new Set(selectedAllUserIds);
   const allJudgesVisibleSelected =
-    allVisibleUserIds.length > 0 &&
-    allVisibleUserIds.every((id) => allUserSelectedSet.has(id));
+    filteredAllJudges.length > 0 &&
+    filteredAllJudges.every((j) => selectedAllUserIds.has(j.userId));
 
-  const selectedAllJudgeInfoIds = allJudges
-    .filter(
-      (j): j is AllJudgeRow & { judgeInfoId: string } =>
-        allUserSelectedSet.has(j.userId) && j.judgeInfoId !== null,
-    )
-    .map((j) => j.judgeInfoId);
-
-  const selectedAllMissingProfileUserIds = allJudges
-    .filter((j) => allUserSelectedSet.has(j.userId) && j.judgeInfoId === null)
-    .map((j) => j.userId);
+  const { selectedAllJudgeInfoIds, selectedAllMissingProfileUserIds } =
+    useMemo(() => {
+      const judgeInfoIds: string[] = [];
+      const missingProfileUserIds: string[] = [];
+      for (const userId of selectedAllUserIds) {
+        const judge = allJudgesByUserId.get(userId);
+        if (!judge) {
+          continue;
+        }
+        if (judge.judgeInfoId !== null) {
+          judgeInfoIds.push(judge.judgeInfoId);
+        } else {
+          missingProfileUserIds.push(judge.userId);
+        }
+      }
+      return {
+        selectedAllJudgeInfoIds: judgeInfoIds,
+        selectedAllMissingProfileUserIds: missingProfileUserIds,
+      };
+    }, [selectedAllUserIds, allJudgesByUserId]);
 
   async function handleBatchPresence(
     judgeInfoIds: string[],
@@ -366,7 +439,7 @@ export function ActiveJudgesTab({
       }
       toast.success(`Created judge profiles for ${result.count} user(s).`);
       setBatchSetupOpen(false);
-      setSelectedAllUserIds([]);
+      setSelectedAllUserIds(new Set());
       await onMutated();
     } catch {
       toast.error("Failed to create judge profiles.");
@@ -569,12 +642,12 @@ export function ActiveJudgesTab({
                 size="sm"
                 disabled={
                   !canManage ||
-                  selectedActiveIds.length === 0 ||
+                  selectedActiveIds.size === 0 ||
                   actionBusy !== null
                 }
                 onClick={() =>
-                  handleBatchPresence(selectedActiveIds, true, () =>
-                    setSelectedActiveIds([]),
+                  handleBatchPresence(Array.from(selectedActiveIds), true, () =>
+                    setSelectedActiveIds(new Set()),
                   )
                 }>
                 <UserCheckIcon data-icon="inline-start" />
@@ -585,12 +658,14 @@ export function ActiveJudgesTab({
                 size="sm"
                 disabled={
                   !canManage ||
-                  selectedActiveIds.length === 0 ||
+                  selectedActiveIds.size === 0 ||
                   actionBusy !== null
                 }
                 onClick={() =>
-                  handleBatchPresence(selectedActiveIds, false, () =>
-                    setSelectedActiveIds([]),
+                  handleBatchPresence(
+                    Array.from(selectedActiveIds),
+                    false,
+                    () => setSelectedActiveIds(new Set()),
                   )
                 }>
                 <UserXIcon data-icon="inline-start" />
@@ -598,7 +673,7 @@ export function ActiveJudgesTab({
               </Button>
             </div>
             <span className="text-xs text-muted-foreground tabular-nums">
-              {selectedActiveIds.length} selected
+              {selectedActiveIds.size} selected
             </span>
           </div>
         </CardHeader>
@@ -616,16 +691,19 @@ export function ActiveJudgesTab({
                       aria-label="Select all checked-in judges"
                       checked={allActiveVisibleSelected}
                       onCheckedChange={() => {
-                        if (allActiveVisibleSelected) {
-                          const visibleSet = new Set(activeVisibleIds);
-                          setSelectedActiveIds((prev) =>
-                            prev.filter((id) => !visibleSet.has(id)),
-                          );
-                        } else {
-                          setSelectedActiveIds((prev) =>
-                            Array.from(new Set([...prev, ...activeVisibleIds])),
-                          );
-                        }
+                        setSelectedActiveIds((prev) => {
+                          const next = new Set(prev);
+                          if (allActiveVisibleSelected) {
+                            for (const j of filteredJudges) {
+                              next.delete(j.judgeInfoId);
+                            }
+                          } else {
+                            for (const j of filteredJudges) {
+                              next.add(j.judgeInfoId);
+                            }
+                          }
+                          return next;
+                        });
                       }}
                     />
                   </TableHead>
@@ -645,7 +723,7 @@ export function ActiveJudgesTab({
                   return (
                     <TableRow
                       key={judge.judgeInfoId}
-                      className="cursor-pointer"
+                      className="cursor-pointer [content-visibility:auto] [contain-intrinsic-size:auto_56px]"
                       onClick={() => {
                         if (judge.userId) {
                           openJudgeDialog(judge.userId);
@@ -654,13 +732,17 @@ export function ActiveJudgesTab({
                       <TableCell onClick={(e) => e.stopPropagation()}>
                         <Checkbox
                           aria-label={`Select ${judge.name}`}
-                          checked={activeSelectedSet.has(judge.judgeInfoId)}
+                          checked={selectedActiveIds.has(judge.judgeInfoId)}
                           onCheckedChange={() =>
-                            setSelectedActiveIds((prev) =>
-                              prev.includes(judge.judgeInfoId)
-                                ? prev.filter((id) => id !== judge.judgeInfoId)
-                                : [...prev, judge.judgeInfoId],
-                            )
+                            setSelectedActiveIds((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(judge.judgeInfoId)) {
+                                next.delete(judge.judgeInfoId);
+                              } else {
+                                next.add(judge.judgeInfoId);
+                              }
+                              return next;
+                            })
                           }
                         />
                       </TableCell>
@@ -668,13 +750,7 @@ export function ActiveJudgesTab({
                         <div className="flex flex-col">
                           <span className="flex items-center gap-1.5 font-medium">
                             {judge.name}
-                            {judge.isDemo ? (
-                              <Badge
-                                variant="secondary"
-                                className="text-[10px]">
-                                Demo
-                              </Badge>
-                            ) : null}
+                            {judge.isDemo ? DEMO_BADGE : null}
                           </span>
                           {judge.email ? (
                             <span className="text-xs text-muted-foreground">
@@ -695,9 +771,9 @@ export function ActiveJudgesTab({
                               Sponsor: {judge.sponsorAssignment.name}
                             </Badge>
                           ) : null}
-                          {!(judge.track || judge.sponsorAssignment) ? (
-                            <Badge variant="outline">Unassigned</Badge>
-                          ) : null}
+                          {!(judge.track || judge.sponsorAssignment)
+                            ? UNASSIGNED_BADGE
+                            : null}
                         </div>
                       </TableCell>
                       <TableCell>
@@ -717,7 +793,7 @@ export function ActiveJudgesTab({
                             </span>
                           </div>
                         ) : (
-                          <span className="text-muted-foreground">Waiting</span>
+                          WAITING_SPAN
                         )}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
@@ -727,11 +803,11 @@ export function ActiveJudgesTab({
                         {judge.flagCount}
                       </TableCell>
                       <TableCell>
-                        {judge.isPodiumLocked ? (
-                          <Badge variant="default">Submitted</Badge>
-                        ) : (
-                          <Badge variant="outline">Pending</Badge>
-                        )}
+                        {
+                          PODIUM_STATUS_BADGE[
+                            judge.isPodiumLocked ? "submitted" : "pending"
+                          ]
+                        }
                       </TableCell>
                       <TableCell className="text-xs tabular-nums">
                         {judge.algorithmData ? (
@@ -748,9 +824,7 @@ export function ActiveJudgesTab({
                             )}
                           </span>
                         ) : (
-                          <span className="text-muted-foreground">
-                            Starts in Main Expo
-                          </span>
+                          STARTS_IN_MAIN_EXPO_SPAN
                         )}
                       </TableCell>
                     </TableRow>
@@ -836,7 +910,7 @@ export function ActiveJudgesTab({
                 }
                 onClick={() =>
                   handleBatchPresence(selectedAllJudgeInfoIds, true, () =>
-                    setSelectedAllUserIds([]),
+                    setSelectedAllUserIds(new Set()),
                   )
                 }>
                 <UserCheckIcon data-icon="inline-start" />
@@ -852,7 +926,7 @@ export function ActiveJudgesTab({
                 }
                 onClick={() =>
                   handleBatchPresence(selectedAllJudgeInfoIds, false, () =>
-                    setSelectedAllUserIds([]),
+                    setSelectedAllUserIds(new Set()),
                   )
                 }>
                 <UserXIcon data-icon="inline-start" />
@@ -876,7 +950,7 @@ export function ActiveJudgesTab({
               </Button>
             </div>
             <span className="text-xs text-muted-foreground tabular-nums">
-              {selectedAllUserIds.length} selected
+              {selectedAllUserIds.size} selected
             </span>
           </div>
         </CardHeader>
@@ -894,18 +968,19 @@ export function ActiveJudgesTab({
                       aria-label="Select all visible judges"
                       checked={allJudgesVisibleSelected}
                       onCheckedChange={() => {
-                        if (allJudgesVisibleSelected) {
-                          const visibleSet = new Set(allVisibleUserIds);
-                          setSelectedAllUserIds((prev) =>
-                            prev.filter((id) => !visibleSet.has(id)),
-                          );
-                        } else {
-                          setSelectedAllUserIds((prev) =>
-                            Array.from(
-                              new Set([...prev, ...allVisibleUserIds]),
-                            ),
-                          );
-                        }
+                        setSelectedAllUserIds((prev) => {
+                          const next = new Set(prev);
+                          if (allJudgesVisibleSelected) {
+                            for (const j of filteredAllJudges) {
+                              next.delete(j.userId);
+                            }
+                          } else {
+                            for (const j of filteredAllJudges) {
+                              next.add(j.userId);
+                            }
+                          }
+                          return next;
+                        });
                       }}
                     />
                   </TableHead>
@@ -925,18 +1000,22 @@ export function ActiveJudgesTab({
                   return (
                     <TableRow
                       key={judge.userId}
-                      className="cursor-pointer"
+                      className="cursor-pointer [content-visibility:auto] [contain-intrinsic-size:auto_56px]"
                       onClick={() => openJudgeDialog(judge.userId)}>
                       <TableCell onClick={(e) => e.stopPropagation()}>
                         <Checkbox
                           aria-label={`Select ${judge.name}`}
-                          checked={allUserSelectedSet.has(judge.userId)}
+                          checked={selectedAllUserIds.has(judge.userId)}
                           onCheckedChange={() =>
-                            setSelectedAllUserIds((prev) =>
-                              prev.includes(judge.userId)
-                                ? prev.filter((id) => id !== judge.userId)
-                                : [...prev, judge.userId],
-                            )
+                            setSelectedAllUserIds((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(judge.userId)) {
+                                next.delete(judge.userId);
+                              } else {
+                                next.add(judge.userId);
+                              }
+                              return next;
+                            })
                           }
                         />
                       </TableCell>
@@ -944,13 +1023,7 @@ export function ActiveJudgesTab({
                         <div className="flex flex-col">
                           <span className="flex items-center gap-1.5 font-medium">
                             {judge.name}
-                            {judge.isDemo ? (
-                              <Badge
-                                variant="secondary"
-                                className="text-[10px]">
-                                Demo
-                              </Badge>
-                            ) : null}
+                            {judge.isDemo ? DEMO_BADGE : null}
                           </span>
                           {judge.email ? (
                             <span className="text-xs text-muted-foreground">
@@ -966,9 +1039,7 @@ export function ActiveJudgesTab({
                       </TableCell>
                       <TableCell>
                         {!hasProfile ? (
-                          <span className="text-xs text-muted-foreground">
-                            N/A
-                          </span>
+                          NA_SPAN
                         ) : (
                           <div className="flex flex-wrap gap-1">
                             {judge.track ? (
@@ -981,22 +1052,18 @@ export function ActiveJudgesTab({
                                 Sponsor: {judge.sponsorAssignment.name}
                               </Badge>
                             ) : null}
-                            {!(judge.track || judge.sponsorAssignment) ? (
-                              <Badge variant="outline">Unassigned</Badge>
-                            ) : null}
+                            {!(judge.track || judge.sponsorAssignment)
+                              ? UNASSIGNED_BADGE
+                              : null}
                           </div>
                         )}
                       </TableCell>
                       <TableCell>
-                        {!hasProfile ? (
-                          <span className="text-xs text-muted-foreground">
-                            N/A
-                          </span>
-                        ) : judge.isPresent ? (
-                          <Badge variant="default">Checked In</Badge>
-                        ) : (
-                          <Badge variant="secondary">Not Checked In</Badge>
-                        )}
+                        {!hasProfile
+                          ? NA_SPAN
+                          : judge.isPresent
+                            ? CHECKED_IN_BADGE
+                            : NOT_CHECKED_IN_BADGE}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {hasProfile ? (
@@ -1017,15 +1084,11 @@ export function ActiveJudgesTab({
                         )}
                       </TableCell>
                       <TableCell>
-                        {!hasProfile ? (
-                          <span className="text-xs text-muted-foreground">
-                            N/A
-                          </span>
-                        ) : judge.isPodiumLocked ? (
-                          <Badge variant="default">Submitted</Badge>
-                        ) : (
-                          <Badge variant="outline">Pending</Badge>
-                        )}
+                        {!hasProfile
+                          ? NA_SPAN
+                          : PODIUM_STATUS_BADGE[
+                              judge.isPodiumLocked ? "submitted" : "pending"
+                            ]}
                       </TableCell>
                     </TableRow>
                   );
@@ -1313,18 +1376,9 @@ export function ActiveJudgesTab({
                             {judgeDetails.panels.map((panel) => (
                               <Badge
                                 key={panel.id}
-                                variant={
-                                  panel.isLeader ? "secondary" : "outline"
-                                }
+                                variant="outline"
                                 className="py-1">
-                                {panel.isLeader ? (
-                                  <CrownIcon
-                                    data-icon="inline-start"
-                                    className="text-amber-500"
-                                  />
-                                ) : null}
                                 {panel.label}
-                                {panel.isLeader ? " (Leader)" : ""}
                               </Badge>
                             ))}
                           </div>
@@ -1673,61 +1727,47 @@ export function ActiveJudgesTab({
                 />
               </div>
               <div className="max-h-48 overflow-y-auto rounded-md border p-2">
-                {(() => {
-                  const q = rehearsalUserSearch.trim().toLowerCase();
-                  const matches = rehearsalCandidates.filter((u) => {
-                    if (q.length === 0) {
-                      return true;
-                    }
-                    return `${u.name} ${u.email} ${u.role}`
-                      .toLowerCase()
-                      .includes(q);
-                  });
-                  if (matches.length === 0) {
-                    return (
-                      <p className="py-4 text-center text-xs text-muted-foreground">
-                        No eligible users match your search.
-                      </p>
-                    );
-                  }
-                  return (
-                    <div className="flex flex-col gap-1">
-                      {matches.slice(0, 50).map((u) => {
-                        const isSelected = rehearsalSelectedUserId === u.id;
-                        return (
-                          <button
-                            key={u.id}
-                            type="button"
-                            onClick={() => setRehearsalSelectedUserId(u.id)}
-                            className={`flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors ${
-                              isSelected
-                                ? "bg-primary text-primary-foreground"
-                                : "hover:bg-muted/60"
-                            }`}>
-                            <div className="flex min-w-0 flex-col">
-                              <span className="truncate font-medium">
-                                {u.name}
-                              </span>
-                              <span
-                                className={`truncate text-xs ${
-                                  isSelected
-                                    ? "text-primary-foreground/80"
-                                    : "text-muted-foreground"
-                                }`}>
-                                {u.email}
-                              </span>
-                            </div>
-                            <Badge
-                              variant={isSelected ? "secondary" : "outline"}
-                              className="capitalize">
-                              {u.role}
-                            </Badge>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  );
-                })()}
+                {filteredRehearsalCandidates.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-muted-foreground">
+                    No eligible users match your search.
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-1">
+                    {filteredRehearsalCandidates.map((u) => {
+                      const isSelected = rehearsalSelectedUserId === u.id;
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => setRehearsalSelectedUserId(u.id)}
+                          className={`flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_48px] ${
+                            isSelected
+                              ? "bg-primary text-primary-foreground"
+                              : "hover:bg-muted/60"
+                          }`}>
+                          <div className="flex min-w-0 flex-col">
+                            <span className="truncate font-medium">
+                              {u.name}
+                            </span>
+                            <span
+                              className={`truncate text-xs ${
+                                isSelected
+                                  ? "text-primary-foreground/80"
+                                  : "text-muted-foreground"
+                              }`}>
+                              {u.email}
+                            </span>
+                          </div>
+                          <Badge
+                            variant={isSelected ? "secondary" : "outline"}
+                            className="capitalize">
+                            {u.role}
+                          </Badge>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </Field>
 

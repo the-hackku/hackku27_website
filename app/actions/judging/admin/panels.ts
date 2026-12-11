@@ -3,12 +3,18 @@
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { getJudgingAuditLogType } from "@/app/actions/judging/admin/adminJudging";
+import { computeRoomAndChallengeAnalysis } from "@/app/actions/judging/admin/analysis";
 import {
+  advanceFinalsPanelToNextProject,
+  formatPanelLabel,
   getErrorMessage,
   getOrCreateJudgingConfig,
+  getPanelChallengeIds,
+  getPanelTracks,
 } from "@/app/actions/judging/judging";
 import {
   challenge as challengeTable,
+  type EventTrack,
   type JudgeInfoSelect,
   judgeInfo as judgeInfoTable,
   user as userTable,
@@ -17,16 +23,44 @@ import { logAuditEvent } from "@/lib/auditLog";
 import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import type { AdminActionResult } from "@/types/actions";
+import type { JudgingProjectDTO } from "@/types/components/judging";
 import {
-  type AssignPanelToChallengeInput,
-  type AssignPanelToTrackInput,
-  assignPanelToChallengeInputSchema,
-  assignPanelToTrackInputSchema,
   type CreatePanelInput,
   createPanelInputSchema,
-  type UpdatePanelMembersInput,
-  updatePanelMembersInputSchema,
+  type FinalsPanelIdInput,
+  finalsPanelIdInputSchema,
+  type UpdatePanelInput,
+  updatePanelInputSchema,
 } from "@/types/schemas/judging";
+
+function buildLegacyPanelFields(
+  tracks: readonly EventTrack[],
+  challengeIds: readonly string[],
+): {
+  panelType: "GENERAL" | "THEME" | "CHALLENGE" | null;
+  track: EventTrack | null;
+  panelChallengeId: string | null;
+} {
+  if (tracks.length === 1 && challengeIds.length === 0) {
+    return {
+      panelType: tracks[0],
+      track: tracks[0],
+      panelChallengeId: null,
+    };
+  }
+  if (tracks.length === 0 && challengeIds.length === 1) {
+    return {
+      panelType: "CHALLENGE",
+      track: null,
+      panelChallengeId: challengeIds[0],
+    };
+  }
+  return {
+    panelType: null,
+    track: null,
+    panelChallengeId: null,
+  };
+}
 
 export async function createJudgingPanel(
   input: CreatePanelInput,
@@ -45,13 +79,31 @@ export async function createJudgingPanel(
       };
     }
     const config = await getOrCreateJudgingConfig();
-    const { panelUserIds, track, challengeId } = parsed.data;
+    const { panelUserIds, tracks, challengeIds } = parsed.data;
 
     const result = await db.transaction(async (tx) => {
-      const existingUsers = await tx
-        .select({ id: userTable.id })
-        .from(userTable)
-        .where(inArray(userTable.id, panelUserIds));
+      const [existingUsers, allChallenges, existingPanels] = await Promise.all([
+        tx
+          .select({ id: userTable.id })
+          .from(userTable)
+          .where(inArray(userTable.id, panelUserIds)),
+        challengeIds.length > 0
+          ? tx
+              .select({
+                id: challengeTable.id,
+                name: challengeTable.name,
+                isSponsor: challengeTable.isSponsor,
+              })
+              .from(challengeTable)
+              .where(inArray(challengeTable.id, challengeIds))
+          : Promise.resolve([]),
+        tx.query.judgeInfo.findMany({
+          where: {
+            isPanel: true,
+            isDemo: config.isRehearsal,
+          },
+        }),
+      ]);
 
       if (existingUsers.length !== panelUserIds.length) {
         return {
@@ -59,46 +111,41 @@ export async function createJudgingPanel(
         };
       }
 
-      if (track) {
-        const existingTrackPanel = await tx.query.judgeInfo.findFirst({
-          where: {
-            isPanel: true,
-            isDemo: config.isRehearsal,
-            panelType: track,
-          },
-        });
-        if (existingTrackPanel) {
-          return { error: `Track ${track} already has an assigned panel` };
+      if (allChallenges.length !== challengeIds.length) {
+        return { error: "One or more selected challenges do not exist" };
+      }
+      const sponsorChallenge = allChallenges.find((c) => c.isSponsor);
+      if (sponsorChallenge) {
+        return {
+          error: `Sponsor challenge "${sponsorChallenge.name}" cannot be assigned to a finals panel`,
+        };
+      }
+
+      const challengeNameById = new Map(
+        allChallenges.map((c) => [c.id, c.name]),
+      );
+
+      for (const other of existingPanels) {
+        const otherTracks = new Set(getPanelTracks(other));
+        for (const track of tracks) {
+          if (otherTracks.has(track)) {
+            return {
+              error: `${track === "GENERAL" ? "General Track" : "Theme Track"} is already assigned to another panel`,
+            };
+          }
+        }
+        const otherChallengeIds = new Set(getPanelChallengeIds(other));
+        for (const challengeId of challengeIds) {
+          if (otherChallengeIds.has(challengeId)) {
+            const name = challengeNameById.get(challengeId) ?? "This challenge";
+            return {
+              error: `"${name}" is already assigned to another panel`,
+            };
+          }
         }
       }
 
-      if (challengeId) {
-        const [targetChallenge] = await tx
-          .select()
-          .from(challengeTable)
-          .where(eq(challengeTable.id, challengeId))
-          .limit(1);
-        if (!targetChallenge) {
-          return { error: "Challenge not found" };
-        }
-        if (targetChallenge.isSponsor) {
-          return {
-            error: "Sponsor challenges cannot be assigned a finals panel",
-          };
-        }
-
-        const existingChallengePanel = await tx.query.judgeInfo.findFirst({
-          where: {
-            isPanel: true,
-            isDemo: config.isRehearsal,
-            panelChallengeId: challengeId,
-          },
-        });
-        if (existingChallengePanel) {
-          return { error: "This challenge already has an assigned panel" };
-        }
-      }
-
+      const legacy = buildLegacyPanelFields(tracks, challengeIds);
       const [created] = await tx
         .insert(judgeInfoTable)
         .values({
@@ -106,14 +153,20 @@ export async function createJudgingPanel(
           isPanel: true,
           isDemo: config.isRehearsal,
           isPresent: true,
-          panelType: track ? track : challengeId ? "CHALLENGE" : null,
-          track: track ?? null,
-          panelChallengeId: challengeId ?? null,
+          panelType: legacy.panelType,
+          track: legacy.track,
+          panelChallengeId: legacy.panelChallengeId,
+          panelTracks: tracks,
+          panelChallengeIds: challengeIds,
+          panelReadyUserIds: [],
           panelUserIds,
         })
         .returning();
 
-      return { panel: created };
+      return {
+        panel: created,
+        label: formatPanelLabel(tracks, challengeIds, challengeNameById),
+      };
     });
 
     if ("error" in result && result.error) {
@@ -129,10 +182,11 @@ export async function createJudgingPanel(
       actorId: session.session.userId,
       targetType: "panel",
       targetId: result.panel.id,
-      summary: `Created finals panel (${track ?? (challengeId ? "Challenge" : "Unassigned")}) with ${panelUserIds.length} member${panelUserIds.length === 1 ? "" : "s"}`,
+      summary: `Created finals panel (${result.label}) with ${panelUserIds.length} member${panelUserIds.length === 1 ? "" : "s"}`,
     });
 
     revalidatePath("/admin/judging");
+    revalidatePath("/judging");
     return { success: true, panel: result.panel };
   } catch (error) {
     return {
@@ -142,8 +196,8 @@ export async function createJudgingPanel(
   }
 }
 
-export async function assignPanelToTrack(
-  input: AssignPanelToTrackInput,
+export async function updateJudgingPanel(
+  input: UpdatePanelInput,
 ): Promise<AdminActionResult<{ panel: JudgeInfoSelect }>> {
   const session = await getAuthorizedSession(
     { skipCache: true },
@@ -151,259 +205,136 @@ export async function assignPanelToTrack(
   );
 
   try {
-    const parsed = assignPanelToTrackInputSchema.safeParse(input);
+    const parsed = updatePanelInputSchema.safeParse(input);
     if (!parsed.success) {
       return {
         success: false,
-        error: parsed.error.issues[0]?.message ?? "Invalid track assignment",
+        error: parsed.error.issues[0]?.message ?? "Invalid panel update",
       };
     }
-    const { panelId, track } = parsed.data;
-
-    const result = await db.transaction(async (tx) => {
-      const [panel] = await tx
-        .select({ id: judgeInfoTable.id })
-        .from(judgeInfoTable)
-        .where(
-          and(eq(judgeInfoTable.id, panelId), eq(judgeInfoTable.isPanel, true)),
-        )
-        .limit(1);
-      if (!panel) {
-        return { error: "Panel not found" };
-      }
-
-      // Enforce at most one panel per track.
-      const conflict = await tx
-        .select({ id: judgeInfoTable.id })
-        .from(judgeInfoTable)
-        .where(
-          and(
-            eq(judgeInfoTable.isPanel, true),
-            eq(judgeInfoTable.panelType, track),
-            ne(judgeInfoTable.id, panelId),
-          ),
-        )
-        .limit(1);
-
-      if (conflict.length > 0) {
-        return { error: `Track ${track} already has an assigned panel` };
-      }
-
-      const [row] = await tx
-        .update(judgeInfoTable)
-        .set({
-          panelType: track,
-          track,
-          panelChallengeId: null,
-        })
-        .where(
-          and(eq(judgeInfoTable.id, panelId), eq(judgeInfoTable.isPanel, true)),
-        )
-        .returning();
-
-      return { panel: row };
-    });
-
-    if ("error" in result && result.error) {
-      return { success: false, error: result.error };
-    }
-    if (!("panel" in result && result.panel)) {
-      return { success: false, error: "Failed to assign panel to track" };
-    }
-
-    await logAuditEvent({
-      type: await getJudgingAuditLogType(),
-      action: "ASSIGN_PANEL",
-      actorId: session.session.userId,
-      targetType: "panel",
-      targetId: result.panel.id,
-      summary: `Assigned finals panel to ${track} track`,
-    });
-
-    revalidatePath("/admin/judging");
-    return { success: true, panel: result.panel };
-  } catch (error) {
-    return {
-      success: false,
-      error: getErrorMessage(error, "Failed to assign panel to track"),
-    };
-  }
-}
-
-export async function assignPanelToChallenge(
-  input: AssignPanelToChallengeInput,
-): Promise<AdminActionResult<{ panel: JudgeInfoSelect }>> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
-
-  try {
-    const parsed = assignPanelToChallengeInputSchema.safeParse(input);
-    if (!parsed.success) {
-      return {
-        success: false,
-        error:
-          parsed.error.issues[0]?.message ?? "Invalid challenge assignment",
-      };
-    }
-    const { panelId, challengeId } = parsed.data;
-
-    const result = await db.transaction(async (tx) => {
-      const [panelRows, targetChallenges] = await Promise.all([
-        tx
-          .select({ id: judgeInfoTable.id })
-          .from(judgeInfoTable)
-          .where(
-            and(
-              eq(judgeInfoTable.id, panelId),
-              eq(judgeInfoTable.isPanel, true),
-            ),
-          )
-          .limit(1),
-        tx
-          .select()
-          .from(challengeTable)
-          .where(eq(challengeTable.id, challengeId))
-          .limit(1),
-      ]);
-
-      const [targetChallenge] = targetChallenges;
-      if (panelRows.length === 0) {
-        return { error: "Panel not found" };
-      }
-      if (!targetChallenge) {
-        return { error: "Challenge not found" };
-      }
-      if (targetChallenge.isSponsor) {
-        return {
-          error: "Sponsor challenges cannot be assigned a finals panel",
-        };
-      }
-
-      // Enforce at most one panel per non-sponsor challenge.
-      const conflict = await tx
-        .select({ id: judgeInfoTable.id })
-        .from(judgeInfoTable)
-        .where(
-          and(
-            eq(judgeInfoTable.isPanel, true),
-            eq(judgeInfoTable.panelChallengeId, challengeId),
-            ne(judgeInfoTable.id, panelId),
-          ),
-        )
-        .limit(1);
-
-      if (conflict.length > 0) {
-        return { error: "This challenge already has an assigned panel" };
-      }
-
-      const [row] = await tx
-        .update(judgeInfoTable)
-        .set({
-          panelType: "CHALLENGE",
-          track: null,
-          panelChallengeId: challengeId,
-        })
-        .where(
-          and(eq(judgeInfoTable.id, panelId), eq(judgeInfoTable.isPanel, true)),
-        )
-        .returning();
-
-      return { panel: row };
-    });
-
-    if ("error" in result && result.error) {
-      return { success: false, error: result.error };
-    }
-    if (!("panel" in result && result.panel)) {
-      return { success: false, error: "Failed to assign panel to challenge" };
-    }
-
-    await logAuditEvent({
-      type: await getJudgingAuditLogType(),
-      action: "ASSIGN_PANEL",
-      actorId: session.session.userId,
-      targetType: "panel",
-      targetId: result.panel.id,
-      summary: "Assigned finals panel to challenge",
-      metadata: { challengeId },
-    });
-
-    revalidatePath("/admin/judging");
-    revalidatePath("/judging");
-    return { success: true, panel: result.panel };
-  } catch (error) {
-    return {
-      success: false,
-      error: getErrorMessage(error, "Failed to assign panel to challenge"),
-    };
-  }
-}
-
-export async function updateJudgingPanelMembers(
-  input: UpdatePanelMembersInput,
-): Promise<AdminActionResult<{ panel: JudgeInfoSelect }>> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
-
-  try {
-    const parsed = updatePanelMembersInputSchema.safeParse(input);
-    if (!parsed.success) {
-      return {
-        success: false,
-        error: parsed.error.issues[0]?.message ?? "Invalid panel members",
-      };
-    }
-    const { panelId, panelUserIds } = parsed.data;
+    const { panelId, panelUserIds, tracks, challengeIds } = parsed.data;
 
     const result = await db.transaction(async (tx) => {
       const [existingPanel] = await tx
-        .select({ id: judgeInfoTable.id })
+        .select()
         .from(judgeInfoTable)
         .where(
           and(eq(judgeInfoTable.id, panelId), eq(judgeInfoTable.isPanel, true)),
         )
         .limit(1);
+
       if (!existingPanel) {
         return { error: "Panel not found" };
       }
 
-      const existingUsers = await tx
-        .select({ id: userTable.id })
-        .from(userTable)
-        .where(inArray(userTable.id, panelUserIds));
+      const [existingUsers, targetChallenges, otherPanels] = await Promise.all([
+        tx
+          .select({ id: userTable.id })
+          .from(userTable)
+          .where(inArray(userTable.id, panelUserIds)),
+        challengeIds.length > 0
+          ? tx
+              .select({
+                id: challengeTable.id,
+                name: challengeTable.name,
+                isSponsor: challengeTable.isSponsor,
+              })
+              .from(challengeTable)
+              .where(inArray(challengeTable.id, challengeIds))
+          : Promise.resolve([]),
+        tx
+          .select()
+          .from(judgeInfoTable)
+          .where(
+            and(
+              eq(judgeInfoTable.isPanel, true),
+              eq(judgeInfoTable.isDemo, existingPanel.isDemo),
+              ne(judgeInfoTable.id, panelId),
+            ),
+          ),
+      ]);
+
       if (existingUsers.length !== panelUserIds.length) {
         return { error: "One or more selected panel members do not exist" };
       }
 
+      if (targetChallenges.length !== challengeIds.length) {
+        return { error: "One or more selected challenges do not exist" };
+      }
+      const sponsorChallenge = targetChallenges.find((c) => c.isSponsor);
+      if (sponsorChallenge) {
+        return {
+          error: `Sponsor challenge "${sponsorChallenge.name}" cannot be assigned to a finals panel`,
+        };
+      }
+
+      const challengeNameById = new Map(
+        targetChallenges.map((c) => [c.id, c.name]),
+      );
+
+      for (const other of otherPanels) {
+        const otherTracks = new Set(getPanelTracks(other));
+        for (const track of tracks) {
+          if (otherTracks.has(track)) {
+            return {
+              error: `${track === "GENERAL" ? "General Track" : "Theme Track"} is already assigned to another panel`,
+            };
+          }
+        }
+        const otherChallengeIds = new Set(getPanelChallengeIds(other));
+        for (const challengeId of challengeIds) {
+          if (otherChallengeIds.has(challengeId)) {
+            const name = challengeNameById.get(challengeId) ?? "This challenge";
+            return {
+              error: `"${name}" is already assigned to another panel`,
+            };
+          }
+        }
+      }
+
+      const memberIdSet = new Set(panelUserIds);
+      const prunedReadyUserIds = existingPanel.panelReadyUserIds.filter((id) =>
+        memberIdSet.has(id),
+      );
+      const legacy = buildLegacyPanelFields(tracks, challengeIds);
+
       const [updated] = await tx
         .update(judgeInfoTable)
-        .set({ panelUserIds })
+        .set({
+          panelUserIds,
+          panelTracks: tracks,
+          panelChallengeIds: challengeIds,
+          panelReadyUserIds: prunedReadyUserIds,
+          panelType: legacy.panelType,
+          track: legacy.track,
+          panelChallengeId: legacy.panelChallengeId,
+        })
         .where(
           and(eq(judgeInfoTable.id, panelId), eq(judgeInfoTable.isPanel, true)),
         )
         .returning();
 
-      return { panel: updated };
+      return {
+        panel: updated,
+        label: formatPanelLabel(tracks, challengeIds, challengeNameById),
+      };
     });
 
     if ("error" in result && result.error) {
       return { success: false, error: result.error };
     }
     if (!("panel" in result && result.panel)) {
-      return { success: false, error: "Failed to update panel members" };
+      return { success: false, error: "Failed to update panel" };
     }
 
     await logAuditEvent({
       type: await getJudgingAuditLogType(),
-      action: "UPDATE_PANEL_MEMBERS",
+      action: "UPDATE_PANEL",
       actorId: session.session.userId,
       targetType: "panel",
       targetId: result.panel.id,
-      summary: `Updated finals panel members (${panelUserIds.length} member${panelUserIds.length === 1 ? "" : "s"})`,
+      summary: `Updated finals panel (${result.label}) with ${panelUserIds.length} member${panelUserIds.length === 1 ? "" : "s"}`,
+      metadata: { tracks, challengeIds, memberCount: panelUserIds.length },
     });
 
     revalidatePath("/admin/judging");
@@ -412,7 +343,74 @@ export async function updateJudgingPanelMembers(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to update panel members"),
+      error: getErrorMessage(error, "Failed to update panel"),
+    };
+  }
+}
+
+export async function forceAdvanceFinalsPanel(
+  input: FinalsPanelIdInput,
+): Promise<
+  AdminActionResult<{
+    nextProject: JudgingProjectDTO | null;
+    completedAll: boolean;
+    message: string;
+  }>
+> {
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { judging: ["manage"] },
+  );
+
+  try {
+    const parsed = finalsPanelIdInputSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message ?? "Invalid panel ID",
+      };
+    }
+
+    const config = await getOrCreateJudgingConfig();
+    if (config.phase !== "FINALS") {
+      return {
+        success: false,
+        error:
+          "Force moving a panel to the next project is only available during the Finals phase",
+      };
+    }
+
+    const [analysis, allChallenges] = await Promise.all([
+      computeRoomAndChallengeAnalysis(config.phase),
+      db
+        .select({ id: challengeTable.id, name: challengeTable.name })
+        .from(challengeTable),
+    ]);
+    const challengeNameById = new Map(allChallenges.map((c) => [c.id, c.name]));
+
+    const result = await advanceFinalsPanelToNextProject({
+      panelId: parsed.data.panelId,
+      actorId: session.session.userId,
+      config,
+      analysis,
+      challengeNameById,
+      auditAction: "FORCE_ADVANCE_PANEL",
+    });
+
+    if (!result.success) {
+      return result;
+    }
+
+    revalidatePath("/admin/judging");
+    revalidatePath("/judging");
+    return result;
+  } catch (error) {
+    return {
+      success: false,
+      error: getErrorMessage(
+        error,
+        "Failed to advance panel to the next project",
+      ),
     };
   }
 }

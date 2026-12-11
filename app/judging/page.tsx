@@ -5,6 +5,11 @@ import { headers } from "next/headers";
 import { forbidden, redirect, unauthorized } from "next/navigation";
 import { Suspense } from "react";
 import { buildJudgeFinalsPanelStates } from "@/app/actions/judging/finals";
+import {
+  formatPanelLabel,
+  getPanelChallengeIds,
+  getPanelTracks,
+} from "@/app/actions/judging/judging";
 import { JudgingSkeleton } from "@/components/judging/JudgingSkeleton";
 import { JudgingWorkspace } from "@/components/judging/JudgingWorkspace";
 import { Card, CardContent } from "@/components/ui/card";
@@ -31,6 +36,26 @@ import {
   type SponsorCandidateProjectDTO,
   toJudgingProjectDTO,
 } from "@/types/components/judging";
+
+const JUDGE_PROFILE_NOT_CONFIGURED_CARD = (
+  <Card className="w-full">
+    <CardContent>
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <ShieldAlertIcon />
+          </EmptyMedia>
+          <EmptyTitle>Judge Profile Not Configured</EmptyTitle>
+          <EmptyDescription>
+            Your account has judging permissions, but no track or sponsor
+            assignment has been created yet. Please speak with a HackKU
+            organizer.
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    </CardContent>
+  </Card>
+);
 
 async function JudgingPageContent() {
   const session = await auth.api.getSession({
@@ -81,25 +106,7 @@ async function JudgingPageContent() {
   }
 
   if (!judgeInfo) {
-    return (
-      <Card className="w-full">
-        <CardContent>
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <ShieldAlertIcon />
-              </EmptyMedia>
-              <EmptyTitle>Judge Profile Not Configured</EmptyTitle>
-              <EmptyDescription>
-                Your account has judging permissions, but no track or sponsor
-                assignment has been created yet. Please speak with a HackKU
-                organizer.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        </CardContent>
-      </Card>
-    );
+    return JUDGE_PROFILE_NOT_CONFIGURED_CARD;
   }
 
   if (!judgeInfo.isPresent) {
@@ -159,15 +166,10 @@ async function JudgingPageContent() {
           columns: {
             id: true,
             panelType: true,
+            panelChallengeId: true,
+            panelTracks: true,
+            panelChallengeIds: true,
             panelUserIds: true,
-          },
-          with: {
-            panelChallenge: {
-              columns: {
-                id: true,
-                name: true,
-              },
-            },
           },
         })
       : Promise.resolve([]),
@@ -183,6 +185,14 @@ async function JudgingPageContent() {
           where: {
             isDemo: isRehearsal,
             isDisqualified: false,
+          },
+          columns: {
+            id: true,
+            name: true,
+            description: true,
+            location: true,
+            track: true,
+            challengeIds: true,
           },
           orderBy: {
             location: "asc",
@@ -205,32 +215,57 @@ async function JudgingPageContent() {
       : Promise.resolve([]),
   ]);
 
-  const assignedFinalsPanels: JudgeFinalsPanelDTO[] = finalsPanels
-    .filter((panel) => panel.panelUserIds.includes(session.session.userId))
-    .map((panel) => ({
+  const challengeNameById = new Map(
+    hackathonChallenges.map((c) => [c.id, c.name]),
+  );
+  const assignedFinalsPanels: JudgeFinalsPanelDTO[] = [];
+  for (const panel of finalsPanels) {
+    if (!panel.panelUserIds.includes(session.session.userId)) {
+      continue;
+    }
+    assignedFinalsPanels.push({
       id: panel.id,
-      label:
-        panel.panelType === "GENERAL"
-          ? "General Track Finals"
-          : panel.panelType === "THEME"
-            ? "Theme Track Finals"
-            : panel.panelType === "CHALLENGE" && panel.panelChallenge
-              ? `${panel.panelChallenge.name} Finals`
-              : "Finals Panel",
-      isLeader: panel.panelUserIds[0] === session.session.userId,
-    }));
+      label: formatPanelLabel(
+        getPanelTracks(panel),
+        getPanelChallengeIds(panel),
+        challengeNameById,
+      ),
+    });
+  }
 
   const expectedVisitType = isSponsor ? "SPONSOR" : "TRACK";
 
-  const scopedVisits = visits.filter(
-    (visit) => visit.currentProject.isDemo === isRehearsal,
-  );
-  const completedVisits = scopedVisits.filter(
-    (visit) => visit.status === "COMPLETED" && visit.type === expectedVisitType,
-  );
-  const busyVisit = scopedVisits.find(
-    (visit) => visit.status === "BUSY" && visit.type === expectedVisitType,
-  );
+  let completedCount = 0;
+  let lastCompletedVisit: (typeof visits)[number] | null = null;
+  let busyVisit: (typeof visits)[number] | null = null;
+  const visitedProjectIdSet = new Set<string>();
+  const initialVisitedProjects: PodiumProjectDTO[] = [];
+
+  for (const visit of visits) {
+    if (
+      visit.currentProject.isDemo !== isRehearsal ||
+      visit.type !== expectedVisitType
+    ) {
+      continue;
+    }
+    if (visit.status === "COMPLETED") {
+      completedCount += 1;
+      lastCompletedVisit = visit;
+      const project = visit.currentProject;
+      if (!visitedProjectIdSet.has(project.id)) {
+        visitedProjectIdSet.add(project.id);
+        initialVisitedProjects.push({
+          id: project.id,
+          name: project.name,
+          location: project.location,
+          description: project.description,
+          comment: visit.comment,
+        });
+      }
+    } else if (visit.status === "BUSY" && busyVisit === null) {
+      busyVisit = visit;
+    }
+  }
 
   let initialCurrentProject: JudgingProjectDTO | null = null;
   if (
@@ -243,30 +278,10 @@ async function JudgingPageContent() {
     initialCurrentProject = toJudgingProjectDTO(busyVisit.currentProject);
   }
 
-  const lastCompletedVisit =
-    completedVisits.length > 0
-      ? completedVisits[completedVisits.length - 1]
-      : null;
   const initialPreviousProject: JudgingProjectDTO | null =
     !isSponsor && lastCompletedVisit?.currentProject
       ? toJudgingProjectDTO(lastCompletedVisit.currentProject)
       : null;
-
-  const seenVisitedIds = new Set<string>();
-  const initialVisitedProjects: PodiumProjectDTO[] = [];
-  for (const visit of completedVisits) {
-    const project = visit.currentProject;
-    if (!seenVisitedIds.has(project.id)) {
-      seenVisitedIds.add(project.id);
-      initialVisitedProjects.push({
-        id: project.id,
-        name: project.name,
-        location: project.location,
-        description: project.description,
-        comment: visit.comment,
-      });
-    }
-  }
 
   const userEmail = judgeInfo.user?.email ?? "Judge";
   const judge: JudgeIdentityDTO = {
@@ -284,33 +299,28 @@ async function JudgingPageContent() {
     isPodiumLocked: judgeInfo.isPodiumLocked,
   };
 
-  const challenges: HackathonChallengeDTO[] = hackathonChallenges.map((c) => ({
-    id: c.id,
-    name: c.name,
-    description: c.description,
-  }));
+  const challenges: HackathonChallengeDTO[] = hackathonChallenges;
 
   const initialPodiumIds = judgeInfo.judgePodiums.map(
     (entry) => entry.projectId,
   );
 
-  const visitedProjectIdSet = new Set(
-    completedVisits.map((v) => v.currentProjectId),
-  );
   const sponsorChallengeId = judgeInfo.sponsorAssignmentId;
-  const sponsorCandidates: SponsorCandidateProjectDTO[] =
-    needsSponsorWinnerData && sponsorChallengeId
-      ? sponsorScopedProjects
-          .filter((p) => p.challengeIds?.includes(sponsorChallengeId))
-          .map((p) => ({
-            id: p.id,
-            name: p.name,
-            description: p.description,
-            location: p.location,
-            track: p.track,
-            visitedByJudge: visitedProjectIdSet.has(p.id),
-          }))
-      : [];
+  const sponsorCandidates: SponsorCandidateProjectDTO[] = [];
+  if (needsSponsorWinnerData && sponsorChallengeId) {
+    for (const p of sponsorScopedProjects) {
+      if (p.challengeIds?.includes(sponsorChallengeId)) {
+        sponsorCandidates.push({
+          id: p.id,
+          name: p.name,
+          description: p.description,
+          location: p.location,
+          track: p.track,
+          visitedByJudge: visitedProjectIdSet.has(p.id),
+        });
+      }
+    }
+  }
   const initialSponsorWinnerId = existingSponsorResult[0]?.projectId ?? null;
 
   return (
@@ -321,7 +331,7 @@ async function JudgingPageContent() {
       isPaused={isPaused}
       initialCurrentProject={initialCurrentProject}
       initialPreviousProject={initialPreviousProject}
-      initialCompletedCount={completedVisits.length}
+      initialCompletedCount={completedCount}
       initialVisitedProjects={initialVisitedProjects}
       initialPodiumIds={initialPodiumIds}
       finalsPanels={assignedFinalsPanels}

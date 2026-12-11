@@ -12,7 +12,12 @@ import {
   computeRoomAndChallengeAnalysis,
   type RoomAndChallengeAnalysis,
 } from "@/app/actions/judging/admin/analysis";
-import { getOrCreateJudgingConfig } from "@/app/actions/judging/judging";
+import {
+  formatPanelLabel,
+  getOrCreateJudgingConfig,
+  getPanelChallengeIds,
+  getPanelTracks,
+} from "@/app/actions/judging/judging";
 import {
   auditLog as auditLogTable,
   challenge as challengeTable,
@@ -643,23 +648,37 @@ function buildPanelsAndOptions(
   snapshot: DashboardSnapshot,
   indexes: DashboardIndexes,
 ) {
+  const challengeNameById = new Map(
+    snapshot.challengeRows.map((c) => [c.id, c.name]),
+  );
+
   const panels = snapshot.scopedJudgeRows
     .filter((j) => j.isPanel)
-    .map((panel) => ({
-      id: panel.id,
-      panelType: panel.panelType,
-      track: panel.track,
-      panelChallenge: panel.panelChallenge,
-      isPresent: panel.isPresent,
-      currentlyJudgingProject: panel.currentlyJudgingProject,
-      leaderUserId: panel.panelUserIds[0] ?? null,
-      members: panel.panelUserIds.map((id, index) => ({
+    .map((panel) => {
+      const tracks = getPanelTracks(panel);
+      const challengeIds = getPanelChallengeIds(panel);
+      const readySet = new Set(panel.panelReadyUserIds);
+      const assignedChallenges = challengeIds.map((id) => ({
         id,
-        name: indexes.userById.get(id)?.name ?? "Unknown User",
-        email: indexes.userById.get(id)?.email ?? null,
-        isLeader: index === 0,
-      })),
-    }));
+        name: challengeNameById.get(id) ?? "Challenge",
+      }));
+
+      return {
+        id: panel.id,
+        label: formatPanelLabel(tracks, challengeIds, challengeNameById),
+        tracks,
+        challenges: assignedChallenges,
+        isPresent: panel.isPresent,
+        currentlyJudgingProject: panel.currentlyJudgingProject,
+        readyUserIds: panel.panelReadyUserIds,
+        members: panel.panelUserIds.map((id) => ({
+          id,
+          name: indexes.userById.get(id)?.name ?? "Unknown User",
+          email: indexes.userById.get(id)?.email ?? null,
+          isReady: readySet.has(id),
+        })),
+      };
+    });
 
   const candidateMap = new Map<
     string,

@@ -20,6 +20,17 @@ interface SponsorVisitViewProps {
   onFlagProject(type: ProjectFlagType, reason: string): Promise<void>;
 }
 
+const SPONSOR_VISIT_ALERT = (
+  <Alert>
+    <AlertTitle>Sponsor Challenge Visit</AlertTitle>
+    <AlertDescription>
+      Record any sponsor scores in your team&apos;s own judging system. Tap{" "}
+      <span className="font-semibold text-foreground">Next Project</span> when
+      you are ready to release this table and move on.
+    </AlertDescription>
+  </Alert>
+);
+
 export function SponsorVisitView({
   currentProject,
   suppressOvertimeVibrations = false,
@@ -41,14 +52,7 @@ export function SponsorVisitView({
         suppressOvertimeVibrations={suppressOvertimeVibrations}
       />
 
-      <Alert>
-        <AlertTitle>Sponsor Challenge Visit</AlertTitle>
-        <AlertDescription>
-          Record any sponsor scores in your team&apos;s own judging system. Tap{" "}
-          <span className="font-semibold text-foreground">Next Project</span>{" "}
-          when you are ready to release this table and move on.
-        </AlertDescription>
-      </Alert>
+      {SPONSOR_VISIT_ALERT}
 
       {errorMessage !== null ? (
         <Alert variant="destructive">

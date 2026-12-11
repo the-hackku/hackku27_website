@@ -1,7 +1,14 @@
 "use client";
 
 import { AlertTriangleIcon, ClockIcon, RefreshCwIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  memo,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -43,7 +50,7 @@ function triggerLockAlertVibration() {
   }
 }
 
-export function TableLockGuard({
+function TableLockGuardImpl({
   lockExpiresAt,
   isTrackJudge = false,
   onExtendLock,
@@ -51,21 +58,55 @@ export function TableLockGuard({
   onLockWarningChange,
 }: TableLockGuardProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [isExtending, setIsExtending] = useState(false);
+  const [isExtending, startExtendTransition] = useTransition();
   const vibratedForExpiryRef = useRef<string | null>(null);
 
+  const expiresMs = lockExpiresAt ? new Date(lockExpiresAt).getTime() : null;
+
   useEffect(() => {
-    if (!lockExpiresAt) {
+    if (expiresMs === null) {
       return;
     }
-    setNowMs(Date.now());
-    const id = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [lockExpiresAt]);
 
-  const expiresMs = lockExpiresAt ? new Date(lockExpiresAt).getTime() : null;
+    let timeoutId: number | undefined;
+    let intervalId: number | undefined;
+
+    const startWarningTicker = () => {
+      setNowMs(Date.now());
+      intervalId = window.setInterval(() => {
+        const current = Date.now();
+        setNowMs(current);
+        if (current >= expiresMs && intervalId !== undefined) {
+          window.clearInterval(intervalId);
+          intervalId = undefined;
+        }
+      }, 1000);
+    };
+
+    const current = Date.now();
+    setNowMs(current);
+    const msUntilWarning = expiresMs - judging.lockWarningThreshold - current;
+
+    if (current >= expiresMs) {
+      return;
+    }
+
+    if (msUntilWarning > 0) {
+      timeoutId = window.setTimeout(startWarningTicker, msUntilWarning);
+    } else {
+      startWarningTicker();
+    }
+
+    return () => {
+      if (timeoutId !== undefined) {
+        window.clearTimeout(timeoutId);
+      }
+      if (intervalId !== undefined) {
+        window.clearInterval(intervalId);
+      }
+    };
+  }, [expiresMs]);
+
   const remainingMs = expiresMs !== null ? expiresMs - nowMs : null;
   const isExpired = remainingMs !== null && remainingMs <= 0;
   const isWarning =
@@ -74,9 +115,19 @@ export function TableLockGuard({
     remainingMs <= judging.lockWarningThreshold;
   const isAlertActive = isWarning || isExpired;
 
+  const notifyLockWarningChange = useEffectEvent((active: boolean) => {
+    onLockWarningChange?.(active);
+  });
+
   useEffect(() => {
-    onLockWarningChange?.(isAlertActive);
-  }, [isAlertActive, onLockWarningChange]);
+    notifyLockWarningChange(isAlertActive);
+  }, [isAlertActive]);
+
+  useEffect(() => {
+    return () => {
+      notifyLockWarningChange(false);
+    };
+  }, []);
 
   useEffect(() => {
     if (
@@ -89,26 +140,25 @@ export function TableLockGuard({
     }
   }, [isAlertActive, lockExpiresAt]);
 
-  const handleExtend = async (fromExpiredDialog: boolean) => {
-    setIsExtending(true);
-    try {
-      const result = await onExtendLock();
-      if (result.success) {
-        toast.success("Table lock extended for another 10 minutes.");
-        return;
+  const handleExtend = (fromExpiredDialog: boolean) => {
+    startExtendTransition(async () => {
+      try {
+        const result = await onExtendLock();
+        if (result.success) {
+          toast.success("Table lock extended for another 10 minutes.");
+          return;
+        }
+        toast.error(result.error);
+        if (fromExpiredDialog) {
+          await onLockExtensionFailed();
+        }
+      } catch {
+        toast.error("Failed to extend table lock.");
+        if (fromExpiredDialog) {
+          await onLockExtensionFailed();
+        }
       }
-      toast.error(result.error);
-      if (fromExpiredDialog) {
-        await onLockExtensionFailed();
-      }
-    } catch {
-      toast.error("Failed to extend table lock.");
-      if (fromExpiredDialog) {
-        await onLockExtensionFailed();
-      }
-    } finally {
-      setIsExtending(false);
-    }
+    });
   };
 
   if (!lockExpiresAt) {
@@ -180,3 +230,5 @@ export function TableLockGuard({
     </>
   );
 }
+
+export const TableLockGuard = memo(TableLockGuardImpl);

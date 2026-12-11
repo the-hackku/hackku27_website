@@ -17,6 +17,26 @@ import { auth } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import type { JudgeIdentityDTO } from "@/types/components/judging";
 
+const JUDGE_PROFILE_NOT_CONFIGURED_CARD = (
+  <Card className="w-full">
+    <CardContent>
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <ShieldAlertIcon />
+          </EmptyMedia>
+          <EmptyTitle>Judge Profile Not Configured</EmptyTitle>
+          <EmptyDescription>
+            Your account has judging permissions, but no track or sponsor
+            assignment has been created yet. Please speak with a HackKU
+            organizer.
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    </CardContent>
+  </Card>
+);
+
 async function JudgeCheckInContent() {
   const requestHeaders = await headers();
   const session = await auth.api.getSession({
@@ -70,25 +90,7 @@ async function JudgeCheckInContent() {
       : country !== "US";
 
   if (!judgeInfo) {
-    return (
-      <Card className="w-full">
-        <CardContent>
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <ShieldAlertIcon />
-              </EmptyMedia>
-              <EmptyTitle>Judge Profile Not Configured</EmptyTitle>
-              <EmptyDescription>
-                Your account has judging permissions, but no track or sponsor
-                assignment has been created yet. Please speak with a HackKU
-                organizer.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        </CardContent>
-      </Card>
-    );
+    return JUDGE_PROFILE_NOT_CONFIGURED_CARD;
   }
 
   if (judgeInfo.isPresent) {

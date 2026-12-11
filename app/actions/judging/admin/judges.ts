@@ -4,6 +4,11 @@ import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { getJudgingAuditLogType } from "@/app/actions/judging/admin/adminJudging";
 import {
+  formatPanelLabel,
+  getPanelChallengeIds,
+  getPanelTracks,
+} from "@/app/actions/judging/judging";
+import {
   challenge as challengeTable,
   judgeInfo as judgeInfoTable,
   project as projectTable,
@@ -90,15 +95,10 @@ export async function getJudgeJudgingDetails(input: JudgeInfoIdInput) {
       columns: {
         id: true,
         panelType: true,
+        panelChallengeId: true,
+        panelTracks: true,
+        panelChallengeIds: true,
         panelUserIds: true,
-      },
-      with: {
-        panelChallenge: {
-          columns: {
-            id: true,
-            name: true,
-          },
-        },
       },
     }),
   ]);
@@ -110,15 +110,11 @@ export async function getJudgeJudgingDetails(input: JudgeInfoIdInput) {
         .filter((panel) => panel.panelUserIds.includes(judgeUserId))
         .map((panel) => ({
           id: panel.id,
-          label:
-            panel.panelType === "GENERAL"
-              ? "General Track"
-              : panel.panelType === "THEME"
-                ? "Theme Track"
-                : panel.panelType === "CHALLENGE" && panel.panelChallenge
-                  ? `Challenge: ${panel.panelChallenge.name}`
-                  : "Unassigned Panel",
-          isLeader: panel.panelUserIds[0] === judgeUserId,
+          label: formatPanelLabel(
+            getPanelTracks(panel),
+            getPanelChallengeIds(panel),
+            challengeNameById,
+          ),
         }))
     : [];
 
