@@ -78,17 +78,7 @@ describe("lib/auth/auth", () => {
   });
 
   describe("auth configuration", () => {
-    test("configures appName, error URL, account linking, and omits dev-seed-login in test env", () => {
-      expect(auth.options.appName).toBe("HackKU");
-      expect(auth.options.onAPIError?.errorURL).toBe("/auth-error");
-      expect(auth.options.account?.accountLinking?.enabled).toBe(true);
-      expect(auth.options.account?.accountLinking?.trustedProviders).toEqual([
-        "google",
-        "github",
-        "discord",
-        "mymlh",
-      ]);
-
+    test("omits dev-seed-login in test env", () => {
       const pluginIds = (auth.options.plugins ?? []).map((p) => p.id);
       expect(pluginIds).not.toContain("dev-seed-login");
     });

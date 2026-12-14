@@ -10,6 +10,7 @@
     "fix": "bun run --bun biome check --write .",
     "fix:error": "bun run --bun biome check --write --diagnostic-level=error .",
     "test": "bun test",
+    "test:ci": "bun test --check --env-file .env.example",
     "test:watch": "bun test --watch",
     "test:e2e": "bunx --bun playwright test",
     "test:e2e:report": "bunx playwright show-report",
