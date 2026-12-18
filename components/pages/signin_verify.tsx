@@ -4,10 +4,18 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { authClient } from "@/lib/auth/auth-client";
 
+function getSafeCallbackUrl(raw: string | null): string {
+  if (raw?.startsWith("/") && !raw.startsWith("//")) {
+    return raw;
+  }
+  return "/profile";
+}
+
 export function OTPVerify() {
   const searchParams = useSearchParams();
   const token = searchParams.get("otp");
   const email = searchParams.get("email");
+  const callbackURL = getSafeCallbackUrl(searchParams.get("callbackURL"));
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
@@ -32,7 +40,7 @@ export function OTPVerify() {
         "One-time code expired or invalid, please request a new one.",
       );
     } else {
-      router.push("/profile");
+      router.push(callbackURL);
     }
   }
 

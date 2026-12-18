@@ -6,16 +6,28 @@ import {
   IconLoader,
 } from "@tabler/icons-react";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useId, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
+import { getPublicGroupInfo } from "@/app/actions/groupRegistration/join";
 import { OTPInput } from "@/components/customui/form-inputs/OTPInput";
 import { pageCardStyle } from "@/components/PageCard";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { authClient, useSession } from "@/lib/auth/auth-client";
 import { isSeedEmail } from "@/lib/auth/dev-seed-login-client";
+import {
+  GROUP_COOKIE_MAX_AGE_SECONDS,
+  GROUP_JOIN_CODE_COOKIE,
+} from "@/types/client-constants";
+import {
+  type PublicGroupInfo,
+  SIGN_IN_PROVIDER_LABELS,
+  type SupportedSignInProvider,
+} from "@/types/schemas/groupRegistrationOrg";
 
 const cardStyle = {
   ...pageCardStyle,
@@ -64,11 +76,44 @@ interface OTPForm {
   otp: string;
 }
 
-function getPostSignInPath(role?: string | null) {
+function getSafeCallbackUrl(raw: string | null): string | null {
+  if (raw?.startsWith("/") && !raw.startsWith("//")) {
+    return raw;
+  }
+  return null;
+}
+
+function appendQueryParam(url: string, key: string, value: string): string {
+  const separator = url.includes("?") ? "&" : "?";
+  return `${url}${separator}${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
+}
+
+function getPostSignInPath(
+  role?: string | null,
+  callbackURL?: string | null,
+): string {
+  if (callbackURL) {
+    return callbackURL;
+  }
   return role?.toLowerCase() === "hacker" ? "/register" : "/profile";
 }
 
-const SignInPage = () => {
+function setGroupJoinCodeCookie(joinCode: string | null) {
+  if (!joinCode || typeof document === "undefined") {
+    return;
+  }
+  // biome-ignore lint/suspicious/noDocumentCookie: Custom short-lived cookie for Email OTP / OAuth new-account detection during group sign-in
+  document.cookie = `${GROUP_JOIN_CODE_COOKIE}=${encodeURIComponent(joinCode)}; path=/; max-age=${GROUP_COOKIE_MAX_AGE_SECONDS}; samesite=lax`;
+}
+
+function SignInContent() {
+  const emailInputId = useId();
+  const searchParams = useSearchParams();
+  const joinCode = searchParams.get("joinCode");
+  const safeCallbackURL = getSafeCallbackUrl(searchParams.get("callbackURL"));
+
+  const [groupInfo, setGroupInfo] = useState<PublicGroupInfo | null>(null);
+  const [groupLoading, setGroupLoading] = useState(Boolean(joinCode));
   const [emailSent, setEmailSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resendTimer, setResendTimer] = useState(60);
@@ -83,35 +128,78 @@ const SignInPage = () => {
     watch,
   } = useForm<SignInForm>();
   const {
-    register: registerOTP,
     control: controlOTP,
     handleSubmit: handleSubmitOTP,
-    formState: { errors: errorsOTP },
     watch: watchOTP,
   } = useForm<OTPForm>();
   const emailWatch = watch("email");
-  const {
-    data: session,
-    isPending,
-    error: sessionError,
-    refetch,
-  } = useSession();
+  const { data: session, isPending, refetch } = useSession();
+
+  useEffect(() => {
+    if (!joinCode) {
+      setGroupInfo(null);
+      setGroupLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setGroupLoading(true);
+    getPublicGroupInfo(joinCode)
+      .then((info) => {
+        if (!cancelled) {
+          setGroupInfo(info);
+          setGroupLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setGroupInfo({ exists: false });
+          setGroupLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [joinCode]);
+
+  const requiredProvider: SupportedSignInProvider | undefined =
+    groupInfo?.exists ? groupInfo.requiredSignInProvider : undefined;
+  const isGroupClosed = Boolean(groupInfo?.exists && groupInfo.isClosed);
+  const isGroupFull = Boolean(groupInfo?.exists && groupInfo.isFull);
+  const isGroupBlocked = isGroupClosed || isGroupFull;
+
+  const isProviderAllowed = (provider: SupportedSignInProvider) =>
+    !requiredProvider || requiredProvider === provider;
+
+  const resolvedSocialCallbackURL =
+    safeCallbackURL ??
+    (joinCode
+      ? `/register/group/${encodeURIComponent(joinCode)}`
+      : "/register");
+
+  const resolvedNewUserCallbackURL = joinCode
+    ? appendQueryParam(resolvedSocialCallbackURL, "newAccount", "1")
+    : resolvedSocialCallbackURL;
 
   const handleSocialSignIn = async (
     provider: "google" | "discord" | "github" | "mymlh",
   ) => {
+    if (isGroupBlocked || !isProviderAllowed(provider)) {
+      return;
+    }
     setActiveLoadingButton(provider);
+    setGroupJoinCodeCookie(joinCode);
     await authClient.signIn.social({
       provider,
-      callbackURL: "/register",
+      callbackURL: resolvedSocialCallbackURL,
+      newUserCallbackURL: resolvedNewUserCallbackURL,
     });
   };
 
   useEffect(() => {
     if (session) {
-      router.push(getPostSignInPath(session.session.role));
+      router.push(getPostSignInPath(session.session.role, safeCallbackURL));
     }
-  }, [session, router]);
+  }, [session, router, safeCallbackURL]);
 
   useEffect(() => {
     if (!emailSent) {
@@ -131,12 +219,15 @@ const SignInPage = () => {
 
   const sendMagicLink = async (email: string) => {
     setError(null);
+    setGroupJoinCodeCookie(joinCode);
     try {
-      const { data, error } = await authClient.emailOtp.sendVerificationOtp({
-        email,
-        type: "sign-in",
-      });
-      if (error) {
+      const { error: otpError } = await authClient.emailOtp.sendVerificationOtp(
+        {
+          email,
+          type: "sign-in",
+        },
+      );
+      if (otpError) {
         setError(
           "An error occurred while sending the email. Please try again.",
         );
@@ -169,7 +260,9 @@ const SignInPage = () => {
       } else {
         await refetch();
         const { data: freshSession } = await authClient.getSession();
-        router.push(getPostSignInPath(freshSession?.session.role));
+        router.push(
+          getPostSignInPath(freshSession?.session.role, safeCallbackURL),
+        );
       }
     } catch {
       setError("An unexpected error occurred. Please try again later.");
@@ -180,6 +273,9 @@ const SignInPage = () => {
   };
 
   const onSubmit = async () => {
+    if (isGroupBlocked || !isProviderAllowed("email")) {
+      return;
+    }
     setActiveLoadingButton("email");
     if (process.env.NODE_ENV === "development" && isSeedEmail(emailWatch)) {
       await signInSeedUser(emailWatch);
@@ -190,18 +286,21 @@ const SignInPage = () => {
 
   const handleTokenVerification = async () => {
     setActiveLoadingButton("email");
+    setGroupJoinCodeCookie(joinCode);
     try {
-      const { data, error } = await authClient.signIn.emailOtp({
+      const { error: verifyError } = await authClient.signIn.emailOtp({
         email: emailWatch,
         otp: watchOTP("otp"),
       });
-      if (error) {
+      if (verifyError) {
         setError("Invalid or expired code. Please try again.");
         toast.error("Invalid or expired code. Please try again.");
       } else {
         await refetch();
         const { data: freshSession } = await authClient.getSession();
-        router.push(getPostSignInPath(freshSession?.session.role));
+        router.push(
+          getPostSignInPath(freshSession?.session.role, safeCallbackURL),
+        );
       }
     } catch {
       setError("An unexpected error occurred. Please try again later.");
@@ -226,9 +325,16 @@ const SignInPage = () => {
     setActiveLoadingButton(null);
   };
 
-  if (isPending) {
+  if (isPending || groupLoading) {
     return <div className="text-center mt-8">Loading...</div>;
   }
+
+  const showMyMLH = isProviderAllowed("mymlh");
+  const showGoogle = isProviderAllowed("google");
+  const showDiscord = isProviderAllowed("discord");
+  const showGitHub = isProviderAllowed("github");
+  const showEmail = isProviderAllowed("email");
+  const showAnyOAuth = showMyMLH || showGoogle || showDiscord || showGitHub;
 
   if (emailSent) {
     return (
@@ -247,7 +353,8 @@ const SignInPage = () => {
           <p className="text-center text-gray-600 text-sm p-3 bg-indigo-50 rounded-lg">
             Emails to <b>@ku.edu</b> or other institutional addresses may be
             marked as spam — add <b>signin@auth.hackku.org</b> to your safe
-            senders, or use an OAuth provider below.
+            senders
+            {showAnyOAuth ? ", or use an OAuth provider below." : "."}
           </p>
 
           <form
@@ -275,47 +382,54 @@ const SignInPage = () => {
             </Button>
           </form>
 
-          {/* OAuth buttons repeated */}
-          <div className="flex flex-col gap-3 w-full">
-            <Button
-              onClick={() => handleSocialSignIn("google")}
-              className="w-full flex items-center justify-center gap-2 h-11 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 shadow-sm font-medium cursor-pointer">
-              {activeLoadingButton === "google" ? (
-                <IconLoader className="animate-spin h-5 w-5 text-gray-500" />
-              ) : (
-                <GoogleIcon />
-              )}
-              {activeLoadingButton === "google"
-                ? "Loading..."
-                : "Continue with Google"}
-            </Button>
-            <Button
-              onClick={() => handleSocialSignIn("discord")}
-              className="w-full flex items-center justify-center gap-2 h-11 text-white font-medium border-none cursor-pointer"
-              style={{ backgroundColor: "#5865F2" }}>
-              {activeLoadingButton === "discord" ? (
-                <IconLoader className="animate-spin h-5 w-5" />
-              ) : (
-                <IconBrandDiscordFilled className="h-5 w-5" />
-              )}
-              {activeLoadingButton === "discord"
-                ? "Loading..."
-                : "Continue with Discord"}
-            </Button>
-            <Button
-              onClick={() => handleSocialSignIn("github")}
-              className="w-full flex items-center justify-center gap-2 h-11 text-white font-medium border-none cursor-pointer"
-              style={{ backgroundColor: "#24292E" }}>
-              {activeLoadingButton === "github" ? (
-                <IconLoader className="animate-spin h-5 w-5" />
-              ) : (
-                <IconBrandGithubFilled className="h-5 w-5" />
-              )}
-              {activeLoadingButton === "github"
-                ? "Loading..."
-                : "Continue with GitHub"}
-            </Button>
-          </div>
+          {showAnyOAuth ? (
+            <div className="flex flex-col gap-3 w-full">
+              {showGoogle ? (
+                <Button
+                  onClick={() => handleSocialSignIn("google")}
+                  className="w-full flex items-center justify-center gap-2 h-11 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 shadow-sm font-medium cursor-pointer">
+                  {activeLoadingButton === "google" ? (
+                    <IconLoader className="animate-spin h-5 w-5 text-gray-500" />
+                  ) : (
+                    <GoogleIcon />
+                  )}
+                  {activeLoadingButton === "google"
+                    ? "Loading..."
+                    : "Continue with Google"}
+                </Button>
+              ) : null}
+              {showDiscord ? (
+                <Button
+                  onClick={() => handleSocialSignIn("discord")}
+                  className="w-full flex items-center justify-center gap-2 h-11 text-white font-medium border-none cursor-pointer"
+                  style={{ backgroundColor: "#5865F2" }}>
+                  {activeLoadingButton === "discord" ? (
+                    <IconLoader className="animate-spin h-5 w-5" />
+                  ) : (
+                    <IconBrandDiscordFilled className="h-5 w-5" />
+                  )}
+                  {activeLoadingButton === "discord"
+                    ? "Loading..."
+                    : "Continue with Discord"}
+                </Button>
+              ) : null}
+              {showGitHub ? (
+                <Button
+                  onClick={() => handleSocialSignIn("github")}
+                  className="w-full flex items-center justify-center gap-2 h-11 text-white font-medium border-none cursor-pointer"
+                  style={{ backgroundColor: "#24292E" }}>
+                  {activeLoadingButton === "github" ? (
+                    <IconLoader className="animate-spin h-5 w-5" />
+                  ) : (
+                    <IconBrandGithubFilled className="h-5 w-5" />
+                  )}
+                  {activeLoadingButton === "github"
+                    ? "Loading..."
+                    : "Continue with GitHub"}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="flex justify-center gap-3 w-full">
             <Button
@@ -341,7 +455,9 @@ const SignInPage = () => {
             </Button>
           </div>
 
-          {error && <p className="text-red-500 text-center text-sm">{error}</p>}
+          {error ? (
+            <p className="text-red-500 text-center text-sm">{error}</p>
+          ) : null}
         </div>
       </div>
     );
@@ -350,110 +466,160 @@ const SignInPage = () => {
   return (
     <div className="relative flex flex-col items-center justify-center px-4 -mt-[70px] md:-mt-[40px]">
       <div className="border bg-white page-card" style={cardStyle}>
-        {/* Title */}
         <h2 className="text-center text-xl font-semibold">
           Sign In or Sign Up
         </h2>
 
-        {/* MLH — full width */}
-        <Button
-          onClick={() => handleSocialSignIn("mymlh")}
-          className="w-full flex items-center justify-center gap-3 h-11 bg-white hover:bg-gray-50 text-gray-800 border border-gray-300 shadow-sm cursor-pointer">
-          {activeLoadingButton === "mymlh" ? (
-            <IconLoader className="animate-spin h-5 w-5 text-gray-600" />
-          ) : (
-            <Image
-              src="/images/branding/mlh-logo.svg"
-              alt="MLH"
-              width={36}
-              height={18}
-            />
-          )}
-          <span className="font-medium">
-            {activeLoadingButton === "mymlh"
-              ? "Loading..."
-              : "Continue with MyMLH"}
-          </span>
-        </Button>
+        {groupInfo?.exists ? (
+          <Alert variant={isGroupBlocked ? "destructive" : "default"}>
+            <AlertTitle className="flex items-center gap-2">
+              <span>Group Registration: {groupInfo.name}</span>
+              {requiredProvider ? (
+                <Badge variant="secondary">
+                  {SIGN_IN_PROVIDER_LABELS[requiredProvider]} required
+                </Badge>
+              ) : null}
+            </AlertTitle>
+            <AlertDescription>
+              {isGroupClosed
+                ? "This group registration is closed and no longer accepting new members."
+                : isGroupFull
+                  ? "This group registration has reached its maximum head count and is no longer accepting new members."
+                  : requiredProvider
+                    ? `Sign in with ${SIGN_IN_PROVIDER_LABELS[requiredProvider]} to continue joining ${groupInfo.name}.`
+                    : `Sign in or create an account to continue joining ${groupInfo.name}.`}
+            </AlertDescription>
+          </Alert>
+        ) : null}
 
-        {/* Google + Discord — side by side */}
-        <div className="flex gap-3 w-full">
-          <Button
-            onClick={() => handleSocialSignIn("google")}
-            className="flex-1 flex items-center justify-center gap-2 h-11 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 shadow-sm font-medium cursor-pointer">
-            {activeLoadingButton === "google" ? (
-              <IconLoader className="animate-spin h-5 w-5 text-gray-500" />
-            ) : (
-              <GoogleIcon />
-            )}
-            {activeLoadingButton === "google" ? "..." : "Google"}
-          </Button>
+        {!isGroupBlocked ? (
+          <>
+            {showMyMLH ? (
+              <Button
+                onClick={() => handleSocialSignIn("mymlh")}
+                className="w-full flex items-center justify-center gap-3 h-11 bg-white hover:bg-gray-50 text-gray-800 border border-gray-300 shadow-sm cursor-pointer">
+                {activeLoadingButton === "mymlh" ? (
+                  <IconLoader className="animate-spin h-5 w-5 text-gray-600" />
+                ) : (
+                  <Image
+                    src="/images/branding/mlh-logo.svg"
+                    alt="MLH"
+                    width={36}
+                    height={18}
+                  />
+                )}
+                <span className="font-medium">
+                  {activeLoadingButton === "mymlh"
+                    ? "Loading..."
+                    : "Continue with MyMLH"}
+                </span>
+              </Button>
+            ) : null}
 
-          {/* Discord: brand purple */}
-          <Button
-            onClick={() => handleSocialSignIn("discord")}
-            className="flex-1 flex items-center justify-center gap-2 h-11 text-white font-medium border-none cursor-pointer"
-            style={{ backgroundColor: "#5865F2" }}>
-            {activeLoadingButton === "discord" ? (
-              <IconLoader className="animate-spin h-5 w-5" />
-            ) : (
-              <IconBrandDiscordFilled className="h-5 w-5" />
-            )}
-            {activeLoadingButton === "discord" ? "..." : "Discord"}
-          </Button>
-        </div>
+            {showGoogle || showDiscord ? (
+              <div className="flex gap-3 w-full">
+                {showGoogle ? (
+                  <Button
+                    onClick={() => handleSocialSignIn("google")}
+                    className="flex-1 flex items-center justify-center gap-2 h-11 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 shadow-sm font-medium cursor-pointer">
+                    {activeLoadingButton === "google" ? (
+                      <IconLoader className="animate-spin h-5 w-5 text-gray-500" />
+                    ) : (
+                      <GoogleIcon />
+                    )}
+                    {activeLoadingButton === "google"
+                      ? "..."
+                      : showDiscord
+                        ? "Google"
+                        : "Continue with Google"}
+                  </Button>
+                ) : null}
 
-        {/* GitHub — full width, dark */}
-        <Button
-          onClick={() => handleSocialSignIn("github")}
-          className="w-full flex items-center justify-center gap-2 h-11 text-white font-medium border-none cursor-pointer"
-          style={{ backgroundColor: "#24292E" }}>
-          {activeLoadingButton === "github" ? (
-            <IconLoader className="animate-spin h-5 w-5" />
-          ) : (
-            <IconBrandGithubFilled className="h-5 w-5" />
-          )}
-          {activeLoadingButton === "github"
-            ? "Loading..."
-            : "Continue with GitHub"}
-        </Button>
+                {showDiscord ? (
+                  <Button
+                    onClick={() => handleSocialSignIn("discord")}
+                    className="flex-1 flex items-center justify-center gap-2 h-11 text-white font-medium border-none cursor-pointer"
+                    style={{ backgroundColor: "#5865F2" }}>
+                    {activeLoadingButton === "discord" ? (
+                      <IconLoader className="animate-spin h-5 w-5" />
+                    ) : (
+                      <IconBrandDiscordFilled className="h-5 w-5" />
+                    )}
+                    {activeLoadingButton === "discord"
+                      ? "..."
+                      : showGoogle
+                        ? "Discord"
+                        : "Continue with Discord"}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
 
-        <hr className="w-full border-gray-200" />
+            {showGitHub ? (
+              <Button
+                onClick={() => handleSocialSignIn("github")}
+                className="w-full flex items-center justify-center gap-2 h-11 text-white font-medium border-none cursor-pointer"
+                style={{ backgroundColor: "#24292E" }}>
+                {activeLoadingButton === "github" ? (
+                  <IconLoader className="animate-spin h-5 w-5" />
+                ) : (
+                  <IconBrandGithubFilled className="h-5 w-5" />
+                )}
+                {activeLoadingButton === "github"
+                  ? "Loading..."
+                  : "Continue with GitHub"}
+              </Button>
+            ) : null}
 
-        {/* Email form */}
-        <form
-          onSubmit={handleSubmit(onSubmit)}
-          className="w-full flex flex-col gap-3">
-          <Input
-            id="email"
-            placeholder="Email address"
-            type="email"
-            {...register("email", { required: "Email is required" })}
-            aria-invalid={errors.email ? "true" : "false"}
-            className="w-full h-11"
-          />
-          {errors.email && (
-            <p className="text-red-500 text-xs">{errors.email.message}</p>
-          )}
-          <Button
-            type="submit"
-            disabled={activeLoadingButton !== null || !emailWatch}
-            className="w-full h-11 bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer">
-            {activeLoadingButton === "email" ? (
-              <>
-                <IconLoader className="animate-spin h-5 w-5 mr-2" />
-                Sending...
-              </>
-            ) : (
-              "Sign in with email →"
-            )}
-          </Button>
-        </form>
+            {showAnyOAuth && showEmail ? (
+              <hr className="w-full border-gray-200" />
+            ) : null}
 
-        {error && <p className="text-red-500 text-center text-sm">{error}</p>}
+            {showEmail ? (
+              <form
+                onSubmit={handleSubmit(onSubmit)}
+                className="w-full flex flex-col gap-3">
+                <Input
+                  id={emailInputId}
+                  placeholder="Email address"
+                  type="email"
+                  {...register("email", { required: "Email is required" })}
+                  aria-invalid={errors.email ? "true" : "false"}
+                  className="w-full h-11"
+                />
+                {errors.email ? (
+                  <p className="text-red-500 text-xs">{errors.email.message}</p>
+                ) : null}
+                <Button
+                  type="submit"
+                  disabled={activeLoadingButton !== null || !emailWatch}
+                  className="w-full h-11 bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer">
+                  {activeLoadingButton === "email" ? (
+                    <>
+                      <IconLoader className="animate-spin h-5 w-5 mr-2" />
+                      Sending...
+                    </>
+                  ) : (
+                    "Sign in with email →"
+                  )}
+                </Button>
+              </form>
+            ) : null}
+          </>
+        ) : null}
+
+        {error ? (
+          <p className="text-red-500 text-center text-sm">{error}</p>
+        ) : null}
       </div>
     </div>
   );
-};
+}
 
-export default SignInPage;
+export default function SignInPage() {
+  return (
+    <Suspense fallback={<div className="text-center mt-8">Loading...</div>}>
+      <SignInContent />
+    </Suspense>
+  );
+}

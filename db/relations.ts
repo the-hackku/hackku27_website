@@ -31,6 +31,7 @@ export const relations = defineRelations(schema, (r) => ({
       alias: "organization_id_user_id_via_creatorId",
     }),
     participantInfo: r.one.participantInfo(),
+    registrationInfo: r.one.registrationInfo(),
     passkeys: r.many.passkey(),
     project: r.one.project({
       alias: "project_creatorId_user_id",
@@ -175,6 +176,13 @@ export const relations = defineRelations(schema, (r) => ({
   participantInfo: {
     user: r.one.user({
       from: r.participantInfo.userId,
+      to: r.user.id,
+      optional: false,
+    }),
+  },
+  registrationInfo: {
+    user: r.one.user({
+      from: r.registrationInfo.userId,
       to: r.user.id,
       optional: false,
     }),

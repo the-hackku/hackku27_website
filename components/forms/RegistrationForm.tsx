@@ -5,12 +5,13 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { registerUser } from "@/app/actions/register";
 import { GenericForm } from "@/components/forms/GenericForm";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { event } from "@/constants";
 import type { FormConfig } from "@/types/form";
 import {
+  type ParticipantRegistrationData,
   participantRegistrationSchema,
-  type RegistrationData,
 } from "@/types/schemas/participantForm";
 import {
   predefinedMajors,
@@ -23,12 +24,16 @@ const LOCAL_STORAGE_KEY = "hackku_registration_form";
 
 export function RegistrationForm({
   prefillData,
+  lockedFields,
+  groupName,
 }: {
-  prefillData: RegistrationData | null | undefined;
+  prefillData: ParticipantRegistrationData | null | undefined;
+  lockedFields?: Partial<ParticipantRegistrationData>;
+  groupName?: string;
 }) {
   const router = useRouter();
 
-  const formConfig: FormConfig<RegistrationData> = {
+  const formConfig: FormConfig<ParticipantRegistrationData> = {
     // --- Personal Information ---
     firstName: {
       type: "text",
@@ -316,7 +321,7 @@ export function RegistrationForm({
     },
   };
 
-  const onSubmit = (data: RegistrationData) => {
+  const onSubmit = (data: ParticipantRegistrationData) => {
     toast.promise(
       (async () => {
         let uploadedResumeUrl: string | undefined;
@@ -408,6 +413,15 @@ export function RegistrationForm({
         <p className="py-2 text-sm">
           We are excited to create with you in April! ❤️😁
         </p>
+        {groupName ? (
+          <Alert className="my-2">
+            <AlertTitle>Group Registration: {groupName}</AlertTitle>
+            <AlertDescription>
+              You are registering as part of {groupName}. Any fields prefilled
+              by your group leader are locked and cannot be edited.
+            </AlertDescription>
+          </Alert>
+        ) : null}
         <hr />
       </CardHeader>
 
@@ -417,6 +431,7 @@ export function RegistrationForm({
           config={formConfig}
           onSubmit={onSubmit}
           defaultValues={prefillData ?? undefined}
+          lockedFields={lockedFields}
           localStorageKey={LOCAL_STORAGE_KEY}
           submitLabel="Register!"
         />

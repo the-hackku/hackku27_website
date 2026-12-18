@@ -22,6 +22,7 @@ interface FormSelectFieldProps<T> {
   label: string | React.ReactNode;
   options: Option<T>[];
   required?: boolean;
+  disabled?: boolean;
   onChange?(value: T): void;
 }
 
@@ -30,6 +31,7 @@ export function FormSelectField<T extends string>({
   label,
   options,
   required = false,
+  disabled = false,
   onChange,
 }: FormSelectFieldProps<T>) {
   const { control } = useFormContext();
@@ -46,6 +48,7 @@ export function FormSelectField<T extends string>({
           </FormLabel>
           <FormControl>
             <Select
+              disabled={disabled}
               onValueChange={(value) => {
                 field.onChange(value);
                 if (onChange) {

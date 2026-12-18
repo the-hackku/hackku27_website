@@ -24,6 +24,7 @@ export interface ComboboxSelectProps {
   options: { label: string; value: string | number }[];
   placeholder?: string;
   required?: boolean;
+  disabled?: boolean;
   multiselect?: boolean;
 }
 
@@ -33,6 +34,7 @@ export function ComboboxSelect({
   options,
   placeholder = "Select...",
   required,
+  disabled = false,
   multiselect = false,
 }: ComboboxSelectProps) {
   const { control } = useFormContext();
@@ -74,6 +76,7 @@ export function ComboboxSelect({
             <Combobox
               items={normalizedOptions}
               value={safeValue}
+              disabled={disabled}
               onValueChange={(val) => {
                 const newValue = val ?? (multiselect ? [] : "");
                 field.onChange(newValue);
@@ -91,6 +94,7 @@ export function ComboboxSelect({
                         ))}
                         <ComboboxChipsInput
                           id={inputId}
+                          disabled={disabled}
                           placeholder={values.length > 0 ? "" : placeholder}
                           onBlur={field.onBlur}
                         />
@@ -103,6 +107,7 @@ export function ComboboxSelect({
                 <div ref={anchor}>
                   <ComboboxInput
                     id={inputId}
+                    disabled={disabled}
                     placeholder={placeholder}
                     onBlur={field.onBlur}
                     className="bg-white"

@@ -106,15 +106,15 @@ const MAJORS = [
   "Mathematics",
 ];
 
-const LEVELS_OF_STUDY = [
-  "Freshman",
-  "Sophomore",
-  "Junior",
-  "Senior",
-  "Graduate Student",
-];
+const LEVELS_OF_STUDY = ["Undergraduate", "Graduate", "Other"] as const;
 
-const TSHIRT_SIZES = ["XS", "S", "M", "L", "XL", "2XL"];
+const TSHIRT_SIZES = schema.tShirtSize.enumValues;
+
+const REGISTERABLE_ROLES = new Set<schema.RegistrationRole>([
+  "hacker",
+  "judge",
+  "mentor",
+]);
 
 const SEED_CHALLENGES = [
   {
@@ -295,9 +295,22 @@ async function main() {
   const userRows: schema.UserInsert[] = [];
   const hackerIds: string[] = [];
   const judgeIds: string[] = [];
+  const registeredUsers: Array<{
+    id: string;
+    firstName: string;
+    lastName: string;
+    role: schema.RegistrationRole;
+    index: number;
+  }> = [];
 
   let userIndex = 0;
   for (const { role, count } of ROLE_COUNTS) {
+    const registeredCount = REGISTERABLE_ROLES.has(
+      role as schema.RegistrationRole,
+    )
+      ? Math.floor(count / 2)
+      : 0;
+
     for (let i = 0; i < count; i++) {
       const id = createId();
       const firstName = FIRST_NAMES[userIndex % FIRST_NAMES.length] ?? "Alex";
@@ -306,6 +319,7 @@ async function main() {
           Math.floor(userIndex / FIRST_NAMES.length) % LAST_NAMES.length
         ] ?? "Smith";
       const email = `${role}.${i + 1}@seed.hackku.org`;
+      const isRegistered = i < registeredCount;
 
       userRows.push({
         id,
@@ -313,9 +327,19 @@ async function main() {
         email,
         emailVerified: true,
         role,
-        isRegistered: role === "hacker",
+        isRegistered,
         twoFactorEnabled: role === "admin",
       });
+
+      if (isRegistered) {
+        registeredUsers.push({
+          id,
+          firstName,
+          lastName,
+          role: role as schema.RegistrationRole,
+          index: i,
+        });
+      }
 
       if (role === "hacker") {
         hackerIds.push(id);
@@ -332,40 +356,65 @@ async function main() {
   await db.transaction(async (tx) => {
     await tx.insert(schema.user).values(userRows).onConflictDoNothing();
 
-    // Seed participant info for hackers
-    const participantRows: schema.ParticipantInfoInsert[] = hackerIds.map(
-      (userId, index) => ({
-        userId,
-        firstName: FIRST_NAMES[index % FIRST_NAMES.length] ?? "Alex",
-        lastName:
-          LAST_NAMES[
-            Math.floor(index / FIRST_NAMES.length) % LAST_NAMES.length
-          ] ?? "Smith",
-        phoneNumber: `+1785555${String(1000 + index).slice(-4)}`,
-        age: 18 + (index % 8),
-        genderIdentity: "Prefer not to say",
-        race: "Prefer not to say",
-        hispanicOrLatino: "Prefer not to say",
-        countryOfResidence: "United States",
-        currentSchool:
-          SCHOOLS[index % SCHOOLS.length] ?? "University of Kansas",
-        levelOfStudy:
-          LEVELS_OF_STUDY[index % LEVELS_OF_STUDY.length] ?? "Junior",
-        major: MAJORS[index % MAJORS.length] ?? "Computer Science",
-        previousHackathons: index % 5,
-        tShirtSize: TSHIRT_SIZES[index % TSHIRT_SIZES.length] ?? "M",
-        dietaryRestrictions: "None",
-        isHighSchoolStudent: false,
-        agreeHackKUCode: true,
-        agreeMLHCode: true,
-        shareWithMLH: true,
-      }),
-    );
+    // Seed registration info for registered hackers, judges, and mentors
+    const registrationRows: schema.RegistrationInfoInsert[] =
+      registeredUsers.map(
+        ({
+          id: userId,
+          firstName,
+          lastName,
+          role,
+          index,
+        }): schema.RegistrationInfoInsert => {
+          const shared = {
+            userId,
+            role,
+            firstName,
+            lastName,
+            tShirtSize: TSHIRT_SIZES[index % TSHIRT_SIZES.length] ?? "M",
+            dietaryRestrictions: "None",
+            agreeHackKUCode: true,
+            agreeMLHCode: true,
+            photoWaiver: true,
+          };
 
-    await tx
-      .insert(schema.participantInfo)
-      .values(participantRows)
-      .onConflictDoNothing();
+          if (role === "hacker") {
+            return {
+              ...shared,
+              roleInfo: {
+                phoneNumber: `+1785555${String(1000 + index).slice(-4)}`,
+                age: 18 + (index % 8),
+                genderIdentity: "Prefer not to Answer",
+                race: ["Prefer not to answer"],
+                hispanicOrLatino: "Prefer not to answer",
+                countryOfResidence: "United States",
+                currentSchool:
+                  SCHOOLS[index % SCHOOLS.length] ?? "University of Kansas",
+                levelOfStudy:
+                  LEVELS_OF_STUDY[index % LEVELS_OF_STUDY.length] ??
+                  "Undergraduate",
+                major: [MAJORS[index % MAJORS.length] ?? "Computer Science"],
+                previousHackathons: index % 5,
+                shareWithMLH: true,
+                receiveEmails: false,
+                shareEmailWithSponsors: false,
+              },
+            };
+          }
+
+          return {
+            ...shared,
+            roleInfo: {},
+          };
+        },
+      );
+
+    if (registrationRows.length > 0) {
+      await tx
+        .insert(schema.registrationInfo)
+        .values(registrationRows)
+        .onConflictDoNothing();
+    }
 
     // Seed events
     const eventRows = SEED_EVENTS.map((evt) => {

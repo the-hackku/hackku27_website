@@ -10,7 +10,7 @@ import {
 import { createAuthClient } from "better-auth/react";
 import type { auth } from "@/lib/auth/auth";
 import { devSeedLoginClient } from "@/lib/auth/dev-seed-login-client";
-import { ac, roles } from "@/lib/auth/permissions";
+import { ac, orgAc, orgRoles, roles } from "@/lib/auth/permissions";
 
 export const authClient = createAuthClient({
   plugins: [
@@ -23,6 +23,7 @@ export const authClient = createAuthClient({
       ac,
       roles: {
         hacker: roles.hacker,
+        visitor: roles.visitor,
         mentor: roles.mentor,
         judge: roles.judge,
         bronze_sponsor: roles.bronze_sponsor,
@@ -33,7 +34,10 @@ export const authClient = createAuthClient({
         admin: roles.admin,
       },
     }),
-    organizationClient(),
+    organizationClient({
+      ac: orgAc,
+      roles: orgRoles,
+    }),
     ...(process.env.NODE_ENV === "development" ? [devSeedLoginClient()] : []),
   ],
 });

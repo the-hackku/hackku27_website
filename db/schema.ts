@@ -13,6 +13,8 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import type { OrganizationMetadata } from "@/types/schemas/groupRegistrationOrg";
+import type { RegistrationRoleInfo } from "@/types/schemas/participantForm";
 
 // ==========================================
 // Enums
@@ -118,6 +120,24 @@ export const projectFlagType = pgEnum("ProjectFlagType", [
 ]);
 export type ProjectFlagType = (typeof projectFlagType.enumValues)[number];
 
+export const registrationRole = pgEnum("RegistrationRole", [
+  "hacker",
+  "mentor",
+  "judge",
+  "visitor",
+]);
+export type RegistrationRole = (typeof registrationRole.enumValues)[number];
+
+export const tShirtSize = pgEnum("TShirtSize", [
+  "S",
+  "M",
+  "L",
+  "XL",
+  "XXL",
+  "XXXL",
+]);
+export type TShirtSize = (typeof tShirtSize.enumValues)[number];
+
 // ==========================================
 // Better Auth Core Tables
 // ==========================================
@@ -136,7 +156,7 @@ export const user = pgTable("user", {
     .$onUpdate(() => /* @__PURE__ */ new Date())
     .notNull(),
   twoFactorEnabled: boolean("two_factor_enabled").default(false),
-  role: text("role").default("HACKER").notNull(),
+  role: text("role").default("hacker").notNull(),
   banned: boolean("banned").default(false),
   banReason: text("ban_reason"),
   banExpires: timestamp("ban_expires"),
@@ -442,6 +462,49 @@ export const participantInfo = pgTable(
 export type ParticipantInfoSelect = typeof participantInfo.$inferSelect;
 export type ParticipantInfoInsert = typeof participantInfo.$inferInsert;
 
+export const registrationInfo = pgTable(
+  "registrationInfo",
+  {
+    id: text()
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text().notNull(),
+    role: registrationRole().notNull(),
+    firstName: text().notNull(),
+    lastName: text().notNull(),
+    resumeUrl: text(),
+    tShirtSize: tShirtSize(),
+    dietaryRestrictions: text(),
+    specialAccommodations: text(),
+    agreeHackKUCode: boolean().notNull(),
+    agreeMLHCode: boolean().notNull(),
+    photoWaiver: boolean().notNull(),
+    roleInfo: jsonb().$type<RegistrationRoleInfo>().notNull(),
+    createdAt: timestamp({ precision: 3 })
+      .default(sql`CURRENT_TIMESTAMP`)
+      .notNull(),
+    updatedAt: timestamp({ precision: 3 })
+      .default(sql`CURRENT_TIMESTAMP`)
+      .$onUpdate(() => /* @__PURE__ */ new Date())
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.userId],
+      foreignColumns: [user.id],
+      name: "RegistrationInfo_userId_fkey",
+    })
+      .onUpdate("cascade")
+      .onDelete("cascade"),
+    uniqueIndex("RegistrationInfo_userId_key").using(
+      "btree",
+      table.userId.asc().nullsLast(),
+    ),
+  ],
+);
+export type RegistrationInfoSelect = typeof registrationInfo.$inferSelect;
+export type RegistrationInfoInsert = typeof registrationInfo.$inferInsert;
+
 // ==========================================
 // Better Auth Organization Tables
 // ==========================================
@@ -453,7 +516,7 @@ export const organization = pgTable(
     name: text("name").notNull(),
     slug: text("slug").notNull().unique(),
     logo: text("logo"),
-    metadata: text("metadata"),
+    metadata: jsonb("metadata").$type<OrganizationMetadata | null>(),
     createdAt: timestamp("created_at", { precision: 3 }).notNull(),
     updatedAt: timestamp("updated_at", { precision: 3 })
       .default(sql`CURRENT_TIMESTAMP`)
@@ -463,7 +526,17 @@ export const organization = pgTable(
       onDelete: "cascade",
     }),
   },
-  (table) => [uniqueIndex("organization_creatorId_key").on(table.creatorId)],
+  (table) => [
+    index("organization_creatorId_idx").on(table.creatorId),
+    uniqueIndex("organization_non_group_creatorId_key")
+      .on(table.creatorId)
+      .where(
+        sql`(${table.metadata}->>'type') IS DISTINCT FROM 'group_registration'`,
+      ),
+    index("organization_metadata_type_idx").on(
+      sql`(${table.metadata}->>'type')`,
+    ),
+  ],
 );
 export type OrganizationSelect = typeof organization.$inferSelect;
 export type OrganizationInsert = typeof organization.$inferInsert;
@@ -488,6 +561,10 @@ export const member = pgTable(
   (table) => [
     index("member_organizationId_idx").on(table.organizationId),
     index("member_userId_idx").on(table.userId),
+    uniqueIndex("member_organizationId_userId_key").on(
+      table.organizationId,
+      table.userId,
+    ),
   ],
 );
 export type MemberSelect = typeof member.$inferSelect;

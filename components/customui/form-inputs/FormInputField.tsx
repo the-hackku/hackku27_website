@@ -15,6 +15,7 @@ interface FormInputFieldProps {
   label: string | React.ReactNode;
   placeholder?: string;
   required?: boolean;
+  disabled?: boolean;
   type?: string;
   autocomplete?: string;
   inputRef?: React.Ref<HTMLInputElement>;
@@ -26,6 +27,7 @@ export function FormInputField({
   label,
   placeholder,
   required = false,
+  disabled = false,
   type = "text",
   inputRef,
   formatValue,
@@ -47,6 +49,7 @@ export function FormInputField({
               ref={inputRef}
               type={type}
               placeholder={placeholder}
+              disabled={disabled}
               value={formatValue ? formatValue(field.value) : field.value || ""}
               onChange={(e) => field.onChange(e.target.value)}
               className="w-full text-base bg-white"

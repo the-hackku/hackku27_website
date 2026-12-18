@@ -1,10 +1,12 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { getUserActiveStudentGroup } from "@/app/actions/groupRegistration/helpers";
 import { RegistrationForm } from "@/components/forms/RegistrationForm";
+import { VisitorForm } from "@/components/forms/VisitorForm";
 import { event } from "@/constants";
 import { auth } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
-import type { RegistrationData } from "@/types/schemas/participantForm";
+import type { ParticipantRegistrationData } from "@/types/schemas/participantForm";
 
 export async function Register() {
   const session = await auth.api.getSession({
@@ -15,11 +17,18 @@ export async function Register() {
     redirect("/signin");
   }
 
-  const user = await db.query.user.findFirst({
-    where: { id: session.session.userId },
-  });
+  const [user, activeGroup] = await Promise.all([
+    db.query.user.findFirst({
+      where: { id: session.session.userId },
+    }),
+    getUserActiveStudentGroup(session.session.userId),
+  ]);
 
-  if (user && user.role.toLowerCase() !== "hacker") {
+  if (
+    user &&
+    user.role.toLowerCase() !== "hacker" &&
+    user.role.toLowerCase() !== "visitor"
+  ) {
     redirect("/profile");
   }
 
@@ -29,18 +38,42 @@ export async function Register() {
     redirect("/");
   }
 
-  const prefillData = user?.prefillData as RegistrationData | null | undefined;
+  const prefillData = user?.prefillData as
+    | ParticipantRegistrationData
+    | null
+    | undefined;
+
+  if (new Date() > new Date(event.endDate)) {
+    return (
+      <div className="flex flex-col items-center justify-center h-screen">
+        <p>Registration is closed</p>
+        <p>HackKU27 has ended. Thank you for participating!</p>
+      </div>
+    );
+  }
+
+  if (activeGroup?.metadata.registrationType === "visiting") {
+    return (
+      <VisitorForm
+        prefillData={{
+          firstName: prefillData?.firstName,
+          lastName: prefillData?.lastName,
+        }}
+        groupName={activeGroup.name}
+      />
+    );
+  }
 
   return (
-    <>
-      {new Date() > new Date(event.endDate) ? (
-        <div className="flex flex-col items-center justify-center h-screen">
-          <p>Registration is closed</p>
-          <p>HackKU27 has ended. Thank you for participating!</p>
-        </div>
-      ) : (
-        <RegistrationForm prefillData={prefillData} />
-      )}
-    </>
+    <RegistrationForm
+      prefillData={prefillData}
+      lockedFields={
+        activeGroup?.metadata.registrationType === "participating"
+          ? (activeGroup.metadata
+              .prefilledQuestions as Partial<ParticipantRegistrationData>)
+          : undefined
+      }
+      groupName={activeGroup?.name}
+    />
   );
 }

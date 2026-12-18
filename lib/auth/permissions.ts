@@ -1,5 +1,13 @@
 import { createAccessControl } from "better-auth/plugins/access";
 import { adminAc, defaultStatements } from "better-auth/plugins/admin/access";
+import {
+  defaultStatements as orgDefaultStatements,
+  ownerAc as orgOwnerAc,
+} from "better-auth/plugins/organization/access";
+
+const orgStatement = {
+  ...orgDefaultStatements,
+} as const;
 
 export const statement = {
   ...defaultStatements,
@@ -18,7 +26,7 @@ export const statement = {
   organizer_tasks: ["create", "view", "manage"],
   judging: ["participate", "manage", "view"],
   user_data: ["view_resumes", "view", "manage"],
-  mass_registrations: ["create", "view", "manage"],
+  group_registrations: ["create", "view", "manage"],
 } as const;
 
 export const ac = createAccessControl(statement);
@@ -30,6 +38,12 @@ export const roles = {
     travel_reimbursements: ["request"],
     projects: ["create"],
     teams: ["create"],
+    quests: ["view", "complete"],
+  }),
+  visitor: ac.newRole({
+    mentor_tickets: ["create"],
+    organizer_tickets: ["create"],
+    travel_reimbursements: ["request"],
     quests: ["view", "complete"],
   }),
   mentor: ac.newRole({
@@ -60,7 +74,7 @@ export const roles = {
     checkins: ["perform", "view"],
     organizer_tasks: ["view"],
     judging: ["view"],
-    mass_registrations: ["view"],
+    group_registrations: ["view"],
   }),
   writer: ac.newRole({
     mentor_tickets: ["view"],
@@ -71,7 +85,7 @@ export const roles = {
     checkins: ["perform", "view"],
     organizer_tasks: ["view"],
     judging: ["view"],
-    mass_registrations: ["view"],
+    group_registrations: ["view"],
     blog_posts: ["create", "manage"],
   }),
   admin: ac.newRole({
@@ -88,6 +102,33 @@ export const roles = {
     organizer_tasks: ["create", "view", "manage"],
     judging: ["participate", "manage", "view"],
     user_data: ["view_resumes", "view", "manage"],
-    mass_registrations: ["create", "view", "manage"],
+    group_registrations: ["create", "view", "manage"],
   }),
 };
+
+export const orgAc = createAccessControl(orgStatement);
+
+export const orgRoles = {
+  org_owner: orgAc.newRole({
+    ...orgOwnerAc.statements,
+  }),
+  org_manager: orgAc.newRole({
+    organization: ["update"],
+    member: ["delete"],
+  }),
+  org_member: orgAc.newRole({}),
+};
+
+export type OrgRole = keyof typeof orgRoles;
+
+export function isOrgManagerRole(role: string | null | undefined): boolean {
+  if (!role) {
+    return false;
+  }
+  const roleParts = role.split(",").map((part) => part.trim());
+  return (
+    roleParts.includes("org_manager") ||
+    roleParts.includes("org_owner") ||
+    roleParts.includes("owner")
+  );
+}

@@ -1,5 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useEffect, useState } from "react";
+import { Lock } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import {
   type DefaultValues,
   type FieldValues,
@@ -12,6 +13,7 @@ import { FormCheckboxField } from "@/components/customui/form-inputs/FormCheckbo
 import { ComboboxSelect } from "@/components/customui/form-inputs/FormCombobox";
 import { FormInputField } from "@/components/customui/form-inputs/FormInputField";
 import { FormSelectField } from "@/components/customui/form-inputs/FormSelectField";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import type { FieldConfig, FormConfig } from "@/types/form";
@@ -23,6 +25,7 @@ interface GenericFormProps<TValues extends FieldValues> {
   config: FormConfig<TValues>;
   onSubmit: SubmitHandler<TValues>;
   defaultValues?: DefaultValues<TValues>;
+  lockedFields?: Partial<TValues>;
   localStorageKey?: string;
   submitLabel?: string;
 }
@@ -32,15 +35,36 @@ export function GenericForm<TValues extends FieldValues>({
   config,
   onSubmit,
   defaultValues,
+  lockedFields,
   localStorageKey,
   submitLabel = "Submit",
 }: GenericFormProps<TValues>) {
   const [progress, setProgress] = useState(0);
 
+  const lockedKeySet = useMemo(() => {
+    if (!lockedFields) {
+      return new Set<string>();
+    }
+    return new Set(
+      Object.entries(lockedFields)
+        .filter(([, value]) => value !== undefined)
+        .map(([key]) => key),
+    );
+  }, [lockedFields]);
+
+  const mergedInitialDefaults = useMemo(
+    () =>
+      ({
+        ...(defaultValues ?? {}),
+        ...(lockedFields ?? {}),
+      }) as DefaultValues<TValues>,
+    [defaultValues, lockedFields],
+  );
+
   const form = useForm<TValues>({
     resolver: zodResolver(schema as never) as never,
     mode: "onChange",
-    defaultValues: (defaultValues ?? {}) as DefaultValues<TValues>,
+    defaultValues: mergedInitialDefaults,
   });
 
   const {
@@ -59,14 +83,44 @@ export function GenericForm<TValues extends FieldValues>({
     const saved = localStorage.getItem(localStorageKey);
     if (saved) {
       try {
-        const parsed = JSON.parse(saved) as Partial<TValues>;
+        const parsed = JSON.parse(saved) as Record<string, unknown>;
+        let removedLockedKey = false;
+        const sanitizedParsed: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(parsed)) {
+          if (lockedKeySet.has(key)) {
+            removedLockedKey = true;
+            continue;
+          }
+          sanitizedParsed[key] = value;
+        }
+
+        if (removedLockedKey) {
+          localStorage.setItem(
+            localStorageKey,
+            JSON.stringify(sanitizedParsed),
+          );
+        }
+
         const fallbacks = defaultValues ?? ({} as DefaultValues<TValues>);
-        reset({ ...fallbacks, ...parsed } as DefaultValues<TValues>);
+        reset({
+          ...fallbacks,
+          ...(sanitizedParsed as Partial<TValues>),
+          ...(lockedFields ?? {}),
+        } as DefaultValues<TValues>);
       } catch (error) {
         console.error("Failed to parse saved form data:", error);
       }
+    } else if (lockedKeySet.size > 0) {
+      reset(mergedInitialDefaults);
     }
-  }, [localStorageKey, defaultValues, reset]);
+  }, [
+    localStorageKey,
+    defaultValues,
+    lockedFields,
+    lockedKeySet,
+    mergedInitialDefaults,
+    reset,
+  ]);
 
   useEffect(() => {
     if (!localStorageKey) {
@@ -75,13 +129,15 @@ export function GenericForm<TValues extends FieldValues>({
     const subscription = watch((values) => {
       const savableValues = Object.fromEntries(
         Object.entries(values).filter(
-          ([key]) => config[key as keyof TValues]?.type !== "file",
+          ([key]) =>
+            config[key as keyof TValues]?.type !== "file" &&
+            !lockedKeySet.has(key),
         ),
       );
       localStorage.setItem(localStorageKey, JSON.stringify(savableValues));
     });
     return () => subscription.unsubscribe();
-  }, [watch, localStorageKey, config]);
+  }, [watch, localStorageKey, config, lockedKeySet]);
 
   useEffect(() => {
     const totalFields = Object.keys(config).filter((key) => {
@@ -141,11 +197,24 @@ export function GenericForm<TValues extends FieldValues>({
         ? fieldConfig.required(currentValues as Partial<TValues>)
         : fieldConfig.required;
 
+    const isLocked = lockedKeySet.has(key);
+
     const commonProps = {
       name: key,
-      label: fieldConfig.label,
+      label: isLocked ? (
+        <span className="inline-flex items-center gap-1.5">
+          <span>{fieldConfig.label}</span>
+          <Badge variant="secondary" className="gap-1 text-xs font-normal">
+            <Lock className="size-3" />
+            Locked by group
+          </Badge>
+        </span>
+      ) : (
+        fieldConfig.label
+      ),
       placeholder: fieldConfig.placeholder,
       required: isRequired,
+      disabled: isLocked,
     };
 
     // Removed the `key` prop from the individual components here,
@@ -188,9 +257,17 @@ export function GenericForm<TValues extends FieldValues>({
     }
   };
 
+  const handleFormSubmit: SubmitHandler<TValues> = (values) => {
+    const mergedValues =
+      lockedKeySet.size > 0
+        ? ({ ...values, ...(lockedFields ?? {}) } as TValues)
+        : values;
+    return onSubmit(mergedValues);
+  };
+
   return (
     <FormProvider {...form}>
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-8">
+      <form onSubmit={handleSubmit(handleFormSubmit)} className="space-y-8">
         {Object.entries(groupedFields).map(([groupName, fields]) => {
           const hasVisibleFields = fields.some(
             (field) =>

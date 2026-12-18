@@ -13,7 +13,7 @@
     "test:ci": "bun test --check --env-file .env.example",
     "test:watch": "bun test --watch",
     "test:e2e": "bunx --bun playwright test",
-    "test:e2e:report": "bunx playwright show-report",
+    "test:e2e:report": "bunx --bun playwright show-report",
     "db:up": "docker compose up -d",
     "db:down": "docker compose down -v",
     "db:seed": "bun run --env-file .env --bun ./db/seed.ts",

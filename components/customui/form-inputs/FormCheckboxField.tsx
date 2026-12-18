@@ -11,12 +11,14 @@ interface FormCheckboxFieldProps {
   name: string;
   label: React.ReactNode;
   required?: boolean;
+  disabled?: boolean;
 }
 
 export function FormCheckboxField({
   name,
   label,
   required = false,
+  disabled = false,
 }: FormCheckboxFieldProps) {
   const { control } = useFormContext();
 
@@ -30,6 +32,7 @@ export function FormCheckboxField({
             <Checkbox
               checked={Boolean(field.value)}
               onCheckedChange={field.onChange}
+              disabled={disabled}
             />
           </FormControl>
           <FormLabel className="m-0 font-normal">

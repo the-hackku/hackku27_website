@@ -1,6 +1,6 @@
 import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
 import { passkey } from "@better-auth/passkey";
-import { APIError } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { betterAuth } from "better-auth/minimal";
 import {
   admin,
@@ -10,7 +10,7 @@ import {
   organization,
   twoFactor,
 } from "better-auth/plugins";
-import { eq } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { headers } from "next/headers";
 import { forbidden, unauthorized } from "next/navigation";
 import { jsx } from "react/jsx-runtime";
@@ -27,10 +27,28 @@ import {
   verification as verificationTable,
 } from "@/db/schema";
 import { devSeedLogin } from "@/lib/auth/dev-seed-login";
-import { ac, roles } from "@/lib/auth/permissions";
+import {
+  ac,
+  isOrgManagerRole,
+  orgAc,
+  orgRoles,
+  roles,
+} from "@/lib/auth/permissions";
 import { db } from "@/lib/db";
 import { resend } from "@/lib/resend";
+import {
+  GROUP_COOKIE_MAX_AGE_SECONDS,
+  GROUP_JOIN_CODE_COOKIE,
+  GROUP_NEW_USER_COOKIE,
+} from "@/types/client-constants";
 import type { MLHUserProfile } from "@/types/oauth/mymlh";
+import {
+  GROUP_REGISTRATION_METADATA_TYPE,
+  generateGroupJoinCode,
+  groupRegistrationMetadataSchema,
+  isGroupRegistrationMetadata,
+  parseGroupRegistrationMetadata,
+} from "@/types/schemas/groupRegistrationOrg";
 
 type PermissionMap = {
   [Resource in keyof typeof ac.statements]?: (typeof ac.statements)[Resource][number][];
@@ -41,6 +59,101 @@ interface GetAuthorizedSessionOptions {
 }
 
 const PHONE_NUMBER_PREFIX_REGEX = /^\+/;
+
+function parseMetadataInput(raw: unknown): Record<string, unknown> | null {
+  if (!raw) {
+    return null;
+  }
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      return parsed && typeof parsed === "object"
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof raw === "object") {
+    return raw as Record<string, unknown>;
+  }
+  return null;
+}
+
+function userRoleHasGroupPermission(
+  roleName: string | null | undefined,
+  action: "create" | "view" | "manage",
+): boolean {
+  if (!(roleName && roleName in roles)) {
+    return false;
+  }
+  const roleObj = roles[roleName as keyof typeof roles];
+  return roleObj.authorize({ group_registrations: [action] }).success;
+}
+
+async function assertSingleGroupRegistrationMembership(
+  userId: string,
+  targetOrganizationId: string,
+  memberRole: string,
+): Promise<void> {
+  if (isOrgManagerRole(memberRole)) {
+    return;
+  }
+
+  const targetOrg = await db.query.organization.findFirst({
+    where: { id: targetOrganizationId },
+    columns: { id: true, metadata: true },
+  });
+  const parsedGroupMeta = parseGroupRegistrationMetadata(targetOrg?.metadata);
+  if (!(targetOrg && parsedGroupMeta)) {
+    return;
+  }
+
+  if (parsedGroupMeta.headCount !== undefined) {
+    const orgMembers = await db
+      .select({ role: memberTable.role })
+      .from(memberTable)
+      .where(eq(memberTable.organizationId, targetOrganizationId));
+    const currentStudentCount = orgMembers.filter(
+      (row) => !isOrgManagerRole(row.role),
+    ).length;
+    if (currentStudentCount >= parsedGroupMeta.headCount) {
+      throw new APIError("CONFLICT", {
+        message:
+          "This group registration has reached its maximum head count and is no longer accepting new members.",
+      });
+    }
+  }
+
+  const existingGroupMemberships = await db
+    .select({
+      memberId: memberTable.id,
+      memberRole: memberTable.role,
+      organizationId: memberTable.organizationId,
+    })
+    .from(memberTable)
+    .innerJoin(
+      organizationTable,
+      eq(memberTable.organizationId, organizationTable.id),
+    )
+    .where(
+      and(
+        eq(memberTable.userId, userId),
+        ne(memberTable.organizationId, targetOrganizationId),
+        sql`(${organizationTable.metadata}->>'type') = ${GROUP_REGISTRATION_METADATA_TYPE}`,
+      ),
+    );
+
+  const hasExistingStudentGroup = existingGroupMemberships.some(
+    (row) => !isOrgManagerRole(row.memberRole),
+  );
+  if (hasExistingStudentGroup) {
+    throw new APIError("CONFLICT", {
+      message:
+        "You are already a member of another group registration. Contact your current group leader to be removed first.",
+    });
+  }
+}
 
 export const auth = betterAuth({
   appName: "HackKU",
@@ -63,6 +176,15 @@ export const auth = betterAuth({
       invitation: invitationTable,
     },
   }),
+  session: {
+    expiresIn: 60 * 60 * 24 * 7, // 7 days
+    updateAge: 60 * 60 * 24, // 24 hours
+    cookieCache: {
+      enabled: true,
+      maxAge: 5 * 60, // 5 minutes
+      strategy: "jwe",
+    },
+  },
   user: {
     additionalFields: {
       prefillData: {
@@ -81,7 +203,7 @@ export const auth = betterAuth({
         type: "string",
         required: true,
         input: false,
-        defaultValue: "HACKER",
+        defaultValue: "hacker",
       },
     },
   },
@@ -204,7 +326,7 @@ export const auth = betterAuth({
       const typedUser = user as typeof user & {
         isRegistered: boolean;
         twoFactorEnabled: boolean;
-        role: "hacker" | "mentor" | "judge" | "sponsor" | "volunteer" | "admin";
+        role: keyof typeof roles;
       };
       return {
         session: {
@@ -219,6 +341,7 @@ export const auth = betterAuth({
       ac,
       roles: {
         hacker: roles.hacker,
+        visitor: roles.visitor,
         mentor: roles.mentor,
         judge: roles.judge,
         bronze_sponsor: roles.bronze_sponsor,
@@ -231,14 +354,203 @@ export const auth = betterAuth({
       defaultRole: "hacker",
     }),
     organization({
+      ac: orgAc,
+      roles: orgRoles,
+      creatorRole: "org_owner",
       allowUserToCreateOrganization: true,
+      organizationHooks: {
+        // biome-ignore lint/suspicious/useAwait: Better Auth organizationHooks expects a Promise return
+        beforeCreateOrganization: async ({ organization: orgInput, user }) => {
+          const parsedMeta = parseMetadataInput(orgInput.metadata);
+          if (!isGroupRegistrationMetadata(parsedMeta)) {
+            return { data: orgInput };
+          }
+
+          const userRole = (user as { role?: string | null }).role;
+          if (!userRoleHasGroupPermission(userRole, "create")) {
+            throw new APIError("FORBIDDEN", {
+              message:
+                "You do not have permission to create a group registration.",
+            });
+          }
+
+          const validated = groupRegistrationMetadataSchema.safeParse({
+            ...parsedMeta,
+            registrationType: parsedMeta.registrationType ?? "participating",
+            type: GROUP_REGISTRATION_METADATA_TYPE,
+          });
+          if (!validated.success) {
+            throw new APIError("BAD_REQUEST", {
+              message:
+                validated.error.issues[0]?.message ??
+                "Invalid group registration metadata.",
+            });
+          }
+
+          const slug =
+            orgInput.slug && orgInput.slug.trim().length > 0
+              ? orgInput.slug.trim().toLowerCase()
+              : generateGroupJoinCode(orgInput.name ?? "group");
+
+          return {
+            data: {
+              ...orgInput,
+              slug,
+              metadata: validated.data,
+            },
+          };
+        },
+        beforeUpdateOrganization: async ({ organization: orgUpdate, user }) => {
+          if (orgUpdate.metadata === undefined) {
+            return { data: orgUpdate };
+          }
+          const incomingMeta = parseMetadataInput(orgUpdate.metadata);
+          const existingOrg = orgUpdate.id
+            ? await db.query.organization.findFirst({
+                where: { id: orgUpdate.id },
+                columns: { id: true, metadata: true },
+              })
+            : null;
+          const existingIsGroup = isGroupRegistrationMetadata(
+            existingOrg?.metadata,
+          );
+          const incomingIsGroup = isGroupRegistrationMetadata(incomingMeta);
+
+          if (!(existingIsGroup || incomingIsGroup)) {
+            return { data: orgUpdate };
+          }
+
+          if (existingIsGroup !== incomingIsGroup) {
+            const userRole = (user as { role?: string | null }).role;
+            if (!userRoleHasGroupPermission(userRole, "manage")) {
+              throw new APIError("FORBIDDEN", {
+                message:
+                  "Cannot change whether an organization is a group registration.",
+              });
+            }
+          }
+
+          if (incomingIsGroup) {
+            const validated =
+              groupRegistrationMetadataSchema.safeParse(incomingMeta);
+            if (!validated.success) {
+              throw new APIError("BAD_REQUEST", {
+                message:
+                  validated.error.issues[0]?.message ??
+                  "Invalid group registration metadata.",
+              });
+            }
+            return {
+              data: {
+                ...orgUpdate,
+                metadata: validated.data,
+              },
+            };
+          }
+
+          return { data: orgUpdate };
+        },
+        beforeAddMember: async ({ member: memberInput }) => {
+          await assertSingleGroupRegistrationMembership(
+            memberInput.userId,
+            memberInput.organizationId,
+            memberInput.role,
+          );
+          return { data: memberInput };
+        },
+        beforeRemoveMember: async ({
+          member: targetMember,
+          organization: targetOrg,
+          user: actingUser,
+        }) => {
+          if (!isGroupRegistrationMetadata(targetOrg.metadata)) {
+            return;
+          }
+          const actingRole = (actingUser as { role?: string | null }).role;
+          if (userRoleHasGroupPermission(actingRole, "manage")) {
+            return;
+          }
+          const actingMembership = await db.query.member.findFirst({
+            where: {
+              organizationId: targetOrg.id,
+              userId: actingUser.id,
+            },
+            columns: { role: true },
+          });
+          if (
+            !(actingMembership && isOrgManagerRole(actingMembership.role)) ||
+            targetMember.userId === actingUser.id
+          ) {
+            throw new APIError("FORBIDDEN", {
+              message:
+                "Only group managers or administrators can remove members from a group registration.",
+            });
+          }
+        },
+      },
     }),
     ...(process.env.NODE_ENV === "development" ? [devSeedLogin()] : []),
   ],
   onAPIError: {
     errorURL: "/auth-error",
   },
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      if (ctx.path === "/organization/leave") {
+        const body = ctx.body as { organizationId?: string } | undefined;
+        if (body?.organizationId) {
+          const targetOrg = await db.query.organization.findFirst({
+            where: { id: body.organizationId },
+            columns: { id: true, metadata: true },
+          });
+          if (targetOrg && isGroupRegistrationMetadata(targetOrg.metadata)) {
+            throw new APIError("FORBIDDEN", {
+              message:
+                "Members cannot leave a group registration. Contact your group leader to be removed.",
+            });
+          }
+        }
+      }
+    }),
+  },
   databaseHooks: {
+    user: {
+      create: {
+        // biome-ignore lint/suspicious/useAwait: Better Auth databaseHooks expects a Promise return
+        after: async (createdUser, ctx) => {
+          const joinCode = ctx?.getCookie?.(GROUP_JOIN_CODE_COOKIE);
+          if (joinCode && ctx?.setCookie) {
+            ctx.setCookie(
+              GROUP_NEW_USER_COOKIE,
+              `${createdUser.id}:${joinCode}`,
+              {
+                httpOnly: true,
+                sameSite: "lax",
+                path: "/",
+                maxAge: GROUP_COOKIE_MAX_AGE_SECONDS,
+                secure: process.env.NODE_ENV === "production",
+              },
+            );
+          }
+        },
+      },
+    },
+    member: {
+      create: {
+        before: async (memberRecord: {
+          userId: string;
+          organizationId: string;
+          role: string;
+        }) => {
+          await assertSingleGroupRegistrationMembership(
+            memberRecord.userId,
+            memberRecord.organizationId,
+            memberRecord.role,
+          );
+          return { data: memberRecord };
+        },
+      },
+    },
     account: {
       create: {
         before: async (acc, ctx) => {
