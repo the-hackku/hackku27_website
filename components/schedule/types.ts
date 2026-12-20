@@ -1,8 +1,8 @@
-import {EventSelect} from "@/db/schema"
+import type { EventSelect } from "@/db/schema";
 
 export type ScheduleDay = {
-    id: string;
-    date: string | Date;
-}
+  id: string;
+  date: string | Date;
+};
 
-export type ScheduleEvent = EventSelect
+export type ScheduleEvent = EventSelect;
