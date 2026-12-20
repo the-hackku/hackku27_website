@@ -1,30 +1,32 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { registerUser } from "@/app/actions/register";
+import { registerJudge } from "@/app/actions/registerJudge";
 import { GenericForm } from "@/components/forms/GenericForm";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import constants from "@/constants";
 import type { FormConfig } from "@/types/form";
+import {
+  type JudgeRegistrationData,
+  judgeRegistrationSchema,
+} from "@/types/schemas/judge";
 
-const LOCAL_STORAGE_KEY = "hackku_registration_form";
+const LOCAL_STORAGE_KEY = "hackku_judge_registration_form";
 
 export function JudgeForm({
   prefillData,
 }: {
-  prefillData: RegistrationData | null |undefined;
+  prefillData: JudgeRegistrationData | null | undefined;
 }) {
-  const router = useRouter();
-
-  const formConfig: FormConfig<RegistrationData> = {
-     firstName: {
-     type: "text",
-     label: "First Name",
-     placeholder: "First name",
-     required: true,
-     group: "Personal Information",
+  const formConfig: FormConfig<JudgeRegistrationData> = {
+    // --- Personal Information ---
+    firstName: {
+      type: "text",
+      label: "First Name",
+      placeholder: "First name",
+      required: true,
+      group: "Personal Information",
     },
     lastName: {
       type: "text",
@@ -33,6 +35,7 @@ export function JudgeForm({
       required: true,
       group: "Personal Information",
     },
+    // NOTE: unsure if email is retrieved from elsewhere (e.g. the auth session)
     email: {
       type: "email",
       label: "Email",
@@ -40,19 +43,20 @@ export function JudgeForm({
       required: true,
       group: "Personal Information",
     },
-    discord: {
-      type: "select",
-      label: "Have you joined the HackKU Discord? If not, please do so here:  https://discord.gg/fSWMAADzar",
-      options: [
-        { label: "Yes", value: "Yes" },
-        { label: "No", value: "No" },
-      ],
-      required: true,
-      group: "Additional Information",
-    },
     discordUsername: {
       type: "text",
-      label: "Discord Username",
+      label: (
+        <>
+          Discord Username (join the HackKU Discord{" "}
+          <Link
+            href="https://discord.gg/fSWMAADzar"
+            className="underline"
+            target="_blank">
+            here
+          </Link>
+          )
+        </>
+      ),
       placeholder: "Username",
       required: false,
       group: "Personal Information",
@@ -64,6 +68,14 @@ export function JudgeForm({
       required: false,
       group: "Personal Information",
     },
+    resumeUrl: {
+      type: "file",
+      label: "Upload Resume (PDF)",
+      required: false,
+      group: "Personal Information",
+    },
+
+    // --- Additional Information ---
     tShirtSize: {
       type: "select",
       label: "T-Shirt Size",
@@ -78,12 +90,22 @@ export function JudgeForm({
       required: true,
       group: "Additional Information",
     },
-    resumerUrl: {
-      type: "file",
-      label: "Upload Resume (PDF)",
+    dietaryRestrictions: {
+      type: "text",
+      label: "Dietary Restrictions",
+      placeholder: "Enter any dietary restrictions",
       required: false,
-      group: "Personal Information",
+      group: "Additional Information",
     },
+    specialAccommodations: {
+      type: "text",
+      label: "Special Accommodations",
+      placeholder: "Enter any special accommodations",
+      required: false,
+      group: "Additional Information",
+    },
+
+    // --- Agreements ---
     agreeHackKUCode: {
       type: "checkbox",
       label: (
@@ -157,9 +179,8 @@ export function JudgeForm({
     },
   };
 
-const onSubmit = (data: RegistrationData) => {
-  toast.promise(
-    (async () => {
+  const onSubmit = (data: JudgeRegistrationData) => {
+    const register = async () => {
       let uploadedResumeUrl: string | undefined;
 
       // react-hook-form binds file inputs to a FileList
@@ -185,32 +206,35 @@ const onSubmit = (data: RegistrationData) => {
 
         const result = await response.json();
         uploadedResumeUrl = result.downloadUrl;
-      }  
-      {
-        loading: "Submitting registration...",
-        success: (
-          <div>
-            Registration successful!
-            {/* Please join our discord{" "}
-            <a
-              className="text-blue-500 font-bold"
-              href={constants.discordInvite}>
-              here
-            </a>
-            ! */}
-          </div>
-        ),
-        error: "Registration failed. Please try again.",
-      },
-    );
-    window.location.replace("/");
+      }
+
+      // Replace the FileList with the uploaded URL before saving
+      const finalData = {
+        ...data,
+        resumeUrl: uploadedResumeUrl || undefined,
+      };
+
+      await registerJudge(finalData, uploadedResumeUrl);
+      localStorage.removeItem(LOCAL_STORAGE_KEY);
+    };
+
+    const promise = register();
+
+    toast.promise(promise, {
+      loading: "Submitting registration...",
+      success: "Registration successful!",
+      error: "Registration failed. Please try again.",
+    });
+
+    // Full reload so the session/role is picked up fresh. Only runs on success.
+    promise.then(() => window.location.replace("/")).catch(() => {});
   };
 
   return (
     <Card className="max-w-3xl mx-auto mt-2 border-none shadow-none">
       <CardHeader className="bg-white">
         <CardTitle className="text-center text-xl py-4">
-          {constants.hackathonName} Registration
+          {constants.hackathonName} Judge Registration
         </CardTitle>
         <p className="pt-4 text-sm">
           {constants.hackathonName} will be held at {constants.location} from{" "}
@@ -221,26 +245,18 @@ const onSubmit = (data: RegistrationData) => {
           .
         </p>
         <p className="pt-2 text-sm">
-          <b>ALL</b> high schoolers under the age of 18 must have an adult
-          chaperone in attendance with them.
-        </p>
-        <p className="pt-2 text-sm">
-          You must be a student to attend, if you are a working professional and
-          would like to volunteer, please contact us via{" "}
-          <Link href={`mailto:${constants.supportEmail}`} className="underline">
-            {constants.supportEmail}
-          </Link>
-          .
+          Thank you for volunteering your time to judge! Please fill out the
+          form below so we can get you set up.
         </p>
         <p className="py-2 text-sm">
-          We are excited to create with you in April! ❤😁
+          We are excited to create with you in April! ❤️😁
         </p>
         <hr />
       </CardHeader>
 
       <CardContent>
         <GenericForm
-          schema={participantRegistrationSchema as never}
+          schema={judgeRegistrationSchema as never}
           config={formConfig}
           onSubmit={onSubmit}
           defaultValues={prefillData ?? undefined}
