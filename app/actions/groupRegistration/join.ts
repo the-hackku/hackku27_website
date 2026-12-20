@@ -1,7 +1,7 @@
 "use server";
 
 import { createId } from "@paralleldrive/cuid2";
-import { eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import {
@@ -11,6 +11,7 @@ import {
 } from "@/app/actions/groupRegistration/helpers";
 import {
   account as accountTable,
+  invitation as invitationTable,
   member as memberTable,
   registrationInfo as registrationInfoTable,
 } from "@/db/schema";
@@ -18,12 +19,14 @@ import { logAuditEvent } from "@/lib/auditLog";
 import { getAuthorizedSession } from "@/lib/auth/auth";
 import { isOrgManagerRole } from "@/lib/auth/permissions";
 import { db } from "@/lib/db";
+import { TURNSTILE_ACTIONS, verifyTurnstileToken } from "@/lib/turnstile";
 import {
   GROUP_JOIN_CODE_COOKIE,
   GROUP_NEW_USER_COOKIE,
 } from "@/types/client-constants";
 import {
   type ActionResult,
+  type GroupJoinDetails,
   type GroupJoinEvaluation,
   isGroupCutoffPassed,
   matchesAllowedEmailDomain,
@@ -36,6 +39,35 @@ import {
   splitPrefilledQuestions,
 } from "@/types/schemas/groupRegistrationOrg";
 import type { RegistrationRoleInfo } from "@/types/schemas/participantForm";
+
+const APPROVAL_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
+
+async function findLatestGroupInvitation(
+  organizationId: string,
+  email: string,
+  executor: Pick<typeof db, "select"> = db,
+) {
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!normalizedEmail) {
+    return null;
+  }
+  const rows = await executor
+    .select({
+      id: invitationTable.id,
+      status: invitationTable.status,
+      expiresAt: invitationTable.expiresAt,
+    })
+    .from(invitationTable)
+    .where(
+      and(
+        eq(invitationTable.organizationId, organizationId),
+        eq(invitationTable.email, normalizedEmail),
+      ),
+    )
+    .orderBy(desc(invitationTable.createdAt))
+    .limit(1);
+  return rows[0] ?? null;
+}
 
 async function checkUserSatisfiesRequiredProvider(
   userId: string,
@@ -113,9 +145,6 @@ function formatPreviewValue(value: unknown): string {
 function buildOverwriteFieldList(
   prefilled: PrefilledQuestions | undefined,
   existingReg: {
-    tShirtSize: string | null;
-    dietaryRestrictions: string | null;
-    specialAccommodations: string | null;
     roleInfo: Record<string, unknown>;
   },
 ): OverwriteFieldPreview[] {
@@ -128,20 +157,10 @@ function buildOverwriteFieldList(
       continue;
     }
     const key = rawKey as PrefilledQuestionKey;
-    let currentVal: unknown;
-    if (key === "tShirtSize") {
-      currentVal = existingReg.tShirtSize;
-    } else if (key === "dietaryRestrictions") {
-      currentVal = existingReg.dietaryRestrictions;
-    } else if (key === "specialAccommodations") {
-      currentVal = existingReg.specialAccommodations;
-    } else {
-      currentVal = existingReg.roleInfo[key];
-    }
     list.push({
       field: key,
       label: PREFILLED_QUESTION_LABELS[key] ?? key,
-      currentValue: formatPreviewValue(currentVal),
+      currentValue: formatPreviewValue(existingReg.roleInfo[key]),
       newValue: formatPreviewValue(newVal),
     });
   }
@@ -181,6 +200,10 @@ export async function getPublicGroupInfo(
     exists: true,
     name: group.name,
     requiredSignInProvider: group.metadata.requiredSignInProvider,
+    ...(group.metadata.requiredSignInProvider === "email" &&
+    group.metadata.allowedEmailDomain
+      ? { allowedEmailDomain: group.metadata.allowedEmailDomain }
+      : {}),
     isClosed: isGroupCutoffPassed(group.metadata.visitStartTime),
     isFull,
   };
@@ -201,29 +224,48 @@ export async function evaluateGroupJoin(
     return { status: "not_found" };
   }
 
-  const [existingMembership, activeStudentGroup, existingReg, userRecord] =
-    await Promise.all([
-      db.query.member.findFirst({
-        where: { organizationId: group.id, userId },
-        columns: { id: true, role: true },
-      }),
-      getUserActiveStudentGroup(userId),
-      db.query.registrationInfo.findFirst({
-        where: { userId },
-        columns: {
-          id: true,
-          role: true,
-          tShirtSize: true,
-          dietaryRestrictions: true,
-          specialAccommodations: true,
-          roleInfo: true,
-        },
-      }),
-      db.query.user.findFirst({
-        where: { id: userId },
-        columns: { id: true, email: true, emailVerified: true, role: true },
-      }),
-    ]);
+  const [
+    existingMembership,
+    activeStudentGroup,
+    existingReg,
+    userRecord,
+    memberCount,
+  ] = await Promise.all([
+    db.query.member.findFirst({
+      where: { organizationId: group.id, userId },
+      columns: { id: true, role: true },
+    }),
+    getUserActiveStudentGroup(userId),
+    db.query.registrationInfo.findFirst({
+      where: { userId },
+      columns: {
+        id: true,
+        role: true,
+        tShirtSize: true,
+        dietaryRestrictions: true,
+        specialAccommodations: true,
+        roleInfo: true,
+      },
+    }),
+    db.query.user.findFirst({
+      where: { id: userId },
+      columns: { id: true, email: true, emailVerified: true, role: true },
+    }),
+    group.metadata.headCount !== undefined
+      ? countGroupStudentMembers(group.id)
+      : Promise.resolve(0),
+  ]);
+
+  const groupDetails: GroupJoinDetails = {
+    ...(group.metadata.headCount !== undefined
+      ? { headCount: group.metadata.headCount }
+      : {}),
+    memberCount,
+    ...(group.metadata.visitStartTime
+      ? { visitStartTime: group.metadata.visitStartTime }
+      : {}),
+    requireApproval: Boolean(group.metadata.requireApproval),
+  };
 
   // Existing members of this group bypass cutoff and head count so they can continue to registration.
   if (existingMembership && !isOrgManagerRole(existingMembership.role)) {
@@ -232,18 +274,19 @@ export async function evaluateGroupJoin(
       groupName: group.name,
       registrationType: group.metadata.registrationType,
       isRegistered: Boolean(existingReg),
+      groupDetails,
     };
   }
 
   if (isGroupCutoffPassed(group.metadata.visitStartTime)) {
-    return { status: "closed", groupName: group.name };
+    return { status: "closed", groupName: group.name, groupDetails };
   }
 
-  if (group.metadata.headCount !== undefined) {
-    const studentCount = await countGroupStudentMembers(group.id);
-    if (studentCount >= group.metadata.headCount) {
-      return { status: "full", groupName: group.name };
-    }
+  if (
+    group.metadata.headCount !== undefined &&
+    memberCount >= group.metadata.headCount
+  ) {
+    return { status: "full", groupName: group.name, groupDetails };
   }
 
   const userEmail = userRecord?.email ?? "";
@@ -260,6 +303,7 @@ export async function evaluateGroupJoin(
         status: "wrong_provider",
         groupName: group.name,
         requiredSignInProvider: group.metadata.requiredSignInProvider,
+        groupDetails,
       };
     }
   }
@@ -273,6 +317,21 @@ export async function evaluateGroupJoin(
       groupName: group.name,
       allowedEmailDomain: group.metadata.allowedEmailDomain,
       userEmail,
+      groupDetails,
+    };
+  }
+
+  if (
+    existingReg?.role === "visitor" &&
+    group.metadata.registrationType === "participating"
+  ) {
+    return {
+      status: "conflict_visitor_to_participating",
+      groupName: group.name,
+      ...(activeStudentGroup
+        ? { currentGroupName: activeStudentGroup.name }
+        : {}),
+      groupDetails,
     };
   }
 
@@ -281,7 +340,42 @@ export async function evaluateGroupJoin(
       status: "in_other_group",
       groupName: group.name,
       currentGroupName: activeStudentGroup.name,
+      groupDetails,
     };
+  }
+
+  // If the group requires manager approval, check Better Auth's invitation table before allowing join/registration.
+  if (group.metadata.requireApproval) {
+    const latestInvitation = await findLatestGroupInvitation(
+      group.id,
+      userEmail,
+    );
+    const isApproved =
+      latestInvitation?.status === "pending" &&
+      latestInvitation.expiresAt > new Date();
+
+    if (!isApproved) {
+      if (latestInvitation?.status === "approval_requested") {
+        return {
+          status: "approval_pending",
+          groupName: group.name,
+          groupDetails,
+        };
+      }
+      if (latestInvitation?.status === "rejected") {
+        return {
+          status: "approval_rejected",
+          groupName: group.name,
+          groupDetails,
+        };
+      }
+      return {
+        status: "approval_required",
+        groupName: group.name,
+        registrationType: group.metadata.registrationType,
+        groupDetails,
+      };
+    }
   }
 
   if (existingReg) {
@@ -289,15 +383,10 @@ export async function evaluateGroupJoin(
       existingReg.role === "hacker" &&
       group.metadata.registrationType === "visiting"
     ) {
-      return { status: "conflict_hacker_to_visiting", groupName: group.name };
-    }
-    if (
-      existingReg.role === "visitor" &&
-      group.metadata.registrationType === "participating"
-    ) {
       return {
-        status: "conflict_visitor_to_participating",
+        status: "conflict_hacker_to_visiting",
         groupName: group.name,
+        groupDetails,
       };
     }
     if (
@@ -311,15 +400,13 @@ export async function evaluateGroupJoin(
         status: "conflict_incompatible_role",
         groupName: group.name,
         currentRole: existingReg.role,
+        groupDetails,
       };
     }
 
     const overwrittenFields = buildOverwriteFieldList(
       group.metadata.prefilledQuestions,
       {
-        tShirtSize: existingReg.tShirtSize,
-        dietaryRestrictions: existingReg.dietaryRestrictions,
-        specialAccommodations: existingReg.specialAccommodations,
         roleInfo: existingReg.roleInfo as Record<string, unknown>,
       },
     );
@@ -328,6 +415,7 @@ export async function evaluateGroupJoin(
       groupName: group.name,
       registrationType: group.metadata.registrationType,
       overwrittenFields,
+      groupDetails,
     };
   }
 
@@ -347,6 +435,7 @@ export async function evaluateGroupJoin(
       status: "ready_implicit_join",
       groupName: group.name,
       registrationType: group.metadata.registrationType,
+      groupDetails,
     };
   }
 
@@ -354,6 +443,7 @@ export async function evaluateGroupJoin(
     status: "ready_consent_new",
     groupName: group.name,
     registrationType: group.metadata.registrationType,
+    groupDetails,
   };
 }
 
@@ -363,7 +453,11 @@ export async function evaluateGroupJoin(
  */
 export async function joinGroupRegistration(
   joinCode: string,
-  options?: { acceptedConsent?: boolean; implicit?: boolean },
+  options?: {
+    acceptedConsent?: boolean;
+    implicit?: boolean;
+    turnstileToken?: string;
+  },
 ): Promise<ActionResult<{ redirectTo: string }>> {
   const session = await getAuthorizedSession({ skipCache: true });
   const { userId } = session.session;
@@ -373,6 +467,16 @@ export async function joinGroupRegistration(
       success: false,
       error: "You must confirm consent before joining this group registration.",
     };
+  }
+
+  if (!options?.implicit) {
+    const turnstileResult = await verifyTurnstileToken({
+      token: options?.turnstileToken,
+      expectedAction: TURNSTILE_ACTIONS.groupJoin,
+    });
+    if (!turnstileResult.success) {
+      return { success: false, error: turnstileResult.error };
+    }
   }
 
   const group = await findGroupByJoinCode(joinCode);
@@ -491,6 +595,26 @@ export async function joinGroupRegistration(
       }
     }
 
+    let approvedInvitationId: string | null = null;
+    if (!existingMembership && group.metadata.requireApproval) {
+      const latestInvitation = await findLatestGroupInvitation(
+        group.id,
+        userEmail,
+        tx,
+      );
+      if (
+        latestInvitation?.status !== "pending" ||
+        latestInvitation.expiresAt <= new Date()
+      ) {
+        return {
+          ok: false as const,
+          error:
+            "This group requires approval from a group leader before you can join.",
+        };
+      }
+      approvedInvitationId = latestInvitation.id;
+    }
+
     if (!existingMembership) {
       await tx.insert(memberTable).values({
         id: createId(),
@@ -499,6 +623,13 @@ export async function joinGroupRegistration(
         role: "org_member",
         createdAt: new Date(),
       });
+    }
+
+    if (approvedInvitationId) {
+      await tx
+        .update(invitationTable)
+        .set({ status: "accepted" })
+        .where(eq(invitationTable.id, approvedInvitationId));
     }
 
     if (
@@ -542,4 +673,120 @@ export async function joinGroupRegistration(
   revalidatePath(`/register/group/${group.slug}`);
 
   return { success: true, data: { redirectTo: txResult.redirectTo } };
+}
+
+/**
+ * Submits a join approval request for an approval-gated group registration
+ * using Better Auth's organization `invitation` table (no email sent).
+ */
+export async function requestGroupApproval(
+  joinCode: string,
+  turnstileToken?: string,
+): Promise<ActionResult> {
+  const session = await getAuthorizedSession({ skipCache: true });
+  const { userId } = session.session;
+
+  const turnstileResult = await verifyTurnstileToken({
+    token: turnstileToken,
+    expectedAction: TURNSTILE_ACTIONS.groupApprovalRequest,
+  });
+  if (!turnstileResult.success) {
+    return { success: false, error: turnstileResult.error };
+  }
+
+  const group = await findGroupByJoinCode(joinCode);
+  if (!group) {
+    return { success: false, error: "Group registration not found." };
+  }
+  if (!group.metadata.requireApproval) {
+    return {
+      success: false,
+      error: "This group registration does not require approval.",
+    };
+  }
+  if (isGroupCutoffPassed(group.metadata.visitStartTime)) {
+    return {
+      success: false,
+      error:
+        "This group registration is closed and no longer accepting requests.",
+    };
+  }
+
+  const userRecord = await db.query.user.findFirst({
+    where: { id: userId },
+    columns: { id: true, email: true, emailVerified: true },
+  });
+  const userEmail = (userRecord?.email ?? "").trim().toLowerCase();
+  if (!userEmail) {
+    return { success: false, error: "Account email address is required." };
+  }
+
+  if (group.metadata.requiredSignInProvider) {
+    const providerOk = await checkUserSatisfiesRequiredProvider(
+      userId,
+      Boolean(userRecord?.emailVerified),
+      group.metadata.requiredSignInProvider,
+    );
+    if (!providerOk) {
+      return {
+        success: false,
+        error:
+          "Your account does not use the sign-in provider required by this group.",
+      };
+    }
+  }
+
+  if (
+    group.metadata.allowedEmailDomain &&
+    !matchesAllowedEmailDomain(userEmail, group.metadata.allowedEmailDomain)
+  ) {
+    return {
+      success: false,
+      error: "Your email domain is not allowed for this group registration.",
+    };
+  }
+
+  const existingInvitation = await findLatestGroupInvitation(
+    group.id,
+    userEmail,
+  );
+  if (
+    existingInvitation?.status === "approval_requested" ||
+    (existingInvitation?.status === "pending" &&
+      existingInvitation.expiresAt > new Date())
+  ) {
+    return { success: true };
+  }
+
+  await db.transaction(async (tx) => {
+    const invitationId = createId();
+    await tx.insert(invitationTable).values({
+      id: invitationId,
+      organizationId: group.id,
+      email: userEmail,
+      role: "org_member",
+      status: "approval_requested",
+      expiresAt: new Date(Date.now() + APPROVAL_EXPIRY_MS),
+      inviterId: userId,
+    });
+
+    await logAuditEvent(
+      {
+        type: "group_registration",
+        action: "approval_requested",
+        actorId: userId,
+        targetType: "organization",
+        targetId: group.id,
+        summary: `User ${userEmail} requested approval to join "${group.name}"`,
+        metadata: { invitationId, email: userEmail },
+      },
+      tx,
+    );
+  });
+
+  revalidatePath(`/register/group/${group.slug}`);
+  revalidatePath("/admin/group-registrations");
+  revalidatePath("/group-registrations");
+
+  return { success: true };
 }

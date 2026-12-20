@@ -6,9 +6,9 @@ import { SpeedInsights } from "@vercel/speed-insights/next";
 import DoodleBackground from "@/components/DoodleBackground";
 import Footer from "@/components/Footer";
 import HeaderWrapper from "@/components/HeaderWrapper";
+import { DialogStackProvider } from "@/components/providers/DialogStackProvider";
 import { Toaster } from "@/components/ui/sonner";
 import { getDoodleImages } from "@/lib/getDoodles";
-import Providers from "@/providers/ProgressBarProvider";
 
 const robotoMono = Roboto_Mono({
   subsets: ["latin"],
@@ -36,21 +36,19 @@ export default async function RootLayout({
         <meta name="viewport" content="width=device-width, initial-scale=1" />
       </head>
       <body className="antialiased min-h-screen flex flex-col">
-        <Providers>
-          <div className="flex flex-col min-h-screen">
-            <DoodleBackground images={doodleImages} />
-            <HeaderWrapper />
-            <main
-              className="flex-grow relative z-10"
-              style={{ paddingTop: "clamp(160px, 10vw, 230px)" }}>
-              {children}
-            </main>
-            <Footer />
-            <Toaster />
-            <Analytics />
-            <SpeedInsights />
-          </div>
-        </Providers>
+        <div className="flex flex-col min-h-screen">
+          <DoodleBackground images={doodleImages} />
+          <HeaderWrapper />
+          <main
+            className="flex-grow relative z-10"
+            style={{ paddingTop: "clamp(160px, 10vw, 230px)" }}>
+            <DialogStackProvider>{children}</DialogStackProvider>
+          </main>
+          <Footer />
+          <Toaster />
+          <Analytics />
+          <SpeedInsights />
+        </div>
       </body>
     </html>
   );

@@ -60,6 +60,27 @@ interface GetAuthorizedSessionOptions {
 
 const PHONE_NUMBER_PREFIX_REGEX = /^\+/;
 
+function getCookieFromHeader(
+  cookieHeader: string | null | undefined,
+  cookieName: string,
+): string | null {
+  if (!cookieHeader) {
+    return null;
+  }
+  const prefix = `${cookieName}=`;
+  for (const part of cookieHeader.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) {
+      try {
+        return decodeURIComponent(trimmed.slice(prefix.length));
+      } catch {
+        return trimmed.slice(prefix.length);
+      }
+    }
+  }
+  return null;
+}
+
 function parseMetadataInput(raw: unknown): Record<string, unknown> | null {
   if (!raw) {
     return null;
@@ -78,17 +99,6 @@ function parseMetadataInput(raw: unknown): Record<string, unknown> | null {
     return raw as Record<string, unknown>;
   }
   return null;
-}
-
-function userRoleHasGroupPermission(
-  roleName: string | null | undefined,
-  action: "create" | "view" | "manage",
-): boolean {
-  if (!(roleName && roleName in roles)) {
-    return false;
-  }
-  const roleObj = roles[roleName as keyof typeof roles];
-  return roleObj.authorize({ group_registrations: [action] }).success;
 }
 
 async function assertSingleGroupRegistrationMembership(
@@ -305,12 +315,19 @@ export const auth = betterAuth({
     }),
     emailOTP({
       expiresIn: 600, // 10 minutes
-      sendVerificationOTP: async ({ email, otp }) => {
+      sendVerificationOTP: async ({ email, otp }, request) => {
+        const joinCode = getCookieFromHeader(
+          request?.headers?.get("cookie"),
+          GROUP_JOIN_CODE_COOKIE,
+        );
+        const callbackURL = joinCode
+          ? `/register/group/${encodeURIComponent(joinCode)}`
+          : undefined;
         await resend.emails.send({
           from: "signin@auth.hackku.org",
           to: email,
           subject: "Your HackKU Sign-In Link",
-          react: jsx(MagicLink, { email, otp }),
+          react: jsx(MagicLink, { email, otp, callbackURL }),
         });
       },
     }),
@@ -359,15 +376,19 @@ export const auth = betterAuth({
       creatorRole: "org_owner",
       allowUserToCreateOrganization: true,
       organizationHooks: {
-        // biome-ignore lint/suspicious/useAwait: Better Auth organizationHooks expects a Promise return
         beforeCreateOrganization: async ({ organization: orgInput, user }) => {
           const parsedMeta = parseMetadataInput(orgInput.metadata);
           if (!isGroupRegistrationMetadata(parsedMeta)) {
             return { data: orgInput };
           }
 
-          const userRole = (user as { role?: string | null }).role;
-          if (!userRoleHasGroupPermission(userRole, "create")) {
+          const permissionCheck = await auth.api.userHasPermission({
+            body: {
+              userId: user.id,
+              permissions: { group_registrations: ["create"] },
+            },
+          });
+          if (!permissionCheck.success) {
             throw new APIError("FORBIDDEN", {
               message:
                 "You do not have permission to create a group registration.",
@@ -421,8 +442,13 @@ export const auth = betterAuth({
           }
 
           if (existingIsGroup !== incomingIsGroup) {
-            const userRole = (user as { role?: string | null }).role;
-            if (!userRoleHasGroupPermission(userRole, "manage")) {
+            const permissionCheck = await auth.api.userHasPermission({
+              body: {
+                userId: user.id,
+                permissions: { group_registrations: ["manage"] },
+              },
+            });
+            if (!permissionCheck.success) {
               throw new APIError("FORBIDDEN", {
                 message:
                   "Cannot change whether an organization is a group registration.",
@@ -466,8 +492,13 @@ export const auth = betterAuth({
           if (!isGroupRegistrationMetadata(targetOrg.metadata)) {
             return;
           }
-          const actingRole = (actingUser as { role?: string | null }).role;
-          if (userRoleHasGroupPermission(actingRole, "manage")) {
+          const permissionCheck = await auth.api.userHasPermission({
+            body: {
+              userId: actingUser.id,
+              permissions: { group_registrations: ["manage"] },
+            },
+          });
+          if (permissionCheck.success) {
             return;
           }
           const actingMembership = await db.query.member.findFirst({

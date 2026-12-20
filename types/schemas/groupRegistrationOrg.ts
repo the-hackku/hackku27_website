@@ -58,8 +58,8 @@ export const allowedEmailDomainSchema = z
 /**
  * Participant registration fields that a group leader may prefill and lock
  * for all members of a `participating` group registration.
- * Excludes personal identity fields (firstName, lastName, resumeUrl) and
- * personal legal consent checkboxes (agreeHackKUCode, agreeMLHCode, photoWaiver).
+ * Excludes personal identity fields, personal preferences (t-shirt, dietary,
+ * accommodations, email/sponsor/MLH sharing), and personal legal waivers.
  */
 export const prefilledQuestionsSchema = z
   .object({
@@ -71,14 +71,8 @@ export const prefilledQuestionsSchema = z
     chaperoneLastName: participantShape.chaperoneLastName,
     chaperoneEmail: participantShape.chaperoneEmail,
     chaperonePhoneNumber: participantShape.chaperonePhoneNumber,
-    tShirtSize: participantShape.tShirtSize,
     major: participantShape.major,
     minor: participantShape.minor,
-    dietaryRestrictions: participantShape.dietaryRestrictions,
-    specialAccommodations: participantShape.specialAccommodations,
-    shareWithMLH: participantShape.shareWithMLH,
-    receiveEmails: participantShape.receiveEmails,
-    shareEmailWithSponsors: participantShape.shareEmailWithSponsors,
   })
   .partial()
   .strict();
@@ -95,21 +89,11 @@ export const PREFILLED_QUESTION_LABELS: Record<PrefilledQuestionKey, string> = {
   chaperoneLastName: "Chaperone Last Name",
   chaperoneEmail: "Chaperone Email",
   chaperonePhoneNumber: "Chaperone Phone Number",
-  tShirtSize: "T-Shirt Size",
   major: "Major",
   minor: "Minor",
-  dietaryRestrictions: "Dietary Restrictions",
-  specialAccommodations: "Special Accommodations",
-  shareWithMLH: "Share with MLH",
-  receiveEmails: "Receive HackKU Emails",
-  shareEmailWithSponsors: "Share Email with Sponsors",
 };
 
-export const PREFILLED_SHARED_COLUMN_KEYS = new Set<PrefilledQuestionKey>([
-  "tShirtSize",
-  "dietaryRestrictions",
-  "specialAccommodations",
-]);
+export const PREFILLED_SHARED_COLUMN_KEYS = new Set<PrefilledQuestionKey>([]);
 
 export const groupRegistrationMetadataSchema = z
   .object({
@@ -120,6 +104,7 @@ export const groupRegistrationMetadataSchema = z
     prefilledQuestions: prefilledQuestionsSchema.optional(),
     visitStartTime: z.iso.datetime({ offset: true }).optional(),
     headCount: headCountSchema.optional(),
+    requireApproval: z.boolean().optional(),
   })
   .superRefine((val, ctx) => {
     if (
@@ -157,6 +142,7 @@ export const createGroupRegistrationInputSchema = z
     prefilledQuestions: prefilledQuestionsSchema.optional(),
     visitStartTime: z.iso.datetime({ offset: true }).optional(),
     headCount: headCountSchema.optional(),
+    requireApproval: z.boolean().optional(),
   })
   .superRefine((val, ctx) => {
     if (
@@ -191,6 +177,7 @@ export const updateGroupRegistrationInputSchema = z
     prefilledQuestions: prefilledQuestionsSchema.nullable().optional(),
     visitStartTime: z.iso.datetime({ offset: true }).nullable().optional(),
     headCount: headCountSchema.nullable().optional(),
+    requireApproval: z.boolean().optional(),
   })
   .superRefine((val, ctx) => {
     if (
@@ -289,6 +276,7 @@ export interface PublicGroupInfo {
   exists: boolean;
   name?: string;
   requiredSignInProvider?: SupportedSignInProvider;
+  allowedEmailDomain?: string;
   isClosed?: boolean;
   isFull?: boolean;
 }
@@ -300,55 +288,233 @@ export interface OverwriteFieldPreview {
   newValue: string;
 }
 
+export interface GroupJoinDetails {
+  headCount?: number;
+  memberCount: number;
+  visitStartTime?: string;
+  requireApproval: boolean;
+}
+
 export type GroupJoinEvaluation =
   | { status: "not_found" }
-  | { status: "closed"; groupName: string }
-  | { status: "full"; groupName: string }
+  | { status: "closed"; groupName: string; groupDetails?: GroupJoinDetails }
+  | { status: "full"; groupName: string; groupDetails?: GroupJoinDetails }
   | {
       status: "already_member";
       groupName: string;
       registrationType: GroupRegistrationMetadata["registrationType"];
       isRegistered: boolean;
+      groupDetails?: GroupJoinDetails;
     }
   | {
       status: "wrong_provider";
       groupName: string;
       requiredSignInProvider: SupportedSignInProvider;
+      groupDetails?: GroupJoinDetails;
     }
   | {
       status: "wrong_domain";
       groupName: string;
       allowedEmailDomain: string;
       userEmail: string;
+      groupDetails?: GroupJoinDetails;
     }
   | {
       status: "in_other_group";
       groupName: string;
       currentGroupName: string;
+      groupDetails?: GroupJoinDetails;
     }
-  | { status: "conflict_hacker_to_visiting"; groupName: string }
-  | { status: "conflict_visitor_to_participating"; groupName: string }
+  | {
+      status: "conflict_hacker_to_visiting";
+      groupName: string;
+      groupDetails?: GroupJoinDetails;
+    }
+  | {
+      status: "conflict_visitor_to_participating";
+      groupName: string;
+      currentGroupName?: string;
+      groupDetails?: GroupJoinDetails;
+    }
   | {
       status: "conflict_incompatible_role";
       groupName: string;
       currentRole: string;
+      groupDetails?: GroupJoinDetails;
+    }
+  | {
+      status: "approval_required";
+      groupName: string;
+      registrationType: GroupRegistrationMetadata["registrationType"];
+      groupDetails?: GroupJoinDetails;
+    }
+  | {
+      status: "approval_pending";
+      groupName: string;
+      groupDetails?: GroupJoinDetails;
+    }
+  | {
+      status: "approval_rejected";
+      groupName: string;
+      groupDetails?: GroupJoinDetails;
     }
   | {
       status: "ready_implicit_join";
       groupName: string;
       registrationType: GroupRegistrationMetadata["registrationType"];
+      groupDetails?: GroupJoinDetails;
     }
   | {
       status: "ready_consent_new";
       groupName: string;
       registrationType: GroupRegistrationMetadata["registrationType"];
+      groupDetails?: GroupJoinDetails;
     }
   | {
       status: "ready_consent_overwrite";
       groupName: string;
       registrationType: GroupRegistrationMetadata["registrationType"];
       overwrittenFields: OverwriteFieldPreview[];
+      groupDetails?: GroupJoinDetails;
     };
+
+export const GROUP_PROGRESS_STEPS = [
+  { id: "sign_in", label: "Sign In" },
+  { id: "approval", label: "Approval" },
+  { id: "join_group", label: "Join Group" },
+  { id: "registration", label: "Registration" },
+  { id: "complete", label: "Complete" },
+] as const;
+
+export type GroupProgressStepId = (typeof GROUP_PROGRESS_STEPS)[number]["id"];
+
+export type GroupProgressStepState =
+  | "completed"
+  | "current"
+  | "upcoming"
+  | "blocked";
+
+export interface GroupProgressStepStatus {
+  id: GroupProgressStepId;
+  label: string;
+  state: GroupProgressStepState;
+}
+
+export type GroupProgressStage =
+  | "sign_in"
+  | "approval_required"
+  | "approval_pending"
+  | "approval_rejected"
+  | "blocked"
+  | "join_group"
+  | "registration"
+  | "complete";
+
+export const GROUP_PROGRESS_STAGE_LABELS: Record<GroupProgressStage, string> = {
+  sign_in: "Sign In",
+  approval_required: "Needs Approval Request",
+  approval_pending: "Awaiting Approval",
+  approval_rejected: "Approval Declined",
+  blocked: "Action Required",
+  join_group: "Confirm Join",
+  registration: "Completing Form",
+  complete: "Registered",
+};
+
+/**
+ * Computes the 5-step checkpoint state for a student going through a group
+ * registration flow. The Approval checkpoint is always shown; when a group
+ * does not require approval, it is automatically treated as completed once
+ * the user has signed in.
+ */
+export function computeGroupProgressSteps(
+  stage: GroupProgressStage,
+  options?: { requireApproval?: boolean },
+): GroupProgressStepStatus[] {
+  const requireApproval = Boolean(options?.requireApproval);
+
+  const states: Record<GroupProgressStepId, GroupProgressStepState> = {
+    sign_in: "upcoming",
+    approval: "upcoming",
+    join_group: "upcoming",
+    registration: "upcoming",
+    complete: "upcoming",
+  };
+
+  switch (stage) {
+    case "sign_in":
+      states.sign_in = "current";
+      break;
+    case "approval_required":
+    case "approval_pending":
+      states.sign_in = "completed";
+      states.approval = "current";
+      break;
+    case "approval_rejected":
+      states.sign_in = "completed";
+      states.approval = "blocked";
+      break;
+    case "blocked":
+      states.sign_in = "completed";
+      states.approval = requireApproval ? "upcoming" : "completed";
+      states.join_group = "blocked";
+      break;
+    case "join_group":
+      states.sign_in = "completed";
+      states.approval = "completed";
+      states.join_group = "current";
+      break;
+    case "registration":
+      states.sign_in = "completed";
+      states.approval = "completed";
+      states.join_group = "completed";
+      states.registration = "current";
+      break;
+    case "complete":
+      states.sign_in = "completed";
+      states.approval = "completed";
+      states.join_group = "completed";
+      states.registration = "completed";
+      states.complete = "completed";
+      break;
+  }
+
+  return GROUP_PROGRESS_STEPS.map((step) => ({
+    id: step.id,
+    label: step.label,
+    state: states[step.id],
+  }));
+}
+
+export function getGroupProgressStageFromEvaluation(
+  evaluation: GroupJoinEvaluation,
+): GroupProgressStage | null {
+  switch (evaluation.status) {
+    case "not_found":
+      return null;
+    case "approval_required":
+      return "approval_required";
+    case "approval_pending":
+      return "approval_pending";
+    case "approval_rejected":
+      return "approval_rejected";
+    case "ready_implicit_join":
+    case "ready_consent_new":
+    case "ready_consent_overwrite":
+      return "join_group";
+    case "already_member":
+      return evaluation.isRegistered ? "complete" : "registration";
+    case "closed":
+    case "full":
+    case "wrong_provider":
+    case "wrong_domain":
+    case "in_other_group":
+    case "conflict_hacker_to_visiting":
+    case "conflict_visitor_to_participating":
+    case "conflict_incompatible_role":
+      return "blocked";
+  }
+}
 
 export type ActionResult<T = undefined> =
   | ({ success: true } & (T extends undefined ? object : { data: T }))
@@ -369,6 +535,14 @@ export interface GroupMemberSummary {
   joinedAt: string;
 }
 
+export interface PendingApprovalRequest {
+  invitationId: string;
+  userId: string | null;
+  name: string;
+  email: string;
+  requestedAt: string;
+}
+
 export interface GroupRegistrationSummary {
   id: string;
   name: string;
@@ -377,40 +551,21 @@ export interface GroupRegistrationSummary {
   createdAt: string;
   members: GroupMemberSummary[];
   managers: GroupMemberSummary[];
+  pendingRequests: PendingApprovalRequest[];
 }
 
 export function splitPrefilledQuestions(prefilled: PrefilledQuestions): {
-  sharedColumns: Partial<{
-    tShirtSize: PrefilledQuestions["tShirtSize"];
-    dietaryRestrictions: string | null;
-    specialAccommodations: string | null;
-  }>;
+  sharedColumns: Record<string, never>;
   roleInfoPatch: Record<string, unknown>;
 } {
-  const sharedColumns: Partial<{
-    tShirtSize: PrefilledQuestions["tShirtSize"];
-    dietaryRestrictions: string | null;
-    specialAccommodations: string | null;
-  }> = {};
   const roleInfoPatch: Record<string, unknown> = {};
 
   for (const [rawKey, value] of Object.entries(prefilled)) {
     if (value === undefined) {
       continue;
     }
-    const key = rawKey as PrefilledQuestionKey;
-    if (PREFILLED_SHARED_COLUMN_KEYS.has(key)) {
-      if (key === "tShirtSize") {
-        sharedColumns.tShirtSize = value as PrefilledQuestions["tShirtSize"];
-      } else if (key === "dietaryRestrictions") {
-        sharedColumns.dietaryRestrictions = (value as string | null) ?? null;
-      } else if (key === "specialAccommodations") {
-        sharedColumns.specialAccommodations = (value as string | null) ?? null;
-      }
-    } else {
-      roleInfoPatch[key] = value;
-    }
+    roleInfoPatch[rawKey] = value;
   }
 
-  return { sharedColumns, roleInfoPatch };
+  return { sharedColumns: {}, roleInfoPatch };
 }

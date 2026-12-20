@@ -32,23 +32,28 @@ export const devSeedLogin = () => {
 
           const found =
             await ctx.context.internalAdapter.findUserByEmail(email);
-          if (!found) {
-            throw new APIError("NOT_FOUND", {
-              message: "Seed user not found.",
-            });
-          }
+          const user =
+            found?.user ??
+            (await ctx.context.internalAdapter.createUser(
+              {
+                email,
+                emailVerified: true,
+                name: email.split("@")[0] || "Seed User",
+              },
+              { method: "dev-seed-login" },
+            ));
 
           const session = await ctx.context.internalAdapter.createSession(
-            found.user.id,
+            user.id,
           );
           await setSessionCookie(ctx, {
             session,
-            user: found.user,
+            user,
           });
 
           return ctx.json({
             token: session.token,
-            user: found.user,
+            user,
           });
         },
       ),

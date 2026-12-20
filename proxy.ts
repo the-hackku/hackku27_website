@@ -14,11 +14,15 @@ export default function proxy(request: NextRequest) {
   if (
     (request.nextUrl.pathname === "/register" ||
       request.nextUrl.pathname === "/profile" ||
+      request.nextUrl.pathname.startsWith("/group-registrations") ||
       request.nextUrl.pathname.startsWith("/judging") ||
       request.nextUrl.pathname.startsWith("/admin")) &&
     !sessionCookie
   ) {
-    return NextResponse.redirect(new URL("/signin", request.url));
+    const signInUrl = new URL("/signin", request.url);
+    const callbackPath = `${request.nextUrl.pathname}${request.nextUrl.search}`;
+    signInUrl.searchParams.set("callbackURL", callbackPath);
+    return NextResponse.redirect(signInUrl);
   }
   return NextResponse.next();
 }
@@ -29,6 +33,8 @@ export const config = {
     "/signup",
     "/register",
     "/profile",
+    "/group-registrations",
+    "/group-registrations/:path*",
     "/judging",
     "/judging/:path*",
     "/admin",

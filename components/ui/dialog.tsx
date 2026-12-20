@@ -2,12 +2,38 @@
 
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { XIcon } from "lucide-react";
-import type * as React from "react";
+import * as React from "react";
+import { useDialogStackItem } from "@/components/providers/DialogStackProvider";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />;
+const DialogOpenContext = React.createContext(false);
+
+function Dialog({
+  open: controlledOpen,
+  defaultOpen = false,
+  onOpenChange,
+  ...props
+}: DialogPrimitive.Root.Props) {
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen);
+  const isOpen = controlledOpen ?? uncontrolledOpen;
+
+  return (
+    <DialogOpenContext.Provider value={isOpen}>
+      <DialogPrimitive.Root
+        data-slot="dialog"
+        open={controlledOpen}
+        defaultOpen={defaultOpen}
+        onOpenChange={(nextOpen, eventDetails) => {
+          if (controlledOpen === undefined) {
+            setUncontrolledOpen(nextOpen);
+          }
+          onOpenChange?.(nextOpen, eventDetails);
+        }}
+        {...props}
+      />
+    </DialogOpenContext.Provider>
+  );
 }
 
 function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
@@ -46,13 +72,17 @@ function DialogContent({
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
 }) {
+  const isOpen = React.useContext(DialogOpenContext);
+  const isTop = useDialogStackItem(isOpen);
+
   return (
     <DialogPortal>
-      <DialogOverlay />
+      <DialogOverlay className={cn(!isTop && "hidden")} />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
           "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-6 rounded-xl bg-popover p-6 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-md data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          !isTop && "hidden",
           className,
         )}
         {...props}>

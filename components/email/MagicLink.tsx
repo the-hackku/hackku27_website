@@ -3,10 +3,18 @@ import { event } from "@/constants";
 export default function MagicLink({
   email,
   otp,
+  callbackURL,
 }: {
   email: string;
   otp: string;
+  callbackURL?: string;
 }) {
+  const verifyParams = new URLSearchParams({
+    email,
+    otp,
+    ...(callbackURL ? { callbackURL } : {}),
+  });
+
   return (
     <div className="container">
       <div className="header">Welcome to HackKU!</div>
@@ -14,7 +22,7 @@ export default function MagicLink({
         <h1>Sign in to HackKU</h1>
         <p>Access your HackKU account with the button below:</p>
         <a
-          href={`${process.env.BETTER_AUTH_URL}/signin/verify?email=${encodeURIComponent(email)}&otp=${otp}`}
+          href={`${process.env.BETTER_AUTH_URL}/signin/verify?${verifyParams.toString()}`}
           className="button"
           style={{
             display: "inline-block",

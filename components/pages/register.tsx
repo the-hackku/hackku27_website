@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { getUserActiveStudentGroup } from "@/app/actions/groupRegistration/helpers";
 import { RegistrationForm } from "@/components/forms/RegistrationForm";
 import { VisitorForm } from "@/components/forms/VisitorForm";
+import { GroupProgressTracker } from "@/components/group-registration/GroupProgressTracker";
 import { event } from "@/constants";
 import { auth } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
@@ -54,26 +55,42 @@ export async function Register() {
 
   if (activeGroup?.metadata.registrationType === "visiting") {
     return (
-      <VisitorForm
-        prefillData={{
-          firstName: prefillData?.firstName,
-          lastName: prefillData?.lastName,
-        }}
-        groupName={activeGroup.name}
-      />
+      <div className="flex w-full flex-col gap-4">
+        <GroupProgressTracker
+          stage="registration"
+          requireApproval={activeGroup.metadata.requireApproval}
+          className="px-2"
+        />
+        <VisitorForm
+          prefillData={{
+            firstName: prefillData?.firstName,
+            lastName: prefillData?.lastName,
+          }}
+          groupName={activeGroup.name}
+        />
+      </div>
     );
   }
 
   return (
-    <RegistrationForm
-      prefillData={prefillData}
-      lockedFields={
-        activeGroup?.metadata.registrationType === "participating"
-          ? (activeGroup.metadata
-              .prefilledQuestions as Partial<ParticipantRegistrationData>)
-          : undefined
-      }
-      groupName={activeGroup?.name}
-    />
+    <div className="flex w-full flex-col gap-4">
+      {activeGroup ? (
+        <GroupProgressTracker
+          stage="registration"
+          requireApproval={activeGroup.metadata.requireApproval}
+          className="px-2"
+        />
+      ) : null}
+      <RegistrationForm
+        prefillData={prefillData}
+        lockedFields={
+          activeGroup?.metadata.registrationType === "participating"
+            ? (activeGroup.metadata
+                .prefilledQuestions as Partial<ParticipantRegistrationData>)
+            : undefined
+        }
+        groupName={activeGroup?.name}
+      />
+    </div>
   );
 }

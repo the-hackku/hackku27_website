@@ -49,5 +49,8 @@ yarn-error.log*
 # log files
 *.log
 
+# generated wasm assets
+public/wasm/
+
 # personal
 todo.md

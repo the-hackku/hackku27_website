@@ -35,11 +35,18 @@ mock.module("next/cache", () => ({
 }));
 
 const { auth } = await import("@/lib/auth/auth");
-const { evaluateGroupJoin, getPublicGroupInfo } = await import(
-  "@/app/actions/groupRegistration/join"
-);
-const { regenerateGroupJoinCode } = await import(
+const {
+  evaluateGroupJoin,
+  getPublicGroupInfo,
+  joinGroupRegistration,
+  requestGroupApproval,
+} = await import("@/app/actions/groupRegistration/join");
+const turnstile = await import("@/lib/turnstile");
+const { getGroupProjectorStats, regenerateGroupJoinCode } = await import(
   "@/app/actions/groupRegistration/manage"
+);
+const { bulkApproveGroupJoinRequests, bulkRemoveGroupMembers } = await import(
+  "@/app/actions/groupRegistration/members"
 );
 const { GROUP_NEW_USER_COOKIE } = await import("@/types/client-constants");
 
@@ -102,6 +109,34 @@ describe("app/actions/groupRegistration", () => {
       });
       expect("allowedEmailDomain" in info).toBe(false);
       expect("prefilledQuestions" in info).toBe(false);
+      expect("headCount" in info).toBe(false);
+      expect("memberCount" in info).toBe(false);
+      expect("visitStartTime" in info).toBe(false);
+    });
+
+    it("includes allowedEmailDomain when requiredSignInProvider is email", async () => {
+      spyOn(db.query.organization, "findFirst").mockResolvedValue({
+        id: "org-email",
+        name: "University of Kansas",
+        slug: "ku-email-abc123",
+        createdAt: new Date(),
+        metadata: {
+          type: "group_registration",
+          registrationType: "participating",
+          requiredSignInProvider: "email",
+          allowedEmailDomain: "ku.edu",
+        },
+      } as never);
+
+      const info = await getPublicGroupInfo("ku-email-abc123");
+      expect(info).toEqual({
+        exists: true,
+        name: "University of Kansas",
+        requiredSignInProvider: "email",
+        allowedEmailDomain: "ku.edu",
+        isClosed: false,
+        isFull: false,
+      });
     });
 
     it("returns isClosed: true when visitStartTime has passed", async () => {
@@ -202,6 +237,11 @@ describe("app/actions/groupRegistration", () => {
       expect(evaluation).toEqual({
         status: "full",
         groupName: "University of Kansas",
+        groupDetails: {
+          headCount: 2,
+          memberCount: 2,
+          requireApproval: false,
+        },
       });
     });
 
@@ -245,6 +285,10 @@ describe("app/actions/groupRegistration", () => {
         groupName: "University of Kansas",
         allowedEmailDomain: "ku.edu",
         userEmail: "student@gmail.com",
+        groupDetails: {
+          memberCount: 0,
+          requireApproval: false,
+        },
       });
     });
 
@@ -287,6 +331,10 @@ describe("app/actions/groupRegistration", () => {
         status: "ready_implicit_join",
         groupName: "University of Kansas",
         registrationType: "participating",
+        groupDetails: {
+          memberCount: 0,
+          requireApproval: false,
+        },
       });
     });
 
@@ -304,7 +352,7 @@ describe("app/actions/groupRegistration", () => {
           registrationType: "participating",
           prefilledQuestions: {
             currentSchool: "University of Kansas",
-            tShirtSize: "L",
+            levelOfStudy: "Undergraduate",
           },
         },
       } as never);
@@ -315,7 +363,10 @@ describe("app/actions/groupRegistration", () => {
         tShirtSize: "M",
         dietaryRestrictions: null,
         specialAccommodations: null,
-        roleInfo: { currentSchool: "Other University" },
+        roleInfo: {
+          currentSchool: "Other University",
+          levelOfStudy: "High School",
+        },
       } as never);
       spyOn(db.query.user, "findFirst").mockResolvedValue({
         id: "hacker-1",
@@ -343,10 +394,10 @@ describe("app/actions/groupRegistration", () => {
             newValue: "University of Kansas",
           },
           {
-            field: "tShirtSize",
-            label: "T-Shirt Size",
-            currentValue: "M",
-            newValue: "L",
+            field: "levelOfStudy",
+            label: "Level of Study",
+            currentValue: "High School",
+            newValue: "Undergraduate",
           },
         ]);
       }
@@ -394,6 +445,186 @@ describe("app/actions/groupRegistration", () => {
       expect(evaluation).toEqual({
         status: "conflict_hacker_to_visiting",
         groupName: "University of Kansas Visiting",
+        groupDetails: {
+          memberCount: 0,
+          requireApproval: false,
+        },
+      });
+    });
+
+    it("blocks already-registered visitor visiting a participating group and includes currentGroupName", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({
+          userId: "visitor-1",
+          role: "visitor",
+          isRegistered: true,
+        }),
+      );
+      spyOn(db.query.organization, "findFirst").mockResolvedValue({
+        id: "org-part",
+        name: "University of Kansas Participating",
+        slug: "ku-part-123456",
+        createdAt: new Date(),
+        metadata: {
+          type: "group_registration",
+          registrationType: "participating",
+        },
+      } as never);
+      spyOn(db.query.member, "findFirst").mockResolvedValue(undefined);
+      spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue({
+        id: "reg-v1",
+        role: "visitor",
+        tShirtSize: null,
+        dietaryRestrictions: null,
+        specialAccommodations: null,
+        roleInfo: {},
+      } as never);
+      spyOn(db.query.user, "findFirst").mockResolvedValue({
+        id: "visitor-1",
+        email: "visitor@ku.edu",
+        emailVerified: true,
+        role: "visitor",
+      } as never);
+      spyOn(db, "select").mockReturnValue({
+        from: () => ({
+          innerJoin: () => ({
+            where: async () => [
+              {
+                memberId: "mem-v1",
+                memberRole: "org_member",
+                organizationId: "org-visit",
+                name: "University of Kansas Visiting",
+                slug: "ku-visit-123456",
+                metadata: {
+                  type: "group_registration",
+                  registrationType: "visiting",
+                },
+              },
+            ],
+          }),
+          where: async () => [],
+        }),
+      } as never);
+
+      const evaluation = await evaluateGroupJoin("ku-part-123456");
+      expect(evaluation).toEqual({
+        status: "conflict_visitor_to_participating",
+        groupName: "University of Kansas Participating",
+        currentGroupName: "University of Kansas Visiting",
+        groupDetails: {
+          memberCount: 0,
+          requireApproval: false,
+        },
+      });
+    });
+
+    it("returns approval_required, approval_pending, and allows join once invitation is approved (pending)", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({ userId: "student-approval", role: "hacker" }),
+      );
+      spyOn(db.query.organization, "findFirst").mockResolvedValue({
+        id: "org-approval",
+        name: "University of Kansas Approved",
+        slug: "ku-approval-123456",
+        createdAt: new Date(),
+        metadata: {
+          type: "group_registration",
+          registrationType: "participating",
+          requireApproval: true,
+        },
+      } as never);
+      spyOn(db.query.member, "findFirst").mockResolvedValue(undefined);
+      spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue(
+        undefined,
+      );
+      spyOn(db.query.user, "findFirst").mockResolvedValue({
+        id: "student-approval",
+        email: "student@ku.edu",
+        emailVerified: true,
+        role: "hacker",
+      } as never);
+
+      // 1. No invitation yet -> approval_required
+      spyOn(db, "select").mockReturnValue({
+        from: () => ({
+          innerJoin: () => ({
+            where: async () => [],
+          }),
+          where: () => ({
+            orderBy: () => ({
+              limit: async () => [],
+            }),
+          }),
+        }),
+      } as never);
+
+      expect(await evaluateGroupJoin("ku-approval-123456")).toEqual({
+        status: "approval_required",
+        groupName: "University of Kansas Approved",
+        registrationType: "participating",
+        groupDetails: {
+          memberCount: 0,
+          requireApproval: true,
+        },
+      });
+
+      // 2. Request submitted -> approval_pending
+      spyOn(db, "select").mockReturnValue({
+        from: () => ({
+          innerJoin: () => ({
+            where: async () => [],
+          }),
+          where: () => ({
+            orderBy: () => ({
+              limit: async () => [
+                {
+                  id: "inv-1",
+                  status: "approval_requested",
+                  expiresAt: new Date(Date.now() + 60_000),
+                },
+              ],
+            }),
+          }),
+        }),
+      } as never);
+
+      expect(await evaluateGroupJoin("ku-approval-123456")).toEqual({
+        status: "approval_pending",
+        groupName: "University of Kansas Approved",
+        groupDetails: {
+          memberCount: 0,
+          requireApproval: true,
+        },
+      });
+
+      // 3. Manager approved (Better Auth status: "pending") -> ready_consent_new
+      spyOn(db, "select").mockReturnValue({
+        from: () => ({
+          innerJoin: () => ({
+            where: async () => [],
+          }),
+          where: () => ({
+            orderBy: () => ({
+              limit: async () => [
+                {
+                  id: "inv-1",
+                  status: "pending",
+                  expiresAt: new Date(Date.now() + 60_000),
+                },
+              ],
+            }),
+          }),
+        }),
+      } as never);
+
+      expect(await evaluateGroupJoin("ku-approval-123456")).toEqual({
+        status: "ready_consent_new",
+        groupName: "University of Kansas Approved",
+        registrationType: "participating",
+        groupDetails: {
+          memberCount: 0,
+          requireApproval: true,
+        },
       });
     });
   });
@@ -410,6 +641,234 @@ describe("app/actions/groupRegistration", () => {
       await expect(regenerateGroupJoinCode("org-1")).rejects.toThrow(
         "NEXT_FORBIDDEN",
       );
+    });
+  });
+
+  describe("getGroupProjectorStats", () => {
+    it("rejects non-manager student", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({ userId: "student-1", role: "hacker" }),
+      );
+      spyOn(db.query.member, "findFirst").mockResolvedValue({
+        role: "org_member",
+      } as never);
+
+      await expect(getGroupProjectorStats("org-1")).rejects.toThrow(
+        "NEXT_FORBIDDEN",
+      );
+    });
+
+    it("excludes managers from joined/completed counts and includes pending approval count", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({ userId: "mgr-1", role: "hacker" }),
+      );
+      spyOn(db.query.member, "findFirst").mockResolvedValue({
+        role: "org_manager",
+      } as never);
+      spyOn(db.query.organization, "findFirst").mockResolvedValue({
+        id: "org-1",
+        metadata: {
+          type: "group_registration",
+          registrationType: "participating",
+          headCount: 20,
+          requireApproval: true,
+        },
+      } as never);
+
+      let selectCall = 0;
+      spyOn(db, "select").mockImplementation(() => {
+        selectCall++;
+        if (selectCall === 1) {
+          return {
+            from: () => ({
+              innerJoin: () => ({
+                where: async () => [
+                  { orgRole: "org_manager", isRegistered: true },
+                  { orgRole: "org_member", isRegistered: true },
+                  { orgRole: "org_member", isRegistered: false },
+                ],
+              }),
+            }),
+          } as never;
+        }
+        return {
+          from: () => ({
+            where: async () => [{ id: "inv-1" }, { id: "inv-2" }],
+          }),
+        } as never;
+      });
+
+      const result = await getGroupProjectorStats("org-1");
+      expect(result).toEqual({
+        success: true,
+        data: {
+          joinedCount: 2,
+          headCount: 20,
+          completedCount: 1,
+          pendingApprovalCount: 2,
+          requireApproval: true,
+        },
+      });
+    });
+  });
+
+  describe("bulk member and approval actions", () => {
+    it("bulkApproveGroupJoinRequests approves matching requests in a transaction and logs audit event", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({ userId: "mgr-1", role: "hacker" }),
+      );
+      spyOn(db.query.member, "findFirst").mockResolvedValue({
+        role: "org_manager",
+      } as never);
+      spyOn(db.query.organization, "findFirst").mockResolvedValue({
+        id: "org-1",
+        name: "University of Kansas",
+        slug: "ku-123456",
+        metadata: {
+          type: "group_registration",
+          registrationType: "participating",
+          requireApproval: true,
+        },
+      } as never);
+      spyOn(db, "select").mockReturnValue({
+        from: () => ({
+          where: async () => [
+            {
+              id: "inv-1",
+              email: "a@ku.edu",
+              status: "approval_requested",
+            },
+            {
+              id: "inv-2",
+              email: "b@ku.edu",
+              status: "approval_requested",
+            },
+          ],
+        }),
+      } as never);
+
+      const updatedPayloads: unknown[] = [];
+      const insertedAuditEvents: unknown[] = [];
+      spyOn(db, "transaction").mockImplementation(async (callback) => {
+        const fakeTx = {
+          update: () => ({
+            set: (payload: unknown) => {
+              updatedPayloads.push(payload);
+              return { where: async () => {} };
+            },
+          }),
+          insert: () => ({
+            values: async (val: unknown) => {
+              insertedAuditEvents.push(val);
+            },
+          }),
+        };
+        return callback(fakeTx as never);
+      });
+
+      const result = await bulkApproveGroupJoinRequests("org-1", [
+        "inv-1",
+        "inv-2",
+      ]);
+      expect(result).toEqual({ success: true, data: { count: 2 } });
+      expect(updatedPayloads).toHaveLength(1);
+      expect((updatedPayloads[0] as { status: string }).status).toBe("pending");
+      expect(insertedAuditEvents).toHaveLength(1);
+      expect((insertedAuditEvents[0] as { action: string }).action).toBe(
+        "approval_granted_bulk",
+      );
+    });
+
+    it("bulkRemoveGroupMembers ignores managers and resets visitor registrations on visiting groups", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({ userId: "mgr-1", role: "hacker" }),
+      );
+      spyOn(db.query.member, "findFirst").mockResolvedValue({
+        role: "org_manager",
+      } as never);
+      spyOn(db.query.organization, "findFirst").mockResolvedValue({
+        id: "org-visit",
+        name: "KU Visiting",
+        slug: "ku-visit-123456",
+        metadata: {
+          type: "group_registration",
+          registrationType: "visiting",
+        },
+      } as never);
+      spyOn(db, "select").mockReturnValue({
+        from: () => ({
+          where: async () => [
+            { id: "mem-mgr", userId: "mgr-1", role: "org_manager" },
+            { id: "mem-1", userId: "student-1", role: "org_member" },
+            { id: "mem-2", userId: "student-2", role: "org_member" },
+          ],
+        }),
+      } as never);
+
+      let deleteCalls = 0;
+      const userUpdates: unknown[] = [];
+      spyOn(db, "transaction").mockImplementation(async (callback) => {
+        const fakeTx = {
+          delete: () => ({
+            where: async () => {
+              deleteCalls++;
+            },
+          }),
+          update: () => ({
+            set: (payload: unknown) => {
+              userUpdates.push(payload);
+              return { where: async () => {} };
+            },
+          }),
+          insert: () => ({
+            values: async () => {},
+          }),
+        };
+        return callback(fakeTx as never);
+      });
+
+      const result = await bulkRemoveGroupMembers("org-visit", [
+        "mem-mgr",
+        "mem-1",
+        "mem-2",
+      ]);
+      expect(result).toEqual({ success: true, data: { count: 2 } });
+      // 1 delete on memberTable + 1 delete on registrationInfoTable for visitors
+      expect(deleteCalls).toBe(2);
+      expect(userUpdates).toEqual([{ isRegistered: false, role: "hacker" }]);
+    });
+  });
+
+  describe("Turnstile verification gating", () => {
+    it("blocks explicit joinGroupRegistration and requestGroupApproval when Turnstile fails", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({ userId: "student-1", role: "hacker" }),
+      );
+      spyOn(turnstile, "verifyTurnstileToken").mockResolvedValue({
+        success: false,
+        error: "Bot verification failed. Please refresh and try again.",
+      });
+      const orgSpy = spyOn(db.query.organization, "findFirst");
+
+      const joinResult = await joinGroupRegistration("ku-123456", {
+        acceptedConsent: true,
+        turnstileToken: "bad-token",
+      });
+      expect(joinResult).toEqual({
+        success: false,
+        error: "Bot verification failed. Please refresh and try again.",
+      });
+
+      const approvalResult = await requestGroupApproval(
+        "ku-123456",
+        "bad-token",
+      );
+      expect(approvalResult).toEqual({
+        success: false,
+        error: "Bot verification failed. Please refresh and try again.",
+      });
+
+      expect(orgSpy).not.toHaveBeenCalled();
     });
   });
 });

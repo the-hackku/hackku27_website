@@ -8,7 +8,7 @@ export default function PrivacyPolicy() {
           HackKU Privacy Policy
         </h1>
         <p className="text-sm text-gray-500 text-center mb-8">
-          <strong>Last Updated:</strong> June 28, 2026
+          <strong>Last Updated:</strong> December 19, 2026
         </p>
 
         {/* Section 1 */}
@@ -200,23 +200,6 @@ export default function PrivacyPolicy() {
             Cloudflare Turnstile on authenticated areas of our website to
             evaluate browser telemetry and block malicious bot activity. Data
             processed by this security service is subject to the{" "}
-            <Link
-              href="https://www.cloudflare.com/privacypolicy/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-blue-600 hover:underline">
-              Cloudflare Privacy Policy
-            </Link>{" "}
-            and{" "}
-            <Link
-              href="https://www.cloudflare.com/terms/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-blue-600 hover:underline">
-              Cloudflare Terms of Service
-            </Link>
-            . Our technical use of this service and its data collection
-            parameters are explicitly detailed in Cloudflare's specific{" "}
             <Link
               href="https://www.cloudflare.com/turnstile-privacy-policy/"
               target="_blank"

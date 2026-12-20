@@ -2,12 +2,15 @@ import { ArrowRight, Ban, Clock, Users } from "lucide-react";
 import { headers } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { Suspense } from "react";
 import {
   evaluateGroupJoin,
   getPublicGroupInfo,
   joinGroupRegistration,
 } from "@/app/actions/groupRegistration/join";
 import { GroupJoinView } from "@/components/group-registration/GroupJoinView";
+import { GroupProgressTracker } from "@/components/group-registration/GroupProgressTracker";
+import { GroupCardSkeleton } from "@/components/group-registration/GroupSkeletons";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,10 +30,7 @@ interface GroupJoinPageProps {
   searchParams: Promise<{ newAccount?: string }>;
 }
 
-export default async function GroupJoinPage({
-  params,
-  searchParams,
-}: GroupJoinPageProps) {
+async function GroupJoinContent({ params, searchParams }: GroupJoinPageProps) {
   const [{ joinCode }, resolvedSearchParams, session] = await Promise.all([
     params,
     searchParams,
@@ -58,7 +58,10 @@ export default async function GroupJoinPage({
               </CardDescription>
             </CardHeader>
             <CardFooter>
-              <Button variant="outline" render={<Link href="/" />}>
+              <Button
+                variant="outline"
+                nativeButton={false}
+                render={<Link href="/" />}>
                 Return Home
               </Button>
             </CardFooter>
@@ -88,7 +91,10 @@ export default async function GroupJoinPage({
               </Alert>
             </CardContent>
             <CardFooter>
-              <Button variant="outline" render={<Link href="/" />}>
+              <Button
+                variant="outline"
+                nativeButton={false}
+                render={<Link href="/" />}>
                 Return Home
               </Button>
             </CardFooter>
@@ -119,7 +125,10 @@ export default async function GroupJoinPage({
               </Alert>
             </CardContent>
             <CardFooter>
-              <Button variant="outline" render={<Link href="/" />}>
+              <Button
+                variant="outline"
+                nativeButton={false}
+                render={<Link href="/" />}>
                 Return Home
               </Button>
             </CardFooter>
@@ -133,7 +142,8 @@ export default async function GroupJoinPage({
     )}&joinCode=${encodeURIComponent(joinCode)}`;
 
     return (
-      <div className="container mx-auto max-w-2xl px-4 py-12">
+      <div className="container mx-auto flex max-w-2xl flex-col gap-6 px-4 py-12">
+        <GroupProgressTracker stage="sign_in" className="mx-auto max-w-lg" />
         <Card className="w-full max-w-lg mx-auto">
           <CardHeader>
             <div className="flex items-center justify-between gap-2">
@@ -158,7 +168,7 @@ export default async function GroupJoinPage({
             </p>
           </CardContent>
           <CardFooter>
-            <Button render={<Link href={signInHref} />}>
+            <Button nativeButton={false} render={<Link href={signInHref} />}>
               Continue to Sign In
               <ArrowRight data-icon="inline-end" />
             </Button>
@@ -191,5 +201,13 @@ export default async function GroupJoinPage({
     <div className="container mx-auto max-w-2xl px-4 py-12">
       <GroupJoinView joinCode={joinCode} evaluation={evaluation} />
     </div>
+  );
+}
+
+export default function GroupJoinPage(props: GroupJoinPageProps) {
+  return (
+    <Suspense fallback={<GroupCardSkeleton />}>
+      <GroupJoinContent {...props} />
+    </Suspense>
   );
 }

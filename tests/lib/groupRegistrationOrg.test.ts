@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import {
+  computeGroupProgressSteps,
   GROUP_REGISTRATION_METADATA_TYPE,
   generateGroupJoinCode,
+  getGroupProgressStageFromEvaluation,
   groupRegistrationMetadataSchema,
   isGroupCutoffPassed,
   matchesAllowedEmailDomain,
@@ -21,16 +23,24 @@ describe("types/schemas/groupRegistrationOrg", () => {
       expect(result.success).toBe(false);
     });
 
-    it("rejects personal identity and waiver fields inside prefilledQuestions", () => {
-      const result = groupRegistrationMetadataSchema.safeParse({
-        type: GROUP_REGISTRATION_METADATA_TYPE,
-        registrationType: "participating",
-        prefilledQuestions: {
-          firstName: "Locked",
-          agreeHackKUCode: true,
-        },
-      });
-      expect(result.success).toBe(false);
+    it("rejects non-lockable personal identity, preference, and waiver fields inside prefilledQuestions", () => {
+      for (const disallowed of [
+        { firstName: "Locked" },
+        { agreeHackKUCode: true },
+        { tShirtSize: "M" },
+        { dietaryRestrictions: "Vegan" },
+        { specialAccommodations: "None" },
+        { shareWithMLH: true },
+        { receiveEmails: true },
+        { shareEmailWithSponsors: true },
+      ]) {
+        const result = groupRegistrationMetadataSchema.safeParse({
+          type: GROUP_REGISTRATION_METADATA_TYPE,
+          registrationType: "participating",
+          prefilledQuestions: disallowed,
+        });
+        expect(result.success).toBe(false);
+      }
     });
 
     it("rejects zero, negative, or non-integer headCount values", () => {
@@ -101,6 +111,118 @@ describe("types/schemas/groupRegistrationOrg", () => {
         }),
       );
       expect(parsed?.registrationType).toBe("participating");
+    });
+  });
+
+  describe("computeGroupProgressSteps", () => {
+    it("always includes the Approval step and marks it completed when skipped", () => {
+      const steps = computeGroupProgressSteps("join_group", {
+        requireApproval: false,
+      });
+      expect(steps.map((s) => [s.id, s.state])).toEqual([
+        ["sign_in", "completed"],
+        ["approval", "completed"],
+        ["join_group", "current"],
+        ["registration", "upcoming"],
+        ["complete", "upcoming"],
+      ]);
+    });
+
+    it("tracks approval_pending, registration, and complete stages accurately", () => {
+      expect(
+        computeGroupProgressSteps("approval_pending", {
+          requireApproval: true,
+        }).map((s) => s.state),
+      ).toEqual(["completed", "current", "upcoming", "upcoming", "upcoming"]);
+
+      expect(
+        computeGroupProgressSteps("registration", {
+          requireApproval: false,
+        }).map((s) => s.state),
+      ).toEqual([
+        "completed",
+        "completed",
+        "completed",
+        "current",
+        "upcoming",
+      ]);
+
+      expect(
+        computeGroupProgressSteps("complete", {
+          requireApproval: true,
+        }).map((s) => s.state),
+      ).toEqual([
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+      ]);
+    });
+    it("distinguishes blocked approval_rejected and blocked join_group based on requireApproval", () => {
+      expect(
+        computeGroupProgressSteps("approval_rejected", {
+          requireApproval: true,
+        }).map((s) => [s.id, s.state]),
+      ).toEqual([
+        ["sign_in", "completed"],
+        ["approval", "blocked"],
+        ["join_group", "upcoming"],
+        ["registration", "upcoming"],
+        ["complete", "upcoming"],
+      ]);
+
+      expect(
+        computeGroupProgressSteps("blocked", {
+          requireApproval: false,
+        }).map((s) => [s.id, s.state]),
+      ).toEqual([
+        ["sign_in", "completed"],
+        ["approval", "completed"],
+        ["join_group", "blocked"],
+        ["registration", "upcoming"],
+        ["complete", "upcoming"],
+      ]);
+
+      expect(
+        computeGroupProgressSteps("blocked", {
+          requireApproval: true,
+        }).map((s) => [s.id, s.state]),
+      ).toEqual([
+        ["sign_in", "completed"],
+        ["approval", "upcoming"],
+        ["join_group", "blocked"],
+        ["registration", "upcoming"],
+        ["complete", "upcoming"],
+      ]);
+    });
+
+    it("maps GroupJoinEvaluation statuses to the expected progress stage", () => {
+      expect(getGroupProgressStageFromEvaluation({ status: "not_found" })).toBe(
+        null,
+      );
+      expect(
+        getGroupProgressStageFromEvaluation({
+          status: "approval_pending",
+          groupName: "KU",
+        }),
+      ).toBe("approval_pending");
+      expect(
+        getGroupProgressStageFromEvaluation({
+          status: "already_member",
+          groupName: "KU",
+          registrationType: "participating",
+          isRegistered: false,
+        }),
+      ).toBe("registration");
+      expect(
+        getGroupProgressStageFromEvaluation({
+          status: "already_member",
+          groupName: "KU",
+          registrationType: "participating",
+          isRegistered: true,
+        }),
+      ).toBe("complete");
     });
   });
 });

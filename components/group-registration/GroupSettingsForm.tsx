@@ -1,9 +1,12 @@
 "use client";
 
 import { Plus, Save, Trash2 } from "lucide-react";
-import { useState, useTransition } from "react";
+import { useId, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { updateGroupRegistration } from "@/app/actions/groupRegistration/manage";
+import { CountryCombobox } from "@/components/customui/CountrySelect";
+import { PhoneInput } from "@/components/customui/PhoneInput";
+import { predefinedSchools } from "@/components/forms/predefinedOptions";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,7 +17,15 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+  useComboboxAnchor,
+} from "@/components/ui/combobox";
 import {
   Field,
   FieldDescription,
@@ -38,6 +49,7 @@ import {
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   type GroupRegistrationSummary,
@@ -49,7 +61,6 @@ import {
   type SupportedSignInProvider,
   supportedSignInProviderValues,
 } from "@/types/schemas/groupRegistrationOrg";
-import { tShirtSizeValues } from "@/types/schemas/participantForm";
 
 const LEVEL_OF_STUDY_OPTIONS = [
   "High School",
@@ -58,17 +69,11 @@ const LEVEL_OF_STUDY_OPTIONS = [
   "Other",
 ] as const;
 
-const BOOLEAN_PREFILLED_KEYS = new Set<PrefilledQuestionKey>([
-  "shareWithMLH",
-  "receiveEmails",
-  "shareEmailWithSponsors",
-]);
-
 const ARRAY_PREFILLED_KEYS = new Set<PrefilledQuestionKey>(["major", "minor"]);
 
-const ALL_PREFILLED_KEYS = Object.keys(
-  PREFILLED_QUESTION_LABELS,
-) as PrefilledQuestionKey[];
+const SELECTABLE_PREFILLED_KEYS = (
+  Object.keys(PREFILLED_QUESTION_LABELS) as PrefilledQuestionKey[]
+).filter((key) => key !== "otherSchool");
 
 function toLocalDatetimeInput(iso?: string): string {
   if (!iso) {
@@ -80,6 +85,54 @@ function toLocalDatetimeInput(iso?: string): string {
   }
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function SchoolPrefillCombobox({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange(nextValue: string): void;
+}) {
+  const inputId = useId();
+  const anchor = useComboboxAnchor();
+
+  return (
+    <Combobox
+      items={predefinedSchools}
+      value={value}
+      onValueChange={(val) => {
+        onChange(typeof val === "string" ? val : "");
+      }}>
+      <div ref={anchor} className="w-full max-w-md">
+        <ComboboxInput
+          id={inputId}
+          placeholder="Search for your school..."
+          className="bg-white"
+        />
+      </div>
+      <ComboboxContent anchor={anchor} className="bg-white">
+        <ComboboxEmpty>No schools found.</ComboboxEmpty>
+        <ComboboxList>
+          {(item) => (
+            <ComboboxItem
+              key={item.value}
+              value={item.value}
+              className="bg-white">
+              {item.label}
+            </ComboboxItem>
+          )}
+        </ComboboxList>
+        <div className="border-t border-slate-100 p-1">
+          <ComboboxItem
+            value="Other"
+            className="cursor-pointer font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900">
+            Other / Not Listed
+          </ComboboxItem>
+        </div>
+      </ComboboxContent>
+    </Combobox>
+  );
 }
 
 interface GroupSettingsFormProps {
@@ -108,6 +161,9 @@ export function GroupSettingsForm({
       ? String(group.metadata.headCount)
       : "",
   );
+  const [requireApproval, setRequireApproval] = useState(
+    Boolean(group.metadata.requireApproval),
+  );
   const [prefilled, setPrefilled] = useState<Record<string, unknown>>(() => ({
     ...(group.metadata.prefilledQuestions ?? {}),
   }));
@@ -118,8 +174,12 @@ export function GroupSettingsForm({
   const registeredMemberCount = group.members.filter(
     (m) => m.isRegistered,
   ).length;
-  const activePrefilledKeys = Object.keys(prefilled) as PrefilledQuestionKey[];
-  const availableFieldKeys = ALL_PREFILLED_KEYS.filter(
+  const activePrefilledKeys = (
+    Object.keys(prefilled) as PrefilledQuestionKey[]
+  ).filter((key) =>
+    key === "otherSchool" ? prefilled.currentSchool === "Other" : true,
+  );
+  const availableFieldKeys = SELECTABLE_PREFILLED_KEYS.filter(
     (key) => !(key in prefilled),
   );
 
@@ -129,14 +189,10 @@ export function GroupSettingsForm({
     }
     const key = nextFieldKey as PrefilledQuestionKey;
     let initialValue: unknown = "";
-    if (BOOLEAN_PREFILLED_KEYS.has(key)) {
-      initialValue = true;
-    } else if (ARRAY_PREFILLED_KEYS.has(key)) {
+    if (ARRAY_PREFILLED_KEYS.has(key)) {
       initialValue = [];
     } else if (key === "levelOfStudy") {
       initialValue = "High School";
-    } else if (key === "tShirtSize") {
-      initialValue = "M";
     }
     setPrefilled((prev) => ({ ...prev, [key]: initialValue }));
     setNextFieldKey("");
@@ -146,6 +202,9 @@ export function GroupSettingsForm({
     setPrefilled((prev) => {
       const next = { ...prev };
       delete next[key];
+      if (key === "currentSchool") {
+        delete next.otherSchool;
+      }
       return next;
     });
   };
@@ -181,6 +240,7 @@ export function GroupSettingsForm({
         allowedEmailDomain: trimmedDomain ? trimmedDomain : null,
         visitStartTime: visitIso,
         headCount: parsedHeadCount,
+        requireApproval,
         prefilledQuestions:
           registrationType === "participating" &&
           Object.keys(cleanedPrefilled).length > 0
@@ -238,13 +298,12 @@ export function GroupSettingsForm({
                   }
                 }}
                 disabled={hasStudentMembers}
-                variant="outline">
+                variant="outline"
+                className="flex flex-wrap">
                 <ToggleGroupItem value="participating">
-                  Participating (Hackers)
+                  Participating
                 </ToggleGroupItem>
-                <ToggleGroupItem value="visiting">
-                  Visiting (Short Form)
-                </ToggleGroupItem>
+                <ToggleGroupItem value="visiting">Visiting</ToggleGroupItem>
               </ToggleGroup>
               <FieldDescription>
                 {hasStudentMembers
@@ -359,6 +418,26 @@ export function GroupSettingsForm({
                 this group&apos;s link.
               </FieldDescription>
             </Field>
+
+            <Field>
+              <div className="flex items-center justify-between gap-4 rounded-md border p-3">
+                <div className="flex flex-col gap-0.5">
+                  <FieldLabel htmlFor={`group-approval-${group.id}`}>
+                    Require Approval to Join
+                  </FieldLabel>
+                  <FieldDescription>
+                    Students must request approval after signing in. Once
+                    approved by a manager or admin, they can refresh or revisit
+                    the link to continue.
+                  </FieldDescription>
+                </div>
+                <Switch
+                  id={`group-approval-${group.id}`}
+                  checked={requireApproval}
+                  onCheckedChange={setRequireApproval}
+                />
+              </div>
+            </Field>
           </FieldGroup>
 
           {registrationType === "participating" ? (
@@ -427,20 +506,50 @@ export function GroupSettingsForm({
                               {PREFILLED_QUESTION_LABELS[key]}
                             </span>
 
-                            {BOOLEAN_PREFILLED_KEYS.has(key) ? (
-                              <div className="flex items-center gap-2">
-                                <Checkbox
-                                  checked={Boolean(val)}
-                                  onCheckedChange={(checked) =>
+                            {key === "currentSchool" ? (
+                              <SchoolPrefillCombobox
+                                value={String(val ?? "")}
+                                onChange={(next) =>
+                                  setPrefilled((prev) => {
+                                    const updated: Record<string, unknown> = {
+                                      ...prev,
+                                      currentSchool: next,
+                                    };
+                                    if (next === "Other") {
+                                      if (!("otherSchool" in updated)) {
+                                        updated.otherSchool = "";
+                                      }
+                                    } else {
+                                      delete updated.otherSchool;
+                                    }
+                                    return updated;
+                                  })
+                                }
+                              />
+                            ) : key === "countryOfResidence" ? (
+                              <div className="w-full max-w-md">
+                                <CountryCombobox
+                                  value={String(val ?? "")}
+                                  onChange={(next) =>
                                     setPrefilled((prev) => ({
                                       ...prev,
-                                      [key]: Boolean(checked),
+                                      countryOfResidence: next ?? "",
                                     }))
                                   }
                                 />
-                                <span className="text-sm text-muted-foreground">
-                                  {val ? "Checked (Yes)" : "Unchecked (No)"}
-                                </span>
+                              </div>
+                            ) : key === "chaperonePhoneNumber" ? (
+                              <div className="w-full max-w-md">
+                                <PhoneInput
+                                  value={String(val ?? "")}
+                                  onChange={(next) =>
+                                    setPrefilled((prev) => ({
+                                      ...prev,
+                                      chaperonePhoneNumber: next ?? "",
+                                    }))
+                                  }
+                                  className="w-full bg-white text-base"
+                                />
                               </div>
                             ) : key === "levelOfStudy" ? (
                               <Select
@@ -459,28 +568,6 @@ export function GroupSettingsForm({
                                     {LEVEL_OF_STUDY_OPTIONS.map((opt) => (
                                       <SelectItem key={opt} value={opt}>
                                         {opt}
-                                      </SelectItem>
-                                    ))}
-                                  </SelectGroup>
-                                </SelectContent>
-                              </Select>
-                            ) : key === "tShirtSize" ? (
-                              <Select
-                                value={String(val ?? "")}
-                                onValueChange={(next) =>
-                                  setPrefilled((prev) => ({
-                                    ...prev,
-                                    [key]: next ?? "",
-                                  }))
-                                }>
-                                <SelectTrigger className="w-full max-w-xs">
-                                  <SelectValue placeholder="Select size..." />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectGroup>
-                                    {tShirtSizeValues.map((size) => (
-                                      <SelectItem key={size} value={size}>
-                                        {size}
                                       </SelectItem>
                                     ))}
                                   </SelectGroup>

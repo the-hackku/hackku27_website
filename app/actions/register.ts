@@ -11,6 +11,11 @@ import {
 import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import {
+  TURNSTILE_ACTIONS,
+  type TurnstileAction,
+  verifyTurnstileToken,
+} from "@/lib/turnstile";
+import {
   type AnyRegistrationData,
   judgeRegistrationSchema,
   mentorRegistrationSchema,
@@ -32,6 +37,19 @@ function getSchemaForRole(role: Exclude<RegisterableRole, "visitor">) {
   }
 }
 
+function getTurnstileActionForRole(role: RegisterableRole): TurnstileAction {
+  switch (role) {
+    case "hacker":
+      return TURNSTILE_ACTIONS.registerParticipant;
+    case "visitor":
+      return TURNSTILE_ACTIONS.registerVisitor;
+    case "mentor":
+      return TURNSTILE_ACTIONS.registerMentor;
+    case "judge":
+      return TURNSTILE_ACTIONS.registerJudge;
+  }
+}
+
 export type RegisterUserResult =
   | { success: true }
   | {
@@ -44,6 +62,7 @@ export async function registerUser(
   data: AnyRegistrationData,
   resumeUrl?: string,
   role: RegisterableRole = "hacker",
+  turnstileToken?: string,
 ): Promise<RegisterUserResult> {
   // Authenticate the user (bypass cookie cache for state-changing write).
   const session = await getAuthorizedSession({ skipCache: true });
@@ -71,6 +90,17 @@ export async function registerUser(
     return {
       success: false,
       error: `You do not hold the "${validatedRole}" role required for this registration.`,
+    };
+  }
+
+  const turnstileResult = await verifyTurnstileToken({
+    token: turnstileToken,
+    expectedAction: getTurnstileActionForRole(validatedRole),
+  });
+  if (!turnstileResult.success) {
+    return {
+      success: false,
+      error: turnstileResult.error,
     };
   }
 
@@ -214,6 +244,132 @@ export async function registerUser(
       .set({ isRegistered: true })
       .where(eq(userTable.id, session.session.userId));
   });
+
+  revalidatePath("/register");
+  revalidatePath("/profile");
+
+  return { success: true };
+}
+
+/**
+ * Updates an existing user's registration record.
+ * Enforces any group-locked `prefilledQuestions` server-side for participating group members.
+ */
+export async function updateRegistration(
+  data: AnyRegistrationData,
+  resumeUrl?: string,
+): Promise<RegisterUserResult> {
+  const session = await getAuthorizedSession({ skipCache: true });
+  const { userId } = session.session;
+
+  const existingRegistration = await db.query.registrationInfo.findFirst({
+    where: { userId },
+    columns: { id: true, role: true, resumeUrl: true },
+  });
+  if (!existingRegistration) {
+    return {
+      success: false,
+      error: "No existing registration found to update.",
+    };
+  }
+
+  if (existingRegistration.role === "visitor") {
+    const parsedVisitor = visitorRegistrationSchema.safeParse(data);
+    if (!parsedVisitor.success) {
+      const flattened = z.flattenError(parsedVisitor.error);
+      return {
+        success: false,
+        error:
+          parsedVisitor.error.issues[0]?.message ??
+          "Invalid visitor registration data.",
+        fieldErrors: flattened.fieldErrors,
+      };
+    }
+
+    const { firstName, lastName, agreeHackKUCode, agreeMLHCode, photoWaiver } =
+      parsedVisitor.data;
+
+    await db
+      .update(registrationInfoTable)
+      .set({
+        firstName,
+        lastName,
+        agreeHackKUCode,
+        agreeMLHCode,
+        photoWaiver,
+      })
+      .where(eq(registrationInfoTable.id, existingRegistration.id));
+
+    revalidatePath("/register");
+    revalidatePath("/profile");
+
+    return { success: true };
+  }
+
+  let lockedPrefilledFields: Record<string, unknown> = {};
+  if (existingRegistration.role === "hacker") {
+    const activeGroup = await getUserActiveStudentGroup(userId);
+    if (
+      activeGroup?.metadata.registrationType === "participating" &&
+      activeGroup.metadata.prefilledQuestions
+    ) {
+      lockedPrefilledFields = Object.fromEntries(
+        Object.entries(activeGroup.metadata.prefilledQuestions).filter(
+          ([, value]) => value !== undefined,
+        ),
+      );
+    }
+  }
+
+  const dataWithResume = data as Record<string, unknown>;
+  const payload = {
+    ...dataWithResume,
+    ...lockedPrefilledFields,
+    resumeUrl:
+      resumeUrl ||
+      dataWithResume.resumeUrl ||
+      existingRegistration.resumeUrl ||
+      undefined,
+  };
+  const schema = getSchemaForRole(existingRegistration.role);
+  const parsed = schema.safeParse(payload);
+  if (!parsed.success) {
+    const flattened = z.flattenError(parsed.error);
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid registration data.",
+      fieldErrors: flattened.fieldErrors,
+    };
+  }
+
+  const {
+    firstName,
+    lastName,
+    resumeUrl: validatedResumeUrl,
+    tShirtSize,
+    dietaryRestrictions,
+    specialAccommodations,
+    agreeHackKUCode,
+    agreeMLHCode,
+    photoWaiver,
+    ...roleInfo
+  } = parsed.data;
+
+  await db
+    .update(registrationInfoTable)
+    .set({
+      firstName,
+      lastName,
+      resumeUrl: validatedResumeUrl ?? null,
+      tShirtSize,
+      dietaryRestrictions: dietaryRestrictions ?? null,
+      specialAccommodations: specialAccommodations ?? null,
+      agreeHackKUCode,
+      agreeMLHCode,
+      photoWaiver,
+      roleInfo: roleInfo as RegistrationRoleInfo,
+    })
+    .where(eq(registrationInfoTable.id, existingRegistration.id));
 
   revalidatePath("/register");
   revalidatePath("/profile");

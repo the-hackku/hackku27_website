@@ -57,7 +57,10 @@ mock.module("next/cache", () => ({
 }));
 
 const { auth } = await import("@/lib/auth/auth");
-const { registerUser } = await import("@/app/actions/register");
+const turnstile = await import("@/lib/turnstile");
+const { registerUser, updateRegistration } = await import(
+  "@/app/actions/register"
+);
 
 type SessionReturn = NonNullable<
   Awaited<ReturnType<typeof auth.api.getSession>>
@@ -183,7 +186,10 @@ function setupTransactionMock(): MockTxSpies {
 
 describe("app/actions/register > registerUser", () => {
   beforeEach(() => {
-    // Default: user is not in any group registration
+    // Default: Turnstile passes and user is not in any group registration
+    spyOn(turnstile, "verifyTurnstileToken").mockResolvedValue({
+      success: true,
+    });
     spyOn(db, "select").mockReturnValue({
       from: () => ({
         innerJoin: () => ({
@@ -739,7 +745,6 @@ describe("app/actions/register > registerUser", () => {
                     chaperoneLastName: "Teacher",
                     chaperoneEmail: "pat@ku.edu",
                     chaperonePhoneNumber: "+17855550199",
-                    tShirtSize: "L",
                   },
                 },
               },
@@ -749,24 +754,134 @@ describe("app/actions/register > registerUser", () => {
       } as never);
       const txSpies = setupTransactionMock();
 
-      // Client tries to submit tampered school & tShirtSize
+      // Client tries to submit tampered school & levelOfStudy
       const result = await registerUser(
         makeValidHackerData({
           currentSchool: "Tampered School",
           levelOfStudy: "Undergraduate",
-          tShirtSize: "S",
         }),
       );
 
       expect(result).toEqual({ success: true });
       expect(txSpies.insertedValues[0]).toMatchObject({
-        tShirtSize: "L",
         roleInfo: expect.objectContaining({
           currentSchool: "University of Kansas",
           levelOfStudy: "High School",
           chaperoneEmail: "pat@ku.edu",
         }),
       });
+    });
+  });
+
+  describe("updateRegistration", () => {
+    it("rejects when user has no existing registration record", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({ userId: "user-1", role: "hacker" }),
+      );
+      spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue(
+        undefined,
+      );
+
+      const result = await updateRegistration(makeValidHackerData());
+      expect(result).toEqual({
+        success: false,
+        error: "No existing registration found to update.",
+      });
+    });
+
+    it("updates unlocked fields while enforcing locked prefilledQuestions server-side", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({
+          userId: "group-hacker-1",
+          role: "hacker",
+          isRegistered: true,
+        }),
+      );
+      spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue({
+        id: "reg-1",
+        role: "hacker",
+        resumeUrl: "https://blob.example.com/old.pdf",
+      } as never);
+      spyOn(db, "select").mockReturnValue({
+        from: () => ({
+          innerJoin: () => ({
+            where: async () => [
+              {
+                memberId: "mem-1",
+                memberRole: "org_member",
+                organizationId: "org-part",
+                name: "University of Kansas Participating",
+                slug: "ku-part-123456",
+                metadata: {
+                  type: "group_registration",
+                  registrationType: "participating",
+                  prefilledQuestions: {
+                    currentSchool: "University of Kansas",
+                    levelOfStudy: "Undergraduate",
+                  },
+                },
+              },
+            ],
+          }),
+        }),
+      } as never);
+
+      let updatedPayload: Record<string, unknown> | undefined;
+      spyOn(db, "update").mockReturnValue({
+        set: (vals: Record<string, unknown>) => {
+          updatedPayload = vals;
+          return {
+            where: async () => {},
+          };
+        },
+      } as never);
+
+      const result = await updateRegistration(
+        makeValidHackerData({
+          dietaryRestrictions: "Gluten-free",
+          currentSchool: "Tampered School",
+          levelOfStudy: "Graduate",
+        }),
+      );
+
+      expect(result).toEqual({ success: true });
+      expect(updatedPayload).toMatchObject({
+        dietaryRestrictions: "Gluten-free",
+        roleInfo: expect.objectContaining({
+          currentSchool: "University of Kansas",
+          levelOfStudy: "Undergraduate",
+        }),
+      });
+      expect(mockRevalidatePath).toHaveBeenCalledWith("/register");
+      expect(mockRevalidatePath).toHaveBeenCalledWith("/profile");
+    });
+  });
+
+  describe("Turnstile verification", () => {
+    it("rejects registerUser before touching the database when Turnstile verification fails", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({ role: "hacker", isRegistered: false }),
+      );
+      spyOn(turnstile, "verifyTurnstileToken").mockResolvedValue({
+        success: false,
+        error: "Bot verification failed. Please refresh and try again.",
+      });
+      const findFirstSpy = spyOn(db.query.registrationInfo, "findFirst");
+      const txSpy = spyOn(db, "transaction");
+
+      const result = await registerUser(
+        makeValidHackerData(),
+        undefined,
+        "hacker",
+        "invalid-token",
+      );
+
+      expect(result).toEqual({
+        success: false,
+        error: "Bot verification failed. Please refresh and try again.",
+      });
+      expect(findFirstSpy).not.toHaveBeenCalled();
+      expect(txSpy).not.toHaveBeenCalled();
     });
   });
 });

@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { registerUser } from "@/app/actions/register";
 import { GenericForm } from "@/components/forms/GenericForm";
@@ -10,9 +9,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { event } from "@/constants";
 import type { FormConfig } from "@/types/form";
 import {
+  clientParticipantRegistrationSchema,
   type ParticipantRegistrationData,
-  participantRegistrationSchema,
 } from "@/types/schemas/participantForm";
+import { TURNSTILE_ACTIONS } from "@/types/turnstile";
 import {
   predefinedMajors,
   predefinedMinors,
@@ -31,8 +31,6 @@ export function RegistrationForm({
   lockedFields?: Partial<ParticipantRegistrationData>;
   groupName?: string;
 }) {
-  const router = useRouter();
-
   const formConfig: FormConfig<ParticipantRegistrationData> = {
     // --- Personal Information ---
     firstName: {
@@ -154,10 +152,12 @@ export function RegistrationForm({
       renderIf: (v) => v.levelOfStudy !== "High School",
     },
     resumeUrl: {
-      type: "file",
+      type: "pdf",
       label: "Upload Resume (PDF)",
       required: false,
+      fullWidth: true,
       group: "Education Information",
+      preferredMaxPages: 2,
     },
 
     // --- Chaperone Information (Conditional) ---
@@ -321,67 +321,89 @@ export function RegistrationForm({
     },
   };
 
-  const onSubmit = (data: ParticipantRegistrationData) => {
-    toast.promise(
-      (async () => {
-        let uploadedResumeUrl: string | undefined;
+  const onSubmit = async (
+    data: ParticipantRegistrationData,
+    turnstileToken?: string,
+  ) => {
+    const submission = (async () => {
+      let uploadedResumeUrl: string | undefined;
 
-        // react-hook-form binds file inputs to a FileList
-        const fileList = data.resumeUrl as unknown as FileList;
-        const file = fileList?.[0];
+      // Support both direct File (from PdfUploadField) and FileList (fallback)
+      const rawResume = data.resumeUrl as unknown;
+      const file =
+        rawResume instanceof File
+          ? rawResume
+          : (rawResume as FileList | undefined)?.[0];
 
-        // Ensure we only process if a real file was selected
-        if (file instanceof File) {
-          const formData = new FormData();
-          formData.append("file", file);
+      // Ensure we only process if a real file was selected
+      if (file instanceof File) {
+        const formData = new FormData();
+        formData.append("file", file);
 
-          const response = await fetch(
-            `/api/upload?filename=${encodeURIComponent(file.name)}`,
-            {
-              method: "POST",
-              body: formData,
-            },
-          );
+        const response = await fetch(
+          `/api/upload?filename=${encodeURIComponent(file.name)}`,
+          {
+            method: "POST",
+            body: formData,
+          },
+        );
 
-          if (!response.ok) {
-            throw new Error("File upload failed");
-          }
-
-          const result = await response.json();
-          uploadedResumeUrl = result.downloadUrl;
+        if (!response.ok) {
+          throw new Error("File upload failed");
         }
 
-        // We replace the FileList object on the payload with the actual URL before submission
-        const finalData = {
-          ...data,
-          currentSchool:
-            data.currentSchool === "Other" && data.otherSchool
-              ? data.otherSchool.trim()
-              : data.currentSchool,
-          otherSchool: undefined,
-          resumeUrl: uploadedResumeUrl || undefined,
-        };
+        const result = await response.json();
+        uploadedResumeUrl = result.downloadUrl;
+      }
 
-        await registerUser(finalData, uploadedResumeUrl);
-      })(),
-      {
-        loading: "Submitting registration...",
-        success: (
-          <div>
-            Registration successful!
-            {/* Please join our discord{" "}
-            <a
-              className="text-blue-500 font-bold"
-              href={event.socials.discordInvite}>
-              here
-            </a>
-            ! */}
-          </div>
-        ),
-        error: "Registration failed. Please try again.",
-      },
-    );
-    window.location.replace("/");
+      // We replace the FileList object on the payload with the actual URL before submission
+      const finalData = {
+        ...data,
+        currentSchool:
+          data.currentSchool === "Other" && data.otherSchool
+            ? data.otherSchool.trim()
+            : data.currentSchool,
+        otherSchool: undefined,
+        resumeUrl: uploadedResumeUrl || undefined,
+      };
+
+      const registerResult = await registerUser(
+        finalData,
+        uploadedResumeUrl,
+        "hacker",
+        turnstileToken,
+      );
+      if (!registerResult.success) {
+        throw new Error(registerResult.error);
+      }
+    })();
+
+    toast.promise(submission, {
+      loading: "Submitting registration...",
+      success: (
+        <div>
+          Registration successful!
+          {/* Please join our discord{" "}
+          <a
+            className="text-blue-500 font-bold"
+            href={event.socials.discordInvite}>
+            here
+          </a>
+          ! */}
+        </div>
+      ),
+      error: (err) =>
+        err instanceof Error
+          ? err.message
+          : "Registration failed. Please try again.",
+    });
+
+    try {
+      await submission;
+      window.location.replace("/");
+    } catch {
+      // Error toast is already displayed by toast.promise
+    }
   };
 
   return (
@@ -427,13 +449,14 @@ export function RegistrationForm({
 
       <CardContent>
         <GenericForm
-          schema={participantRegistrationSchema as never}
+          schema={clientParticipantRegistrationSchema as never}
           config={formConfig}
           onSubmit={onSubmit}
           defaultValues={prefillData ?? undefined}
           lockedFields={lockedFields}
           localStorageKey={LOCAL_STORAGE_KEY}
           submitLabel="Register!"
+          turnstileAction={TURNSTILE_ACTIONS.registerParticipant}
         />
 
         <p className="text-xs text-center mt-8 text-gray-500">

@@ -6,6 +6,8 @@ const envSchema = z.object({
     .default("development"),
   BETTER_AUTH_URL: z.url(),
   BETTER_AUTH_SECRET: z.string(),
+  TURNSTILE_SECRET: z.string(),
+  TURNSTILE_HOSTNAMES: z.string(),
   BLOB_READ_WRITE_TOKEN: z.string(),
   AUTH_RESEND_KEY: z.string(),
   AUTH_GOOGLE_ID: z.string(),

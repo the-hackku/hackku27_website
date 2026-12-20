@@ -1,15 +1,25 @@
 "use client";
 
-import { Plus, Trash2, UserPlus, Users } from "lucide-react";
+import { Plus, Trash2, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useId, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { createGroupRegistration } from "@/app/actions/groupRegistration/manage";
 import {
-  assignGroupManager,
-  removeGroupManager,
-} from "@/app/actions/groupRegistration/members";
+  createGroupRegistration,
+  deleteGroupRegistration,
+} from "@/app/actions/groupRegistration/manage";
 import { GroupManagerWorkspace } from "@/components/group-registration/GroupManagerWorkspace";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -37,7 +47,6 @@ import {
 } from "@/components/ui/empty";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
@@ -68,27 +77,17 @@ export function AdminGroupRegistrationsClient({
   const router = useRouter();
   const groupNameInputId = useId();
   const headCountInputId = useId();
-  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(
-    initialGroups[0]?.id ?? null,
-  );
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newType, setNewType] =
     useState<GroupRegistrationType>("participating");
   const [newHeadCount, setNewHeadCount] = useState("");
-  const [managerDialogGroupId, setManagerDialogGroupId] = useState<
-    string | null
-  >(null);
-  const [managerEmail, setManagerEmail] = useState("");
   const [isPending, startTransition] = useTransition();
 
-  const managerDialogGroup =
-    initialGroups.find((g) => g.id === managerDialogGroupId) ?? null;
-
-  const selectedGroup =
-    initialGroups.find((g) => g.id === selectedGroupId) ??
-    initialGroups[0] ??
-    null;
+  const selectedGroup = selectedGroupId
+    ? (initialGroups.find((g) => g.id === selectedGroupId) ?? null)
+    : null;
 
   const handleCreate = (event: React.FormEvent) => {
     event.preventDefault();
@@ -115,34 +114,17 @@ export function AdminGroupRegistrationsClient({
     });
   };
 
-  const handleAssignManager = (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!managerDialogGroup) {
-      return;
-    }
+  const handleDeleteGroup = (organizationId: string, groupName: string) => {
     startTransition(async () => {
-      const result = await assignGroupManager(
-        managerDialogGroup.id,
-        managerEmail,
-      );
+      const result = await deleteGroupRegistration(organizationId);
       if (!result.success) {
         toast.error(result.error);
         return;
       }
-      toast.success("Manager assigned.");
-      setManagerEmail("");
-      router.refresh();
-    });
-  };
-
-  const handleRemoveManager = (organizationId: string, memberId: string) => {
-    startTransition(async () => {
-      const result = await removeGroupManager(organizationId, memberId);
-      if (!result.success) {
-        toast.error(result.error);
-        return;
+      toast.success(`Deleted group registration "${groupName}".`);
+      if (selectedGroupId === organizationId) {
+        setSelectedGroupId(null);
       }
-      toast.success("Manager removed.");
       router.refresh();
     });
   };
@@ -265,196 +247,292 @@ export function AdminGroupRegistrationsClient({
               </EmptyHeader>
             </Empty>
           ) : (
-            <div className="rounded-md border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Group</TableHead>
-                    <TableHead>Type</TableHead>
-                    <TableHead>Join Code</TableHead>
-                    <TableHead>Restrictions</TableHead>
-                    <TableHead>Members</TableHead>
-                    <TableHead>Managers</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {initialGroups.map((group) => {
-                    const isSelected = selectedGroup?.id === group.id;
-                    return (
-                      <TableRow
-                        key={group.id}
-                        data-state={isSelected ? "selected" : undefined}>
-                        <TableCell className="font-medium">
-                          {group.name}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="secondary">
-                            {group.metadata.registrationType === "visiting"
-                              ? "Visiting"
-                              : "Participating"}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <code className="font-mono text-xs">
+            <>
+              {/* Mobile card layout */}
+              <div className="flex flex-col gap-3 md:hidden">
+                {initialGroups.map((group) => {
+                  const memberSummary =
+                    group.metadata.headCount !== undefined
+                      ? `${group.members.length} / ${group.metadata.headCount}`
+                      : String(group.members.length);
+                  return (
+                    <div
+                      key={group.id}
+                      className="flex flex-col gap-3 rounded-lg border bg-card p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <h3 className="break-words font-semibold text-sm leading-snug">
+                            {group.name}
+                          </h3>
+                          <p className="mt-1 font-mono text-xs text-muted-foreground break-all">
                             {group.slug}
-                          </code>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-wrap gap-1">
-                            {group.metadata.requiredSignInProvider ? (
-                              <Badge variant="outline">
-                                {
-                                  SIGN_IN_PROVIDER_LABELS[
-                                    group.metadata.requiredSignInProvider
-                                  ]
-                                }
-                              </Badge>
-                            ) : null}
-                            {group.metadata.allowedEmailDomain ? (
-                              <Badge variant="outline">
-                                @{group.metadata.allowedEmailDomain}
-                              </Badge>
-                            ) : null}
-                            {group.metadata.visitStartTime ? (
-                              <Badge variant="outline">Cutoff set</Badge>
-                            ) : null}
-                            {!(
-                              group.metadata.requiredSignInProvider ||
-                              group.metadata.allowedEmailDomain ||
-                              group.metadata.visitStartTime
-                            ) ? (
-                              <span className="text-xs text-muted-foreground">
-                                None
-                              </span>
-                            ) : null}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          {group.metadata.headCount !== undefined
-                            ? `${group.members.length} / ${group.metadata.headCount}`
-                            : group.members.length}
-                        </TableCell>
-                        <TableCell>{group.managers.length}</TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex justify-end gap-2">
-                            {canManage ? (
+                          </p>
+                        </div>
+                        <Badge variant="secondary" className="shrink-0">
+                          {group.metadata.registrationType === "visiting"
+                            ? "Visiting"
+                            : "Participating"}
+                        </Badge>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        <Badge variant="outline">
+                          Members: {memberSummary}
+                        </Badge>
+                        <Badge variant="outline">
+                          Managers: {group.managers.length}
+                        </Badge>
+                        {group.metadata.requiredSignInProvider ? (
+                          <Badge variant="outline">
+                            {
+                              SIGN_IN_PROVIDER_LABELS[
+                                group.metadata.requiredSignInProvider
+                              ]
+                            }
+                          </Badge>
+                        ) : null}
+                        {group.metadata.allowedEmailDomain ? (
+                          <Badge variant="outline">
+                            @{group.metadata.allowedEmailDomain}
+                          </Badge>
+                        ) : null}
+                        {group.metadata.visitStartTime ? (
+                          <Badge variant="outline">Cutoff set</Badge>
+                        ) : null}
+                        {group.metadata.requireApproval ? (
+                          <Badge variant="outline">Approval required</Badge>
+                        ) : null}
+                      </div>
+
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {canManage ? (
+                          <Button
+                            size="sm"
+                            className="flex-1"
+                            onClick={() => setSelectedGroupId(group.id)}>
+                            Manage
+                          </Button>
+                        ) : null}
+                        {canManage ? (
+                          <AlertDialog>
+                            <AlertDialogTrigger
+                              render={
+                                <Button
+                                  variant="destructive"
+                                  size="sm"
+                                  disabled={isPending}
+                                  aria-label={`Delete ${group.name}`}
+                                />
+                              }>
+                              <Trash2 />
+                            </AlertDialogTrigger>
+                            <AlertDialogContent>
+                              <AlertDialogHeader>
+                                <AlertDialogTitle>
+                                  Delete {group.name}?
+                                </AlertDialogTitle>
+                                <AlertDialogDescription>
+                                  This permanently deletes{" "}
+                                  <strong>{group.name}</strong> and removes all
+                                  member and manager links.{" "}
+                                  {group.metadata.registrationType ===
+                                  "visiting"
+                                    ? "Any registered visitors in this group will have their visitor registration reset."
+                                    : "Participating members will keep their registration with previously locked fields unlocked."}
+                                </AlertDialogDescription>
+                              </AlertDialogHeader>
+                              <AlertDialogFooter>
+                                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                                <AlertDialogAction
+                                  onClick={() =>
+                                    handleDeleteGroup(group.id, group.name)
+                                  }>
+                                  Delete Group
+                                </AlertDialogAction>
+                              </AlertDialogFooter>
+                            </AlertDialogContent>
+                          </AlertDialog>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop table layout */}
+              <div className="hidden overflow-x-auto rounded-md border md:block">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Group</TableHead>
+                      <TableHead>Type</TableHead>
+                      <TableHead>Join Code</TableHead>
+                      <TableHead>Restrictions</TableHead>
+                      <TableHead>Members</TableHead>
+                      <TableHead>Managers</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {initialGroups.map((group) => {
+                      const isSelected = selectedGroup?.id === group.id;
+                      return (
+                        <TableRow
+                          key={group.id}
+                          data-state={isSelected ? "selected" : undefined}
+                          className="cursor-pointer"
+                          onClick={() => {
+                            if (canManage) {
+                              setSelectedGroupId(group.id);
+                            }
+                          }}>
+                          <TableCell className="font-medium">
+                            {group.name}
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant="secondary">
+                              {group.metadata.registrationType === "visiting"
+                                ? "Visiting"
+                                : "Participating"}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>
+                            <code className="font-mono text-xs">
+                              {group.slug}
+                            </code>
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex flex-wrap gap-1">
+                              {group.metadata.requiredSignInProvider ? (
+                                <Badge variant="outline">
+                                  {
+                                    SIGN_IN_PROVIDER_LABELS[
+                                      group.metadata.requiredSignInProvider
+                                    ]
+                                  }
+                                </Badge>
+                              ) : null}
+                              {group.metadata.allowedEmailDomain ? (
+                                <Badge variant="outline">
+                                  @{group.metadata.allowedEmailDomain}
+                                </Badge>
+                              ) : null}
+                              {group.metadata.visitStartTime ? (
+                                <Badge variant="outline">Cutoff set</Badge>
+                              ) : null}
+                              {group.metadata.requireApproval ? (
+                                <Badge variant="outline">
+                                  Approval required
+                                </Badge>
+                              ) : null}
+                              {!(
+                                group.metadata.requiredSignInProvider ||
+                                group.metadata.allowedEmailDomain ||
+                                group.metadata.visitStartTime ||
+                                group.metadata.requireApproval
+                              ) ? (
+                                <span className="text-xs text-muted-foreground">
+                                  None
+                                </span>
+                              ) : null}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            {group.metadata.headCount !== undefined
+                              ? `${group.members.length} / ${group.metadata.headCount}`
+                              : group.members.length}
+                          </TableCell>
+                          <TableCell>{group.managers.length}</TableCell>
+                          <TableCell
+                            className="text-right"
+                            onClick={(e) => e.stopPropagation()}>
+                            <div className="flex justify-end gap-2">
                               <Button
-                                variant="outline"
+                                variant={isSelected ? "default" : "outline"}
                                 size="sm"
-                                onClick={() =>
-                                  setManagerDialogGroupId(group.id)
-                                }>
-                                <UserPlus data-icon="inline-start" />
-                                Managers
+                                onClick={() => setSelectedGroupId(group.id)}>
+                                {isSelected ? "Selected" : "Manage"}
                               </Button>
-                            ) : null}
-                            <Button
-                              variant={isSelected ? "default" : "outline"}
-                              size="sm"
-                              onClick={() => setSelectedGroupId(group.id)}>
-                              {isSelected ? "Selected" : "Manage"}
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
+                              {canManage ? (
+                                <AlertDialog>
+                                  <AlertDialogTrigger
+                                    render={
+                                      <Button
+                                        variant="destructive"
+                                        size="sm"
+                                        disabled={isPending}
+                                        aria-label={`Delete ${group.name}`}
+                                      />
+                                    }>
+                                    <Trash2 />
+                                  </AlertDialogTrigger>
+                                  <AlertDialogContent>
+                                    <AlertDialogHeader>
+                                      <AlertDialogTitle>
+                                        Delete {group.name}?
+                                      </AlertDialogTitle>
+                                      <AlertDialogDescription>
+                                        This permanently deletes{" "}
+                                        <strong>{group.name}</strong> and
+                                        removes all member and manager links.{" "}
+                                        {group.metadata.registrationType ===
+                                        "visiting"
+                                          ? "Any registered visitors in this group will have their visitor registration reset."
+                                          : "Participating members will keep their registration with previously locked fields unlocked."}
+                                      </AlertDialogDescription>
+                                    </AlertDialogHeader>
+                                    <AlertDialogFooter>
+                                      <AlertDialogCancel>
+                                        Cancel
+                                      </AlertDialogCancel>
+                                      <AlertDialogAction
+                                        onClick={() =>
+                                          handleDeleteGroup(
+                                            group.id,
+                                            group.name,
+                                          )
+                                        }>
+                                        Delete Group
+                                      </AlertDialogAction>
+                                    </AlertDialogFooter>
+                                  </AlertDialogContent>
+                                </AlertDialog>
+                              ) : null}
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+            </>
           )}
         </CardContent>
       </Card>
 
-      {selectedGroup && canManage ? (
-        <>
-          <Separator />
-          <GroupManagerWorkspace
-            key={selectedGroup.id}
-            initialGroups={[selectedGroup]}
-            initialSelectedGroupId={selectedGroup.id}
-          />
-        </>
-      ) : null}
-
       <Dialog
-        open={Boolean(managerDialogGroup)}
+        open={Boolean(selectedGroup && canManage)}
         onOpenChange={(open) => {
           if (!open) {
-            setManagerDialogGroupId(null);
-            setManagerEmail("");
+            setSelectedGroupId(null);
           }
         }}>
-        <DialogContent>
+        <DialogContent className="max-h-[90vh] w-[calc(100vw-1.5rem)] overflow-y-auto p-4 sm:max-w-[90vw] sm:p-6 lg:max-w-5xl">
           <DialogHeader>
-            <DialogTitle>
-              Managers — {managerDialogGroup?.name ?? ""}
-            </DialogTitle>
+            <DialogTitle>{selectedGroup?.name ?? "Manage Group"}</DialogTitle>
             <DialogDescription>
-              Assign teachers or group leaders (<code>org_manager</code>) to
-              manage this group registration.
+              View invite link & QR code, edit settings, and manage members for
+              this group registration.
             </DialogDescription>
           </DialogHeader>
-
-          {managerDialogGroup ? (
-            <div className="flex flex-col gap-4 py-2">
-              <form
-                onSubmit={handleAssignManager}
-                className="flex items-center gap-2">
-                <Input
-                  type="email"
-                  placeholder="teacher@school.edu"
-                  value={managerEmail}
-                  onChange={(e) => setManagerEmail(e.target.value)}
-                  required
-                />
-                <Button
-                  type="submit"
-                  disabled={isPending || !managerEmail.trim()}>
-                  {isPending ? <Spinner data-icon="inline-start" /> : null}
-                  Assign
-                </Button>
-              </form>
-
-              <Separator />
-
-              {managerDialogGroup.managers.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  No managers assigned yet.
-                </p>
-              ) : (
-                <div className="flex flex-col gap-2">
-                  {managerDialogGroup.managers.map((mgr) => (
-                    <div
-                      key={mgr.memberId}
-                      className="flex items-center justify-between rounded-md border px-3 py-2">
-                      <div className="flex flex-col">
-                        <span className="text-sm font-medium">
-                          {mgr.name || mgr.email}
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          {mgr.email} ({mgr.orgRole})
-                        </span>
-                      </div>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={isPending}
-                        onClick={() =>
-                          handleRemoveManager(
-                            managerDialogGroup.id,
-                            mgr.memberId,
-                          )
-                        }
-                        aria-label={`Remove manager ${mgr.email}`}>
-                        <Trash2 />
-                      </Button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+          {selectedGroup ? (
+            <GroupManagerWorkspace
+              key={selectedGroup.id}
+              initialGroups={[selectedGroup]}
+              initialSelectedGroupId={selectedGroup.id}
+              canManageManagers={canManage}
+            />
           ) : null}
         </DialogContent>
       </Dialog>

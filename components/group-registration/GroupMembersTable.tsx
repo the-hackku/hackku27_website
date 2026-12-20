@@ -1,9 +1,17 @@
 "use client";
 
-import { Trash2, Users } from "lucide-react";
-import { useState, useTransition } from "react";
+import { Check, Download, Trash2, Users, X } from "lucide-react";
+import { useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { removeGroupMember } from "@/app/actions/groupRegistration/members";
+import {
+  approveGroupJoinRequest,
+  bulkApproveGroupJoinRequests,
+  bulkRejectGroupJoinRequests,
+  bulkRemoveGroupMembers,
+  rejectGroupJoinRequest,
+  removeGroupMember,
+} from "@/app/actions/groupRegistration/members";
+import { GroupProgressTracker } from "@/components/group-registration/GroupProgressTracker";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -24,6 +32,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Empty,
   EmptyDescription,
@@ -40,71 +49,415 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import type {
-  GroupMemberSummary,
-  GroupRegistrationType,
+import {
+  GROUP_PROGRESS_STAGE_LABELS,
+  type GroupMemberSummary,
+  type GroupProgressStage,
+  type GroupRegistrationType,
+  type PendingApprovalRequest,
 } from "@/types/schemas/groupRegistrationOrg";
+
+const CSV_FORMULA_PREFIX_REGEX = /^[=+\-@\t\r]/;
+const CSV_NEEDS_QUOTE_REGEX = /[",\r\n]/;
+
+function escapeCsvCell(value: string): string {
+  const safe = CSV_FORMULA_PREFIX_REGEX.test(value) ? `'${value}` : value;
+  if (CSV_NEEDS_QUOTE_REGEX.test(safe)) {
+    return `"${safe.replaceAll('"', '""')}"`;
+  }
+  return safe;
+}
+
+function buildRosterCsv(members: GroupMemberSummary[]): string {
+  const header = ["Name", "Email", "Status", "Global Role", "Joined At"];
+  const rows = members.map((member) => [
+    member.name || "",
+    member.email,
+    member.isRegistered
+      ? GROUP_PROGRESS_STAGE_LABELS.complete
+      : GROUP_PROGRESS_STAGE_LABELS.registration,
+    member.globalRole,
+    member.joinedAt,
+  ]);
+  return [header, ...rows]
+    .map((row) => row.map((cell) => escapeCsvCell(String(cell))).join(","))
+    .join("\r\n");
+}
+
+type StudentRosterRow =
+  | {
+      rowId: string;
+      kind: "pending_request";
+      invitationId: string;
+      name: string;
+      email: string;
+      stage: GroupProgressStage;
+      date: string;
+    }
+  | {
+      rowId: string;
+      kind: "member";
+      memberId: string;
+      name: string;
+      email: string;
+      stage: GroupProgressStage;
+      date: string;
+    };
 
 interface GroupMembersTableProps {
   organizationId: string;
   groupName: string;
   registrationType: GroupRegistrationType;
+  requireApproval?: boolean;
   headCount?: number;
   members: GroupMemberSummary[];
-  onMemberRemoved?(memberId: string): void;
+  pendingRequests?: PendingApprovalRequest[];
+  onMemberRemoved?(memberId?: string): void;
+  onRequestsChanged?(): void;
 }
 
 export function GroupMembersTable({
   organizationId,
   groupName,
   registrationType,
+  requireApproval = false,
   headCount,
   members,
+  pendingRequests = [],
   onMemberRemoved,
+  onRequestsChanged,
 }: GroupMembersTableProps) {
-  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(new Set());
+  const [activeActionKey, setActiveActionKey] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  const handleRemove = (memberId: string) => {
-    setRemovingId(memberId);
+  const rows = useMemo<StudentRosterRow[]>(() => {
+    const pendingRows: StudentRosterRow[] = pendingRequests.map((req) => ({
+      rowId: `req:${req.invitationId}`,
+      kind: "pending_request",
+      invitationId: req.invitationId,
+      name: req.name,
+      email: req.email,
+      stage: "approval_pending",
+      date: req.requestedAt,
+    }));
+    const memberRows: StudentRosterRow[] = members.map((member) => ({
+      rowId: `mem:${member.memberId}`,
+      kind: "member",
+      memberId: member.memberId,
+      name: member.name,
+      email: member.email,
+      stage: member.isRegistered ? "complete" : "registration",
+      date: member.joinedAt,
+    }));
+    return [...pendingRows, ...memberRows];
+  }, [members, pendingRequests]);
+
+  const validRowIds = useMemo(
+    () => new Set(rows.map((row) => row.rowId)),
+    [rows],
+  );
+
+  const activeSelectedIds = useMemo(() => {
+    const next = new Set<string>();
+    for (const id of selectedRowIds) {
+      if (validRowIds.has(id)) {
+        next.add(id);
+      }
+    }
+    return next;
+  }, [selectedRowIds, validRowIds]);
+
+  const selectedRows = useMemo(
+    () => rows.filter((row) => activeSelectedIds.has(row.rowId)),
+    [rows, activeSelectedIds],
+  );
+
+  const selectedInvitationIds = useMemo(
+    () =>
+      selectedRows
+        .filter(
+          (
+            row,
+          ): row is Extract<StudentRosterRow, { kind: "pending_request" }> =>
+            row.kind === "pending_request",
+        )
+        .map((row) => row.invitationId),
+    [selectedRows],
+  );
+
+  const selectedMemberIds = useMemo(
+    () =>
+      selectedRows
+        .filter(
+          (row): row is Extract<StudentRosterRow, { kind: "member" }> =>
+            row.kind === "member",
+        )
+        .map((row) => row.memberId),
+    [selectedRows],
+  );
+
+  const allSelected = rows.length > 0 && activeSelectedIds.size === rows.length;
+  const someSelected = activeSelectedIds.size > 0 && !allSelected;
+
+  const completedCount = members.filter((m) => m.isRegistered).length;
+  const completingFormCount = members.length - completedCount;
+
+  const toggleSelectAll = (checked: boolean) => {
+    if (checked) {
+      setSelectedRowIds(new Set(rows.map((row) => row.rowId)));
+    } else {
+      setSelectedRowIds(new Set());
+    }
+  };
+
+  const toggleRow = (rowId: string, checked: boolean) => {
+    setSelectedRowIds((prev) => {
+      const next = new Set(prev);
+      if (checked) {
+        next.add(rowId);
+      } else {
+        next.delete(rowId);
+      }
+      return next;
+    });
+  };
+
+  const clearSelection = () => setSelectedRowIds(new Set());
+
+  const runApprove = (invitationIds: string[], actionKey: string) => {
+    setActiveActionKey(actionKey);
     startTransition(async () => {
-      const result = await removeGroupMember(organizationId, memberId);
-      setRemovingId(null);
+      const result =
+        invitationIds.length === 1
+          ? await approveGroupJoinRequest(organizationId, invitationIds[0])
+          : await bulkApproveGroupJoinRequests(organizationId, invitationIds);
+      setActiveActionKey(null);
       if (!result.success) {
         toast.error(result.error);
         return;
       }
-      toast.success("Member removed from group registration.");
-      onMemberRemoved?.(memberId);
+      toast.success(
+        invitationIds.length === 1
+          ? "Join request approved."
+          : `Approved ${invitationIds.length} join requests.`,
+      );
+      clearSelection();
+      onRequestsChanged?.();
     });
+  };
+
+  const runReject = (invitationIds: string[], actionKey: string) => {
+    setActiveActionKey(actionKey);
+    startTransition(async () => {
+      const result =
+        invitationIds.length === 1
+          ? await rejectGroupJoinRequest(organizationId, invitationIds[0])
+          : await bulkRejectGroupJoinRequests(organizationId, invitationIds);
+      setActiveActionKey(null);
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(
+        invitationIds.length === 1
+          ? "Join request declined."
+          : `Declined ${invitationIds.length} join requests.`,
+      );
+      clearSelection();
+      onRequestsChanged?.();
+    });
+  };
+
+  const runRemove = (memberIds: string[], actionKey: string) => {
+    setActiveActionKey(actionKey);
+    startTransition(async () => {
+      const result =
+        memberIds.length === 1
+          ? await removeGroupMember(organizationId, memberIds[0])
+          : await bulkRemoveGroupMembers(organizationId, memberIds);
+      setActiveActionKey(null);
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(
+        memberIds.length === 1
+          ? "Member removed from group registration."
+          : `Removed ${memberIds.length} members from group registration.`,
+      );
+      clearSelection();
+      onMemberRemoved?.(memberIds.length === 1 ? memberIds[0] : undefined);
+    });
+  };
+
+  const handleExportCsv = () => {
+    const csv = buildRosterCsv(members);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const safeFilename = groupName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${safeFilename || "group"}-roster.csv`;
+    anchor.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
     <Card>
       <CardHeader>
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <CardTitle>Group Members</CardTitle>
+            <CardTitle>Students</CardTitle>
             <CardDescription>
-              Students who have joined <strong>{groupName}</strong>. Members
-              cannot remove themselves.
+              Track where each student is in the registration process for{" "}
+              <strong>{groupName}</strong>. Members cannot remove themselves.
             </CardDescription>
           </div>
-          <Badge variant="secondary">
-            {headCount !== undefined
-              ? `${members.length} / ${headCount} members`
-              : `${members.length} member${members.length === 1 ? "" : "s"}`}
-          </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="secondary">
+              {headCount !== undefined
+                ? `${members.length} / ${headCount} joined`
+                : `${members.length} joined`}
+            </Badge>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={members.length === 0}
+              onClick={handleExportCsv}>
+              <Download data-icon="inline-start" />
+              Export Roster CSV
+            </Button>
+          </div>
         </div>
+
+        {/* Stage breakdown summary */}
+        {rows.length > 0 ? (
+          <div className="flex flex-wrap gap-2 pt-2">
+            <Badge variant="default">
+              {completedCount} {GROUP_PROGRESS_STAGE_LABELS.complete}
+            </Badge>
+            <Badge variant="secondary">
+              {completingFormCount} {GROUP_PROGRESS_STAGE_LABELS.registration}
+            </Badge>
+            {requireApproval || pendingRequests.length > 0 ? (
+              <Badge variant="outline">
+                {pendingRequests.length}{" "}
+                {GROUP_PROGRESS_STAGE_LABELS.approval_pending}
+              </Badge>
+            ) : null}
+          </div>
+        ) : null}
       </CardHeader>
-      <CardContent>
-        {members.length === 0 ? (
+
+      <CardContent className="flex flex-col gap-3">
+        {activeSelectedIds.size > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/50 px-3 py-2">
+            <div className="flex items-center gap-2 text-sm">
+              <span className="font-medium">
+                {activeSelectedIds.size} selected
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={clearSelection}
+                disabled={isPending}>
+                Clear
+              </Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedInvitationIds.length > 0 ? (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={isPending}
+                    onClick={() =>
+                      runApprove(selectedInvitationIds, "bulk-approve")
+                    }>
+                    {isPending && activeActionKey === "bulk-approve" ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : (
+                      <Check data-icon="inline-start" />
+                    )}
+                    Approve ({selectedInvitationIds.length})
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isPending}
+                    onClick={() =>
+                      runReject(selectedInvitationIds, "bulk-reject")
+                    }>
+                    {isPending && activeActionKey === "bulk-reject" ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : (
+                      <X data-icon="inline-start" />
+                    )}
+                    Decline ({selectedInvitationIds.length})
+                  </Button>
+                </>
+              ) : null}
+
+              {selectedMemberIds.length > 0 ? (
+                <AlertDialog>
+                  <AlertDialogTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        disabled={isPending}
+                      />
+                    }>
+                    {isPending && activeActionKey === "bulk-remove" ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : (
+                      <Trash2 data-icon="inline-start" />
+                    )}
+                    Remove ({selectedMemberIds.length})
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>
+                        Remove {selectedMemberIds.length} selected student
+                        {selectedMemberIds.length === 1 ? "" : "s"}?
+                      </AlertDialogTitle>
+                      <AlertDialogDescription>
+                        {registrationType === "visiting"
+                          ? "Removing these students will remove them from the visiting group and reset their visitor registrations so they can join another group if needed."
+                          : "Removing these students will unlink them from this group and unlock any group-prefilled fields on their registrations."}
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Cancel</AlertDialogCancel>
+                      <AlertDialogAction
+                        onClick={() =>
+                          runRemove(selectedMemberIds, "bulk-remove")
+                        }>
+                        Remove Selected
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
+        {rows.length === 0 ? (
           <Empty>
             <EmptyHeader>
               <EmptyMedia variant="icon">
                 <Users />
               </EmptyMedia>
-              <EmptyTitle>No members yet</EmptyTitle>
+              <EmptyTitle>No students yet</EmptyTitle>
               <EmptyDescription>
                 Share the invite link or QR code so students can join this
                 group.
@@ -112,37 +465,151 @@ export function GroupMembersTable({
             </EmptyHeader>
           </Empty>
         ) : (
-          <div className="rounded-md border">
+          <div className="overflow-x-auto rounded-md border">
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Email</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Joined</TableHead>
+                  <TableHead className="w-10">
+                    <Checkbox
+                      checked={allSelected}
+                      indeterminate={someSelected}
+                      onCheckedChange={(checked) =>
+                        toggleSelectAll(Boolean(checked))
+                      }
+                      aria-label="Select all students"
+                    />
+                  </TableHead>
+                  <TableHead>Student</TableHead>
+                  <TableHead>Progress</TableHead>
+                  <TableHead>Date</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {members.map((member) => {
+                {rows.map((row) => {
+                  const isSelected = activeSelectedIds.has(row.rowId);
+
+                  if (row.kind === "pending_request") {
+                    const targetInvitationIds =
+                      isSelected && selectedInvitationIds.length > 1
+                        ? selectedInvitationIds
+                        : [row.invitationId];
+                    const isMultiTarget = targetInvitationIds.length > 1;
+                    const isProcessing =
+                      isPending &&
+                      (activeActionKey === row.rowId ||
+                        (isSelected &&
+                          (activeActionKey === "bulk-approve" ||
+                            activeActionKey === "bulk-reject")));
+
+                    return (
+                      <TableRow
+                        key={row.rowId}
+                        data-state={isSelected ? "selected" : undefined}>
+                        <TableCell>
+                          <Checkbox
+                            checked={isSelected}
+                            onCheckedChange={(checked) =>
+                              toggleRow(row.rowId, Boolean(checked))
+                            }
+                            aria-label={`Select ${row.name || row.email}`}
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-col">
+                            <span className="font-medium">
+                              {row.name || "—"}
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              {row.email}
+                            </span>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <GroupProgressTracker
+                            variant="compact"
+                            stage={row.stage}
+                            requireApproval={requireApproval}
+                          />
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          Requested {new Date(row.date).toLocaleDateString()}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex justify-end gap-2">
+                            <Button
+                              size="sm"
+                              disabled={isPending}
+                              onClick={() =>
+                                runApprove(targetInvitationIds, row.rowId)
+                              }>
+                              {isProcessing ? (
+                                <Spinner data-icon="inline-start" />
+                              ) : (
+                                <Check data-icon="inline-start" />
+                              )}
+                              {isMultiTarget
+                                ? `Approve (${targetInvitationIds.length})`
+                                : "Approve"}
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={isPending}
+                              onClick={() =>
+                                runReject(targetInvitationIds, row.rowId)
+                              }>
+                              <X data-icon="inline-start" />
+                              {isMultiTarget
+                                ? `Decline (${targetInvitationIds.length})`
+                                : "Decline"}
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  }
+
+                  const targetMemberIds =
+                    isSelected && selectedMemberIds.length > 1
+                      ? selectedMemberIds
+                      : [row.memberId];
+                  const isMultiTarget = targetMemberIds.length > 1;
                   const isRemovingThis =
-                    isPending && removingId === member.memberId;
+                    isPending &&
+                    (activeActionKey === row.rowId ||
+                      (isSelected && activeActionKey === "bulk-remove"));
+
                   return (
-                    <TableRow key={member.memberId}>
-                      <TableCell className="font-medium">
-                        {member.name || "—"}
-                      </TableCell>
-                      <TableCell>{member.email}</TableCell>
+                    <TableRow
+                      key={row.rowId}
+                      data-state={isSelected ? "selected" : undefined}>
                       <TableCell>
-                        <Badge
-                          variant={
-                            member.isRegistered ? "default" : "secondary"
-                          }>
-                          {member.isRegistered ? "Registered" : "Pending"}
-                        </Badge>
+                        <Checkbox
+                          checked={isSelected}
+                          onCheckedChange={(checked) =>
+                            toggleRow(row.rowId, Boolean(checked))
+                          }
+                          aria-label={`Select ${row.name || row.email}`}
+                        />
                       </TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {new Date(member.joinedAt).toLocaleDateString()}
+                      <TableCell>
+                        <div className="flex flex-col">
+                          <span className="font-medium">{row.name || "—"}</span>
+                          <span className="text-xs text-muted-foreground">
+                            {row.email}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <GroupProgressTracker
+                          variant="compact"
+                          stage={row.stage}
+                          requireApproval={requireApproval}
+                        />
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        Joined {new Date(row.date).toLocaleDateString()}
                       </TableCell>
                       <TableCell className="text-right">
                         <AlertDialog>
@@ -151,7 +618,7 @@ export function GroupMembersTable({
                               <Button
                                 variant="destructive"
                                 size="sm"
-                                disabled={isRemovingThis}
+                                disabled={isPending}
                               />
                             }>
                             {isRemovingThis ? (
@@ -159,24 +626,36 @@ export function GroupMembersTable({
                             ) : (
                               <Trash2 data-icon="inline-start" />
                             )}
-                            Remove
+                            {isMultiTarget
+                              ? `Remove (${targetMemberIds.length})`
+                              : "Remove"}
                           </AlertDialogTrigger>
                           <AlertDialogContent>
                             <AlertDialogHeader>
                               <AlertDialogTitle>
-                                Remove {member.name || member.email}?
+                                {isMultiTarget
+                                  ? `Remove ${targetMemberIds.length} selected students?`
+                                  : `Remove ${row.name || row.email}?`}
                               </AlertDialogTitle>
                               <AlertDialogDescription>
                                 {registrationType === "visiting"
-                                  ? "Removing this student will remove them from the visiting group and reset their visitor registration so they can join another group if needed."
-                                  : "Removing this student will unlink them from this group and unlock any group-prefilled fields on their registration."}
+                                  ? isMultiTarget
+                                    ? "Removing these students will remove them from the visiting group and reset their visitor registrations so they can join another group if needed."
+                                    : "Removing this student will remove them from the visiting group and reset their visitor registration so they can join another group if needed."
+                                  : isMultiTarget
+                                    ? "Removing these students will unlink them from this group and unlock any group-prefilled fields on their registrations."
+                                    : "Removing this student will unlink them from this group and unlock any group-prefilled fields on their registration."}
                               </AlertDialogDescription>
                             </AlertDialogHeader>
                             <AlertDialogFooter>
                               <AlertDialogCancel>Cancel</AlertDialogCancel>
                               <AlertDialogAction
-                                onClick={() => handleRemove(member.memberId)}>
-                                Remove Member
+                                onClick={() =>
+                                  runRemove(targetMemberIds, row.rowId)
+                                }>
+                                {isMultiTarget
+                                  ? "Remove Selected"
+                                  : "Remove Member"}
                               </AlertDialogAction>
                             </AlertDialogFooter>
                           </AlertDialogContent>

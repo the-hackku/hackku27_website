@@ -9,7 +9,8 @@ export type FieldType =
   | "combobox"
   | "country"
   | "checkbox"
-  | "file";
+  | "file"
+  | "pdf";
 
 export interface FieldOption {
   label: string;
@@ -32,6 +33,7 @@ export interface FieldConfig<TValues extends FieldValues> {
 
   group?: string;
   className?: string;
+  preferredMaxPages?: number;
 }
 
 export type FormConfig<TValues extends FieldValues> = {

@@ -9,6 +9,7 @@ import {
   hasGlobalGroupManagePermission,
 } from "@/app/actions/groupRegistration/helpers";
 import {
+  invitation as invitationTable,
   member as memberTable,
   organization as organizationTable,
   registrationInfo as registrationInfoTable,
@@ -28,6 +29,7 @@ import {
   type GroupRegistrationSummary,
   generateGroupJoinCode,
   groupRegistrationMetadataSchema,
+  type PendingApprovalRequest,
   type PrefilledQuestions,
   parseGroupRegistrationMetadata,
   splitPrefilledQuestions,
@@ -129,22 +131,42 @@ async function hydrateGroupSummaries(
   }
 
   const orgIds = orgs.map((o) => o.id);
-  const memberRows = await db
-    .select({
-      memberId: memberTable.id,
-      organizationId: memberTable.organizationId,
-      userId: memberTable.userId,
-      orgRole: memberTable.role,
-      joinedAt: memberTable.createdAt,
-      userName: userTable.name,
-      userEmail: userTable.email,
-      globalRole: userTable.role,
-      isRegistered: userTable.isRegistered,
-    })
-    .from(memberTable)
-    .innerJoin(userTable, eq(memberTable.userId, userTable.id))
-    .where(inArray(memberTable.organizationId, orgIds))
-    .orderBy(desc(memberTable.createdAt));
+  const [memberRows, requestRows] = await Promise.all([
+    db
+      .select({
+        memberId: memberTable.id,
+        organizationId: memberTable.organizationId,
+        userId: memberTable.userId,
+        orgRole: memberTable.role,
+        joinedAt: memberTable.createdAt,
+        userName: userTable.name,
+        userEmail: userTable.email,
+        globalRole: userTable.role,
+        isRegistered: userTable.isRegistered,
+      })
+      .from(memberTable)
+      .innerJoin(userTable, eq(memberTable.userId, userTable.id))
+      .where(inArray(memberTable.organizationId, orgIds))
+      .orderBy(desc(memberTable.createdAt)),
+    db
+      .select({
+        invitationId: invitationTable.id,
+        organizationId: invitationTable.organizationId,
+        email: invitationTable.email,
+        requestedAt: invitationTable.createdAt,
+        userId: userTable.id,
+        userName: userTable.name,
+      })
+      .from(invitationTable)
+      .leftJoin(userTable, eq(invitationTable.email, userTable.email))
+      .where(
+        and(
+          inArray(invitationTable.organizationId, orgIds),
+          eq(invitationTable.status, "approval_requested"),
+        ),
+      )
+      .orderBy(desc(invitationTable.createdAt)),
+  ]);
 
   const membersByOrg = new Map<
     string,
@@ -173,6 +195,19 @@ async function hydrateGroupSummaries(
     membersByOrg.set(row.organizationId, bucket);
   }
 
+  const requestsByOrg = new Map<string, PendingApprovalRequest[]>();
+  for (const row of requestRows) {
+    const list = requestsByOrg.get(row.organizationId) ?? [];
+    list.push({
+      invitationId: row.invitationId,
+      userId: row.userId ?? null,
+      name: row.userName ?? "",
+      email: row.email,
+      requestedAt: row.requestedAt.toISOString(),
+    });
+    requestsByOrg.set(row.organizationId, list);
+  }
+
   const summaries: GroupRegistrationSummary[] = [];
   for (const org of orgs) {
     const metadata = parseGroupRegistrationMetadata(org.metadata);
@@ -188,9 +223,83 @@ async function hydrateGroupSummaries(
       createdAt: org.createdAt.toISOString(),
       members: bucket.members,
       managers: bucket.managers,
+      pendingRequests: requestsByOrg.get(org.id) ?? [],
     });
   }
   return summaries;
+}
+
+export interface GroupProjectorStats {
+  joinedCount: number;
+  headCount?: number;
+  completedCount: number;
+  pendingApprovalCount: number;
+  requireApproval: boolean;
+}
+
+export async function getGroupProjectorStats(
+  organizationId: string,
+): Promise<ActionResult<GroupProjectorStats>> {
+  const session = await getAuthorizedSession({ skipCache: true });
+  await assertCanManageGroup(
+    session.session.userId,
+    session.session.role,
+    organizationId,
+  );
+
+  const [org, memberRows, requestRows] = await Promise.all([
+    db.query.organization.findFirst({
+      where: { id: organizationId },
+      columns: { id: true, metadata: true },
+    }),
+    db
+      .select({
+        orgRole: memberTable.role,
+        isRegistered: userTable.isRegistered,
+      })
+      .from(memberTable)
+      .innerJoin(userTable, eq(memberTable.userId, userTable.id))
+      .where(eq(memberTable.organizationId, organizationId)),
+    db
+      .select({ id: invitationTable.id })
+      .from(invitationTable)
+      .where(
+        and(
+          eq(invitationTable.organizationId, organizationId),
+          eq(invitationTable.status, "approval_requested"),
+        ),
+      ),
+  ]);
+
+  const metadata = parseGroupRegistrationMetadata(org?.metadata);
+  if (!(org && metadata)) {
+    return { success: false, error: "Group registration not found." };
+  }
+
+  let joinedCount = 0;
+  let completedCount = 0;
+  for (const row of memberRows) {
+    if (isOrgManagerRole(row.orgRole)) {
+      continue;
+    }
+    joinedCount++;
+    if (row.isRegistered) {
+      completedCount++;
+    }
+  }
+
+  return {
+    success: true,
+    data: {
+      joinedCount,
+      ...(metadata.headCount !== undefined
+        ? { headCount: metadata.headCount }
+        : {}),
+      completedCount,
+      pendingApprovalCount: requestRows.length,
+      requireApproval: Boolean(metadata.requireApproval),
+    },
+  };
 }
 
 export async function listAllGroupRegistrations(): Promise<
@@ -302,6 +411,7 @@ export async function createGroupRegistration(
     prefilledQuestions,
     visitStartTime,
     headCount,
+    requireApproval,
   } = parsed.data;
 
   const metadata: GroupRegistrationMetadata = {
@@ -316,6 +426,7 @@ export async function createGroupRegistration(
       : {}),
     ...(visitStartTime ? { visitStartTime } : {}),
     ...(headCount !== undefined ? { headCount } : {}),
+    ...(requireApproval ? { requireApproval: true } : {}),
   };
 
   const validatedMeta = groupRegistrationMetadataSchema.parse(metadata);
@@ -396,6 +507,7 @@ export async function updateGroupRegistration(
     prefilledQuestions,
     visitStartTime,
     headCount,
+    requireApproval,
   } = parsed.data;
 
   if (registrationType !== existingMeta.registrationType) {
@@ -435,6 +547,7 @@ export async function updateGroupRegistration(
       : {}),
     ...(visitStartTime ? { visitStartTime } : {}),
     ...(headCount !== null && headCount !== undefined ? { headCount } : {}),
+    ...(requireApproval ? { requireApproval: true } : {}),
   };
 
   const validatedMeta = groupRegistrationMetadataSchema.parse(nextMetadata);
@@ -533,4 +646,82 @@ export async function regenerateGroupJoinCode(
   revalidatePath(`/register/group/${existingOrg.slug}`);
 
   return { success: true, data: { slug: newSlug } };
+}
+
+export async function deleteGroupRegistration(
+  organizationId: string,
+): Promise<ActionResult> {
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { group_registrations: ["manage"] },
+  );
+
+  const existingOrg = await db.query.organization.findFirst({
+    where: { id: organizationId },
+    columns: { id: true, name: true, slug: true, metadata: true },
+  });
+  const metadata = parseGroupRegistrationMetadata(existingOrg?.metadata);
+  if (!(existingOrg && metadata)) {
+    return { success: false, error: "Group registration not found." };
+  }
+
+  await db.transaction(async (tx) => {
+    if (metadata.registrationType === "visiting") {
+      const orgMembers = await tx
+        .select({ userId: memberTable.userId, role: memberTable.role })
+        .from(memberTable)
+        .where(eq(memberTable.organizationId, organizationId));
+
+      const studentUserIds = orgMembers
+        .filter((m) => !isOrgManagerRole(m.role))
+        .map((m) => m.userId);
+
+      if (studentUserIds.length > 0) {
+        await tx
+          .delete(registrationInfoTable)
+          .where(
+            and(
+              inArray(registrationInfoTable.userId, studentUserIds),
+              eq(registrationInfoTable.role, "visitor"),
+            ),
+          );
+        await tx
+          .update(userTable)
+          .set({ isRegistered: false, role: "hacker" })
+          .where(
+            and(
+              inArray(userTable.id, studentUserIds),
+              eq(userTable.role, "visitor"),
+            ),
+          );
+      }
+    }
+
+    await tx
+      .delete(organizationTable)
+      .where(eq(organizationTable.id, organizationId));
+
+    await logAuditEvent(
+      {
+        type: "group_registration",
+        action: "deleted",
+        actorId: session.session.userId,
+        targetType: "organization",
+        targetId: organizationId,
+        summary: `Deleted group registration "${existingOrg.name}"`,
+        metadata: {
+          slug: existingOrg.slug,
+          registrationType: metadata.registrationType,
+        },
+      },
+      tx,
+    );
+  });
+
+  revalidatePath("/admin/group-registrations");
+  revalidatePath("/group-registrations");
+  revalidatePath(`/register/group/${existingOrg.slug}`);
+  revalidatePath("/register");
+
+  return { success: true };
 }

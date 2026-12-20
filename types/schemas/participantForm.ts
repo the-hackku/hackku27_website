@@ -149,6 +149,21 @@ export const participantRegistrationSchema = baseRegistrationSchema
   .extend(participantRoleInfoFields)
   .superRefine(validateParticipantRoleInfo);
 
+/** Client-side registration schema that allows a local `File` before `/api/upload` runs. */
+export const clientParticipantRegistrationSchema = baseRegistrationSchema
+  .extend({
+    ...participantRoleInfoFields,
+    resumeUrl: z
+      .union([
+        z.custom<File>(
+          (val) => typeof File !== "undefined" && val instanceof File,
+        ),
+        z.url(),
+      ])
+      .optional(),
+  })
+  .superRefine(validateParticipantRoleInfo);
+
 export const mentorRegistrationSchema = baseRegistrationSchema.extend(
   mentorRoleInfoSchema.shape,
 );

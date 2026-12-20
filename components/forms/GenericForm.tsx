@@ -1,33 +1,46 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Lock } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import {
   type DefaultValues,
   type FieldValues,
   FormProvider,
-  type SubmitHandler,
   useForm,
 } from "react-hook-form";
+import { toast } from "sonner";
 import type { z } from "zod";
 import { FormCheckboxField } from "@/components/customui/form-inputs/FormCheckboxField";
 import { ComboboxSelect } from "@/components/customui/form-inputs/FormCombobox";
 import { FormInputField } from "@/components/customui/form-inputs/FormInputField";
 import { FormSelectField } from "@/components/customui/form-inputs/FormSelectField";
+
+const FormPdfField = dynamic(
+  () =>
+    import("@/components/customui/form-inputs/FormPdfField").then(
+      (mod) => mod.FormPdfField,
+    ),
+  { ssr: false },
+);
+
+import { useTurnstile } from "@/components/hooks/useTurnstile";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import type { FieldConfig, FormConfig } from "@/types/form";
+import type { TurnstileAction } from "@/types/turnstile";
 import { FormCountryComboboxField } from "../customui/form-inputs/FormCountryField";
 import { FormPhoneField } from "../customui/form-inputs/FormPhoneField";
 
 interface GenericFormProps<TValues extends FieldValues> {
   schema: z.ZodType<TValues, z.ZodType>;
   config: FormConfig<TValues>;
-  onSubmit: SubmitHandler<TValues>;
+  onSubmit(values: TValues, turnstileToken?: string): unknown;
   defaultValues?: DefaultValues<TValues>;
   lockedFields?: Partial<TValues>;
   localStorageKey?: string;
   submitLabel?: string;
+  turnstileAction?: TurnstileAction;
 }
 
 export function GenericForm<TValues extends FieldValues>({
@@ -38,8 +51,10 @@ export function GenericForm<TValues extends FieldValues>({
   lockedFields,
   localStorageKey,
   submitLabel = "Submit",
+  turnstileAction,
 }: GenericFormProps<TValues>) {
   const [progress, setProgress] = useState(0);
+  const turnstile = useTurnstile(turnstileAction);
 
   const lockedKeySet = useMemo(() => {
     if (!lockedFields) {
@@ -131,6 +146,7 @@ export function GenericForm<TValues extends FieldValues>({
         Object.entries(values).filter(
           ([key]) =>
             config[key as keyof TValues]?.type !== "file" &&
+            config[key as keyof TValues]?.type !== "pdf" &&
             !lockedKeySet.has(key),
         ),
       );
@@ -252,17 +268,46 @@ export function GenericForm<TValues extends FieldValues>({
         return <FormCountryComboboxField {...commonProps} />;
       case "checkbox":
         return <FormCheckboxField {...commonProps} />;
+      case "pdf":
+        return (
+          <FormPdfField
+            {...commonProps}
+            preferredMaxPages={fieldConfig.preferredMaxPages}
+          />
+        );
       default:
         return null;
     }
   };
 
-  const handleFormSubmit: SubmitHandler<TValues> = (values) => {
+  const handleFormSubmit = async (values: TValues) => {
     const mergedValues =
       lockedKeySet.size > 0
         ? ({ ...values, ...(lockedFields ?? {}) } as TValues)
         : values;
-    return onSubmit(mergedValues);
+
+    if (!turnstileAction) {
+      await onSubmit(mergedValues);
+      return;
+    }
+
+    let turnstileToken: string;
+    try {
+      turnstileToken = await turnstile.execute();
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Bot verification failed. Please try again.",
+      );
+      return;
+    }
+
+    try {
+      await onSubmit(mergedValues, turnstileToken);
+    } finally {
+      turnstile.reset();
+    }
   };
 
   return (
@@ -310,6 +355,13 @@ export function GenericForm<TValues extends FieldValues>({
         })}
 
         <div className="pt-4 border-t">
+          {turnstileAction ? (
+            <div
+              ref={turnstile.containerRef}
+              className="sr-only"
+              aria-hidden="true"
+            />
+          ) : null}
           <div className="flex justify-between items-center mb-2">
             <Progress value={progress} className="flex-1 mr-4" />
             <span className="text-sm font-medium">{progress}%</span>

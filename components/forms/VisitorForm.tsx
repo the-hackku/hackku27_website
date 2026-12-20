@@ -13,6 +13,7 @@ import {
   type VisitorRegistrationData,
   visitorRegistrationSchema,
 } from "@/types/schemas/participantForm";
+import { TURNSTILE_ACTIONS } from "@/types/turnstile";
 
 const VISITOR_FORM_CONFIG: FormConfig<VisitorRegistrationData> = {
   firstName: {
@@ -97,9 +98,17 @@ export function VisitorForm({
 }) {
   const router = useRouter();
 
-  const onSubmit = async (data: VisitorRegistrationData) => {
+  const onSubmit = async (
+    data: VisitorRegistrationData,
+    turnstileToken?: string,
+  ) => {
     try {
-      const result = await registerUser(data, undefined, "visitor");
+      const result = await registerUser(
+        data,
+        undefined,
+        "visitor",
+        turnstileToken,
+      );
       if (!result.success) {
         toast.error(result.error);
         return;
@@ -116,18 +125,34 @@ export function VisitorForm({
   };
 
   return (
-    <Card className="w-full max-w-2xl mx-auto border-none shadow-none">
-      <CardHeader className="flex flex-col gap-3">
-        <CardTitle className="text-2xl font-bold text-center">
-          HackKU Visitor Registration
+    <Card className="max-w-3xl mx-auto mt-2 border-none shadow-none ring-0">
+      <CardHeader className="bg-white">
+        <CardTitle className="text-center text-xl py-4">
+          {event.hackathonName} Visitor Registration
         </CardTitle>
-        <Alert>
-          <AlertTitle>Visiting Group: {groupName}</AlertTitle>
+        <p className="pt-4 text-sm">
+          {event.hackathonName} will be held at {event.location} from{" "}
+          {event.dates}, in-person. For more information, reach out to{" "}
+          <Link href={`mailto:${event.supportEmail}`} className="underline">
+            {event.supportEmail}
+          </Link>
+          .
+        </p>
+        <p className="pt-2 text-sm">
+          <b>ALL</b> high schoolers under the age of 18 must have an adult
+          chaperone in attendance with them.
+        </p>
+        <p className="py-2 text-sm">
+          We are excited to welcome you in April! ❤️😁
+        </p>
+        <Alert className="my-2">
+          <AlertTitle>Group Registration: {groupName}</AlertTitle>
           <AlertDescription>
-            Complete this shortened registration form to confirm your visit with{" "}
-            {groupName}. All fields and agreements below are required.
+            You are registering as a visitor as part of {groupName}. Complete
+            the shortened form and agreements below to confirm your visit.
           </AlertDescription>
         </Alert>
+        <hr />
       </CardHeader>
       <CardContent>
         <GenericForm
@@ -142,8 +167,9 @@ export function VisitorForm({
             photoWaiver: false,
           }}
           submitLabel="Complete Visitor Registration"
+          turnstileAction={TURNSTILE_ACTIONS.registerVisitor}
         />
-        <p className="text-xs text-center mt-8 text-muted-foreground">
+        <p className="text-xs text-center mt-8 text-gray-500">
           Have questions? Email us at{" "}
           <Link href={`mailto:${event.supportEmail}`} className="underline">
             {event.supportEmail}

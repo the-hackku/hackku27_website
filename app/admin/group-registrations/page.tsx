@@ -1,9 +1,11 @@
+import { Suspense } from "react";
 import { listAllGroupRegistrations } from "@/app/actions/groupRegistration/manage";
 import { AdminGroupRegistrationsClient } from "@/components/group-registration/AdminGroupRegistrationsClient";
+import { GroupDashboardSkeleton } from "@/components/group-registration/GroupSkeletons";
 import { getAuthorizedSession } from "@/lib/auth/auth";
 import { roles } from "@/lib/auth/permissions";
 
-export default async function AdminGroupRegistrationsPage() {
+async function AdminGroupRegistrationsContent() {
   const [session, groups] = await Promise.all([
     getAuthorizedSession(
       { skipCache: true },
@@ -26,5 +28,13 @@ export default async function AdminGroupRegistrationsPage() {
       canCreate={canCreate}
       canManage={canManage}
     />
+  );
+}
+
+export default function AdminGroupRegistrationsPage() {
+  return (
+    <Suspense fallback={<GroupDashboardSkeleton variant="admin" />}>
+      <AdminGroupRegistrationsContent />
+    </Suspense>
   );
 }

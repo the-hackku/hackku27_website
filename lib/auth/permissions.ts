@@ -115,6 +115,7 @@ export const orgRoles = {
   org_manager: orgAc.newRole({
     organization: ["update"],
     member: ["delete"],
+    invitation: ["create", "cancel"],
   }),
   org_member: orgAc.newRole({}),
 };

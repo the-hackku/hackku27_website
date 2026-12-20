@@ -58,28 +58,73 @@ describe("lib/auth/dev-seed-login", () => {
     }
   });
 
-  test("rejects with NOT_FOUND when the seed user does not exist in the database", async () => {
+  test("auto-creates a new verified seed user when the seed user does not exist in the database", async () => {
     setNodeEnv("development");
     const plugin = devSeedLogin();
+
+    const createdUser = {
+      id: "seed-new-1",
+      email: "missing@seed.hackku.org",
+      name: "missing",
+      emailVerified: true,
+    };
+    const fakeSession = {
+      id: "sess-new",
+      token: "session-token-new",
+      userId: createdUser.id,
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+
     const findUserByEmail = mock(async () => null);
+    const createUser = mock(async () => createdUser);
+    const createSession = mock(async () => fakeSession);
+    const setNewSession = mock(() => {});
 
     const ctx = {
       body: { email: "Missing@Seed.HackKU.org" },
       context: {
-        internalAdapter: { findUserByEmail },
+        secret: "test-secret",
+        sessionConfig: { expiresIn: 604800 },
+        setNewSession,
+        authCookies: {
+          sessionToken: {
+            name: "better-auth.session_token",
+            attributes: { httpOnly: true, path: "/" },
+          },
+          sessionData: {
+            name: "better-auth.session_data",
+            attributes: { httpOnly: true, path: "/" },
+          },
+          dontRememberToken: {
+            name: "better-auth.dont_remember",
+            attributes: { httpOnly: true, path: "/" },
+          },
+        },
+        options: {},
+        internalAdapter: {
+          findUserByEmail,
+          createUser,
+          createSession,
+        },
       },
     };
 
-    try {
-      await plugin.endpoints.devSeedLogin(ctx as never);
-      expect.unreachable("Expected NOT_FOUND error");
-    } catch (error) {
-      expect(error).toBeInstanceOf(APIError);
-      expect((error as APIError).status).toBe("NOT_FOUND");
-      expect((error as APIError).message).toContain("Seed user not found");
-    }
+    const result = await plugin.endpoints.devSeedLogin(ctx as never);
 
     expect(findUserByEmail).toHaveBeenCalledWith("missing@seed.hackku.org");
+    expect(createUser).toHaveBeenCalledWith(
+      {
+        email: "missing@seed.hackku.org",
+        emailVerified: true,
+        name: "missing",
+      },
+      { method: "dev-seed-login" },
+    );
+    expect(createSession).toHaveBeenCalledWith(createdUser.id);
+    expect(result as unknown).toEqual({
+      token: fakeSession.token,
+      user: createdUser,
+    });
   });
 
   test("creates a session, sets cookie, and returns token + user for an existing seed user", async () => {

@@ -1,11 +1,29 @@
+import { Suspense } from "react";
+import { hasGlobalGroupManagePermission } from "@/app/actions/groupRegistration/helpers";
 import { listManagedGroupRegistrations } from "@/app/actions/groupRegistration/manage";
 import { GroupManagerWorkspace } from "@/components/group-registration/GroupManagerWorkspace";
+import { GroupDashboardSkeleton } from "@/components/group-registration/GroupSkeletons";
+import { getAuthorizedSession } from "@/lib/auth/auth";
 
-export default async function GroupRegistrationsDashboardPage() {
-  const groups = await listManagedGroupRegistrations();
-
+async function ManagedGroupsContent() {
+  const [session, groups] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }),
+    listManagedGroupRegistrations(),
+  ]);
+  const canManageManagers = hasGlobalGroupManagePermission(
+    session.session.role,
+  );
   return (
-    <div className="container mx-auto max-w-5xl px-4 py-8 flex flex-col gap-6">
+    <GroupManagerWorkspace
+      initialGroups={groups}
+      canManageManagers={canManageManagers}
+    />
+  );
+}
+
+export default function GroupRegistrationsDashboardPage() {
+  return (
+    <div className="container mx-auto flex max-w-5xl flex-col gap-6 px-4 py-8">
       <div>
         <h1 className="text-2xl font-bold">Group Registration Manager</h1>
         <p className="text-sm text-muted-foreground">
@@ -13,7 +31,9 @@ export default async function GroupRegistrationsDashboardPage() {
           codes, configure locked questions, and oversee student members.
         </p>
       </div>
-      <GroupManagerWorkspace initialGroups={groups} />
+      <Suspense fallback={<GroupDashboardSkeleton variant="manager" />}>
+        <ManagedGroupsContent />
+      </Suspense>
     </div>
   );
 }

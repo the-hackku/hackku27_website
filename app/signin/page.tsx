@@ -581,7 +581,12 @@ function SignInContent() {
                 className="w-full flex flex-col gap-3">
                 <Input
                   id={emailInputId}
-                  placeholder="Email address"
+                  placeholder={
+                    requiredProvider === "email" &&
+                    groupInfo?.allowedEmailDomain
+                      ? `email@${groupInfo.allowedEmailDomain}`
+                      : "Email address"
+                  }
                   type="email"
                   {...register("email", { required: "Email is required" })}
                   aria-invalid={errors.email ? "true" : "false"}
