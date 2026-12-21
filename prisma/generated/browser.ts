@@ -122,3 +122,8 @@ export type InfoPageContent = Prisma.InfoPageContentModel
  * 
  */
 export type Ticket = Prisma.TicketModel
+/**
+ * Model JudgeInfo
+ * 
+ */
+export type JudgeInfo = Prisma.JudgeInfoModel

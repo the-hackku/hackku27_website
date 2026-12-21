@@ -80,12 +80,12 @@ export type PrismaVersion = {
 }
 
 /**
- * Prisma Client JS version: 7.9.1
- * Query Engine version: e922089b7d7502aff4249d5da3420f6fa55fc6ad
+ * Prisma Client JS version: 7.10.1
+ * Query Engine version: d1b3f377ca835d73fd50954a5e22128b9ebdd6b8
  */
 export const prismaVersion: PrismaVersion = {
-  client: "7.9.1",
-  engine: "e922089b7d7502aff4249d5da3420f6fa55fc6ad"
+  client: "7.10.1",
+  engine: "d1b3f377ca835d73fd50954a5e22128b9ebdd6b8"
 }
 
 /**
@@ -417,7 +417,8 @@ export const ModelName = {
   ReservationRequest: 'ReservationRequest',
   ThemedRoomReservation: 'ThemedRoomReservation',
   InfoPageContent: 'InfoPageContent',
-  Ticket: 'Ticket'
+  Ticket: 'Ticket',
+  JudgeInfo: 'JudgeInfo'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -433,7 +434,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "user" | "account" | "session" | "verification" | "twoFactor" | "passkey" | "event" | "scanAttempt" | "checkin" | "participantInfo" | "organization" | "member" | "invitation" | "project" | "travelReimbursement" | "reimbursementInvite" | "themedRoom" | "reservationRequest" | "themedRoomReservation" | "infoPageContent" | "ticket"
+    modelProps: "user" | "account" | "session" | "verification" | "twoFactor" | "passkey" | "event" | "scanAttempt" | "checkin" | "participantInfo" | "organization" | "member" | "invitation" | "project" | "travelReimbursement" | "reimbursementInvite" | "themedRoom" | "reservationRequest" | "themedRoomReservation" | "infoPageContent" | "ticket" | "judgeInfo"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -1991,6 +1992,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    JudgeInfo: {
+      payload: Prisma.$JudgeInfoPayload<ExtArgs>
+      fields: Prisma.JudgeInfoFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.JudgeInfoFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JudgeInfoPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.JudgeInfoFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JudgeInfoPayload>
+        }
+        findFirst: {
+          args: Prisma.JudgeInfoFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JudgeInfoPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.JudgeInfoFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JudgeInfoPayload>
+        }
+        findMany: {
+          args: Prisma.JudgeInfoFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JudgeInfoPayload>[]
+        }
+        create: {
+          args: Prisma.JudgeInfoCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JudgeInfoPayload>
+        }
+        createMany: {
+          args: Prisma.JudgeInfoCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.JudgeInfoCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JudgeInfoPayload>[]
+        }
+        delete: {
+          args: Prisma.JudgeInfoDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JudgeInfoPayload>
+        }
+        update: {
+          args: Prisma.JudgeInfoUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JudgeInfoPayload>
+        }
+        deleteMany: {
+          args: Prisma.JudgeInfoDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.JudgeInfoUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.JudgeInfoUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JudgeInfoPayload>[]
+        }
+        upsert: {
+          args: Prisma.JudgeInfoUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JudgeInfoPayload>
+        }
+        aggregate: {
+          args: Prisma.JudgeInfoAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateJudgeInfo>
+        }
+        groupBy: {
+          args: Prisma.JudgeInfoGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.JudgeInfoGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.JudgeInfoCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.JudgeInfoCountAggregateOutputType> | number
+        }
+      }
+    }
   }
 } & {
   other: {
@@ -2350,6 +2425,29 @@ export const TicketScalarFieldEnum = {
 } as const
 
 export type TicketScalarFieldEnum = (typeof TicketScalarFieldEnum)[keyof typeof TicketScalarFieldEnum]
+
+
+export const JudgeInfoScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  firstName: 'firstName',
+  lastName: 'lastName',
+  email: 'email',
+  discordUsername: 'discordUsername',
+  company: 'company',
+  tShirtSize: 'tShirtSize',
+  dietaryRestrictions: 'dietaryRestrictions',
+  specialAccommodations: 'specialAccommodations',
+  agreeHackKUCode: 'agreeHackKUCode',
+  agreeMLHCode: 'agreeMLHCode',
+  shareWithMLH: 'shareWithMLH',
+  photoWaiver: 'photoWaiver',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt',
+  resumeUrl: 'resumeUrl'
+} as const
+
+export type JudgeInfoScalarFieldEnum = (typeof JudgeInfoScalarFieldEnum)[keyof typeof JudgeInfoScalarFieldEnum]
 
 
 export const SortOrder = {
@@ -2731,6 +2829,7 @@ export type GlobalOmitConfig = {
   themedRoomReservation?: Prisma.ThemedRoomReservationOmit
   infoPageContent?: Prisma.InfoPageContentOmit
   ticket?: Prisma.TicketOmit
+  judgeInfo?: Prisma.JudgeInfoOmit
 }
 
 /* Types for Logging */

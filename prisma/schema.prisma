@@ -39,6 +39,7 @@ model User {
   checkins          Checkin[]        @relation("UserCheckedIn")
   prefillData       Json?
   ParticipantInfo   ParticipantInfo?
+  JudgeInfo         JudgeInfo?
   isRegistered      Boolean          @default(false)
   scansPerformed    ScanAttempt[]    @relation("AdminScanner")
   scanAttempts      ScanAttempt[]    @relation("UserScanned")
@@ -349,6 +350,27 @@ model Ticket {
   updatedAt   DateTime     @updatedAt
   createdBy   User?        @relation("createdTickets", fields: [createdById], references: [id], onDelete: Cascade)
   claimedBy   User?        @relation("claimedTickets", fields: [claimedById], references: [id])
+}
+
+model JudgeInfo {
+  id                    String   @id @default(cuid())
+  userId                String   @unique
+  firstName             String
+  lastName              String
+  email                 String
+  discordUsername       String?
+  company               String?
+  tShirtSize            String
+  dietaryRestrictions   String?
+  specialAccommodations String?
+  agreeHackKUCode       Boolean
+  agreeMLHCode          Boolean
+  shareWithMLH          Boolean
+  photoWaiver           Boolean
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  resumeUrl             String?
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 // Enums

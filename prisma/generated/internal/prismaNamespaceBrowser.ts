@@ -71,7 +71,8 @@ export const ModelName = {
   ReservationRequest: 'ReservationRequest',
   ThemedRoomReservation: 'ThemedRoomReservation',
   InfoPageContent: 'InfoPageContent',
-  Ticket: 'Ticket'
+  Ticket: 'Ticket',
+  JudgeInfo: 'JudgeInfo'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -410,6 +411,29 @@ export const TicketScalarFieldEnum = {
 } as const
 
 export type TicketScalarFieldEnum = (typeof TicketScalarFieldEnum)[keyof typeof TicketScalarFieldEnum]
+
+
+export const JudgeInfoScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  firstName: 'firstName',
+  lastName: 'lastName',
+  email: 'email',
+  discordUsername: 'discordUsername',
+  company: 'company',
+  tShirtSize: 'tShirtSize',
+  dietaryRestrictions: 'dietaryRestrictions',
+  specialAccommodations: 'specialAccommodations',
+  agreeHackKUCode: 'agreeHackKUCode',
+  agreeMLHCode: 'agreeMLHCode',
+  shareWithMLH: 'shareWithMLH',
+  photoWaiver: 'photoWaiver',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt',
+  resumeUrl: 'resumeUrl'
+} as const
+
+export type JudgeInfoScalarFieldEnum = (typeof JudgeInfoScalarFieldEnum)[keyof typeof JudgeInfoScalarFieldEnum]
 
 
 export const SortOrder = {

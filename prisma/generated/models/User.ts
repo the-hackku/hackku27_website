@@ -280,6 +280,7 @@ export type UserWhereInput = {
   checkinsPerformed?: Prisma.CheckinListRelationFilter
   checkins?: Prisma.CheckinListRelationFilter
   ParticipantInfo?: Prisma.XOR<Prisma.ParticipantInfoNullableScalarRelationFilter, Prisma.ParticipantInfoWhereInput> | null
+  JudgeInfo?: Prisma.XOR<Prisma.JudgeInfoNullableScalarRelationFilter, Prisma.JudgeInfoWhereInput> | null
   scansPerformed?: Prisma.ScanAttemptListRelationFilter
   scanAttempts?: Prisma.ScanAttemptListRelationFilter
   createdTickets?: Prisma.TicketListRelationFilter
@@ -318,6 +319,7 @@ export type UserOrderByWithRelationInput = {
   checkinsPerformed?: Prisma.CheckinOrderByRelationAggregateInput
   checkins?: Prisma.CheckinOrderByRelationAggregateInput
   ParticipantInfo?: Prisma.ParticipantInfoOrderByWithRelationInput
+  JudgeInfo?: Prisma.JudgeInfoOrderByWithRelationInput
   scansPerformed?: Prisma.ScanAttemptOrderByRelationAggregateInput
   scanAttempts?: Prisma.ScanAttemptOrderByRelationAggregateInput
   createdTickets?: Prisma.TicketOrderByRelationAggregateInput
@@ -359,6 +361,7 @@ export type UserWhereUniqueInput = Prisma.AtLeast<{
   checkinsPerformed?: Prisma.CheckinListRelationFilter
   checkins?: Prisma.CheckinListRelationFilter
   ParticipantInfo?: Prisma.XOR<Prisma.ParticipantInfoNullableScalarRelationFilter, Prisma.ParticipantInfoWhereInput> | null
+  JudgeInfo?: Prisma.XOR<Prisma.JudgeInfoNullableScalarRelationFilter, Prisma.JudgeInfoWhereInput> | null
   scansPerformed?: Prisma.ScanAttemptListRelationFilter
   scanAttempts?: Prisma.ScanAttemptListRelationFilter
   createdTickets?: Prisma.TicketListRelationFilter
@@ -442,6 +445,7 @@ export type UserCreateInput = {
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
@@ -479,6 +483,7 @@ export type UserUncheckedCreateInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
@@ -516,6 +521,7 @@ export type UserUpdateInput = {
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
@@ -553,6 +559,7 @@ export type UserUncheckedUpdateInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
@@ -1027,6 +1034,20 @@ export type UserUpdateOneWithoutClaimedTicketsNestedInput = {
   update?: Prisma.XOR<Prisma.XOR<Prisma.UserUpdateToOneWithWhereWithoutClaimedTicketsInput, Prisma.UserUpdateWithoutClaimedTicketsInput>, Prisma.UserUncheckedUpdateWithoutClaimedTicketsInput>
 }
 
+export type UserCreateNestedOneWithoutJudgeInfoInput = {
+  create?: Prisma.XOR<Prisma.UserCreateWithoutJudgeInfoInput, Prisma.UserUncheckedCreateWithoutJudgeInfoInput>
+  connectOrCreate?: Prisma.UserCreateOrConnectWithoutJudgeInfoInput
+  connect?: Prisma.UserWhereUniqueInput
+}
+
+export type UserUpdateOneRequiredWithoutJudgeInfoNestedInput = {
+  create?: Prisma.XOR<Prisma.UserCreateWithoutJudgeInfoInput, Prisma.UserUncheckedCreateWithoutJudgeInfoInput>
+  connectOrCreate?: Prisma.UserCreateOrConnectWithoutJudgeInfoInput
+  upsert?: Prisma.UserUpsertWithoutJudgeInfoInput
+  connect?: Prisma.UserWhereUniqueInput
+  update?: Prisma.XOR<Prisma.XOR<Prisma.UserUpdateToOneWithWhereWithoutJudgeInfoInput, Prisma.UserUpdateWithoutJudgeInfoInput>, Prisma.UserUncheckedUpdateWithoutJudgeInfoInput>
+}
+
 export type UserCreateWithoutAccountsInput = {
   id?: string
   name: string
@@ -1053,6 +1074,7 @@ export type UserCreateWithoutAccountsInput = {
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
@@ -1089,6 +1111,7 @@ export type UserUncheckedCreateWithoutAccountsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
@@ -1141,6 +1164,7 @@ export type UserUpdateWithoutAccountsInput = {
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
@@ -1177,6 +1201,7 @@ export type UserUncheckedUpdateWithoutAccountsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
@@ -1213,6 +1238,7 @@ export type UserCreateWithoutSessionsInput = {
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
@@ -1249,6 +1275,7 @@ export type UserUncheckedCreateWithoutSessionsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
@@ -1301,6 +1328,7 @@ export type UserUpdateWithoutSessionsInput = {
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
@@ -1337,6 +1365,7 @@ export type UserUncheckedUpdateWithoutSessionsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
@@ -1373,6 +1402,7 @@ export type UserCreateWithoutTwoFactorsInput = {
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
@@ -1409,6 +1439,7 @@ export type UserUncheckedCreateWithoutTwoFactorsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
@@ -1461,6 +1492,7 @@ export type UserUpdateWithoutTwoFactorsInput = {
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
@@ -1497,6 +1529,7 @@ export type UserUncheckedUpdateWithoutTwoFactorsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
@@ -1533,6 +1566,7 @@ export type UserCreateWithoutPasskeysInput = {
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
@@ -1569,6 +1603,7 @@ export type UserUncheckedCreateWithoutPasskeysInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
@@ -1621,6 +1656,7 @@ export type UserUpdateWithoutPasskeysInput = {
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
@@ -1657,6 +1693,7 @@ export type UserUncheckedUpdateWithoutPasskeysInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
@@ -1694,6 +1731,7 @@ export type UserCreateWithoutScansPerformedInput = {
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
   claimedTickets?: Prisma.TicketCreateNestedManyWithoutClaimedByInput
@@ -1730,6 +1768,7 @@ export type UserUncheckedCreateWithoutScansPerformedInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
   claimedTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutClaimedByInput
@@ -1771,6 +1810,7 @@ export type UserCreateWithoutScanAttemptsInput = {
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
   claimedTickets?: Prisma.TicketCreateNestedManyWithoutClaimedByInput
@@ -1807,6 +1847,7 @@ export type UserUncheckedCreateWithoutScanAttemptsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
   claimedTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutClaimedByInput
@@ -1859,6 +1900,7 @@ export type UserUpdateWithoutScansPerformedInput = {
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
   claimedTickets?: Prisma.TicketUpdateManyWithoutClaimedByNestedInput
@@ -1895,6 +1937,7 @@ export type UserUncheckedUpdateWithoutScansPerformedInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
   claimedTickets?: Prisma.TicketUncheckedUpdateManyWithoutClaimedByNestedInput
@@ -1942,6 +1985,7 @@ export type UserUpdateWithoutScanAttemptsInput = {
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
   claimedTickets?: Prisma.TicketUpdateManyWithoutClaimedByNestedInput
@@ -1978,6 +2022,7 @@ export type UserUncheckedUpdateWithoutScanAttemptsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
   claimedTickets?: Prisma.TicketUncheckedUpdateManyWithoutClaimedByNestedInput
@@ -2013,6 +2058,7 @@ export type UserCreateWithoutCheckinsPerformedInput = {
   createdReimbursement?: Prisma.TravelReimbursementCreateNestedOneWithoutCreatorInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
@@ -2049,6 +2095,7 @@ export type UserUncheckedCreateWithoutCheckinsPerformedInput = {
   createdReimbursement?: Prisma.TravelReimbursementUncheckedCreateNestedOneWithoutCreatorInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
@@ -2090,6 +2137,7 @@ export type UserCreateWithoutCheckinsInput = {
   createdReimbursement?: Prisma.TravelReimbursementCreateNestedOneWithoutCreatorInput
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
@@ -2126,6 +2174,7 @@ export type UserUncheckedCreateWithoutCheckinsInput = {
   createdReimbursement?: Prisma.TravelReimbursementUncheckedCreateNestedOneWithoutCreatorInput
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
@@ -2178,6 +2227,7 @@ export type UserUpdateWithoutCheckinsPerformedInput = {
   createdReimbursement?: Prisma.TravelReimbursementUpdateOneWithoutCreatorNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
@@ -2214,6 +2264,7 @@ export type UserUncheckedUpdateWithoutCheckinsPerformedInput = {
   createdReimbursement?: Prisma.TravelReimbursementUncheckedUpdateOneWithoutCreatorNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
@@ -2261,6 +2312,7 @@ export type UserUpdateWithoutCheckinsInput = {
   createdReimbursement?: Prisma.TravelReimbursementUpdateOneWithoutCreatorNestedInput
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
@@ -2297,6 +2349,7 @@ export type UserUncheckedUpdateWithoutCheckinsInput = {
   createdReimbursement?: Prisma.TravelReimbursementUncheckedUpdateOneWithoutCreatorNestedInput
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
@@ -2333,6 +2386,7 @@ export type UserCreateWithoutParticipantInfoInput = {
   createdReimbursement?: Prisma.TravelReimbursementCreateNestedOneWithoutCreatorInput
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
@@ -2369,6 +2423,7 @@ export type UserUncheckedCreateWithoutParticipantInfoInput = {
   createdReimbursement?: Prisma.TravelReimbursementUncheckedCreateNestedOneWithoutCreatorInput
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
@@ -2421,6 +2476,7 @@ export type UserUpdateWithoutParticipantInfoInput = {
   createdReimbursement?: Prisma.TravelReimbursementUpdateOneWithoutCreatorNestedInput
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
@@ -2457,6 +2513,7 @@ export type UserUncheckedUpdateWithoutParticipantInfoInput = {
   createdReimbursement?: Prisma.TravelReimbursementUncheckedUpdateOneWithoutCreatorNestedInput
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
@@ -2494,6 +2551,7 @@ export type UserCreateWithoutCreatedTeamsInput = {
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
@@ -2530,6 +2588,7 @@ export type UserUncheckedCreateWithoutCreatedTeamsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
@@ -2582,6 +2641,7 @@ export type UserUpdateWithoutCreatedTeamsInput = {
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
@@ -2618,6 +2678,7 @@ export type UserUncheckedUpdateWithoutCreatedTeamsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
@@ -2654,6 +2715,7 @@ export type UserCreateWithoutOrganizationMembershipsInput = {
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
@@ -2690,6 +2752,7 @@ export type UserUncheckedCreateWithoutOrganizationMembershipsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
@@ -2742,6 +2805,7 @@ export type UserUpdateWithoutOrganizationMembershipsInput = {
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
@@ -2778,6 +2842,7 @@ export type UserUncheckedUpdateWithoutOrganizationMembershipsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
@@ -2814,6 +2879,7 @@ export type UserCreateWithoutSentInvitationsInput = {
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
@@ -2850,6 +2916,7 @@ export type UserUncheckedCreateWithoutSentInvitationsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
@@ -2902,6 +2969,7 @@ export type UserUpdateWithoutSentInvitationsInput = {
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
@@ -2938,6 +3006,7 @@ export type UserUncheckedUpdateWithoutSentInvitationsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
@@ -2974,6 +3043,7 @@ export type UserCreateWithoutProjectInput = {
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
@@ -3010,6 +3080,7 @@ export type UserUncheckedCreateWithoutProjectInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
@@ -3062,6 +3133,7 @@ export type UserUpdateWithoutProjectInput = {
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
@@ -3098,6 +3170,7 @@ export type UserUncheckedUpdateWithoutProjectInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
@@ -3133,6 +3206,7 @@ export type UserCreateWithoutCreatedReimbursementInput = {
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
@@ -3169,6 +3243,7 @@ export type UserUncheckedCreateWithoutCreatedReimbursementInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
@@ -3210,6 +3285,7 @@ export type UserCreateWithoutTravelReimbursementInput = {
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
@@ -3246,6 +3322,7 @@ export type UserUncheckedCreateWithoutTravelReimbursementInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
@@ -3303,6 +3380,7 @@ export type UserUpdateWithoutCreatedReimbursementInput = {
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
@@ -3339,6 +3417,7 @@ export type UserUncheckedUpdateWithoutCreatedReimbursementInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
@@ -3414,6 +3493,7 @@ export type UserCreateWithoutReimbursementInvitesInput = {
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
@@ -3450,6 +3530,7 @@ export type UserUncheckedCreateWithoutReimbursementInvitesInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
@@ -3502,6 +3583,7 @@ export type UserUpdateWithoutReimbursementInvitesInput = {
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
@@ -3538,6 +3620,7 @@ export type UserUncheckedUpdateWithoutReimbursementInvitesInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
@@ -3575,6 +3658,7 @@ export type UserCreateWithoutCreatedTicketsInput = {
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   claimedTickets?: Prisma.TicketCreateNestedManyWithoutClaimedByInput
@@ -3611,6 +3695,7 @@ export type UserUncheckedCreateWithoutCreatedTicketsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   claimedTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutClaimedByInput
@@ -3652,6 +3737,7 @@ export type UserCreateWithoutClaimedTicketsInput = {
   checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
@@ -3688,6 +3774,7 @@ export type UserUncheckedCreateWithoutClaimedTicketsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
   checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedCreateNestedOneWithoutUserInput
   scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
   scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
   createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
@@ -3740,6 +3827,7 @@ export type UserUpdateWithoutCreatedTicketsInput = {
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   claimedTickets?: Prisma.TicketUpdateManyWithoutClaimedByNestedInput
@@ -3776,6 +3864,7 @@ export type UserUncheckedUpdateWithoutCreatedTicketsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   claimedTickets?: Prisma.TicketUncheckedUpdateManyWithoutClaimedByNestedInput
@@ -3823,6 +3912,7 @@ export type UserUpdateWithoutClaimedTicketsInput = {
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
@@ -3859,9 +3949,174 @@ export type UserUncheckedUpdateWithoutClaimedTicketsInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
+  project?: Prisma.ProjectUncheckedUpdateOneWithoutCreatorNestedInput
+  organizationMemberships?: Prisma.MemberUncheckedUpdateManyWithoutUserNestedInput
+  createdTeams?: Prisma.OrganizationUncheckedUpdateManyWithoutCreatorNestedInput
+  sentInvitations?: Prisma.InvitationUncheckedUpdateManyWithoutInviterNestedInput
+}
+
+export type UserCreateWithoutJudgeInfoInput = {
+  id?: string
+  name: string
+  email: string
+  role?: string | null
+  emailVerified?: boolean
+  image?: string | null
+  createdAt?: Date | string
+  updatedAt?: Date | string
+  twoFactorEnabled?: boolean | null
+  totpSecret?: string | null
+  totpBackupCodes?: Prisma.UserCreatetotpBackupCodesInput | string[]
+  banned?: boolean | null
+  banReason?: string | null
+  banExpires?: Date | string | null
+  prefillData?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  isRegistered?: boolean
+  accounts?: Prisma.AccountCreateNestedManyWithoutUserInput
+  sessions?: Prisma.SessionCreateNestedManyWithoutUserInput
+  twoFactors?: Prisma.TwoFactorCreateNestedManyWithoutUserInput
+  passkeys?: Prisma.PasskeyCreateNestedManyWithoutUserInput
+  travelReimbursement?: Prisma.TravelReimbursementCreateNestedOneWithoutMembersInput
+  reimbursementInvites?: Prisma.ReimbursementInviteCreateNestedManyWithoutUserInput
+  createdReimbursement?: Prisma.TravelReimbursementCreateNestedOneWithoutCreatorInput
+  checkinsPerformed?: Prisma.CheckinCreateNestedManyWithoutAdminInput
+  checkins?: Prisma.CheckinCreateNestedManyWithoutUserInput
+  ParticipantInfo?: Prisma.ParticipantInfoCreateNestedOneWithoutUserInput
+  scansPerformed?: Prisma.ScanAttemptCreateNestedManyWithoutAdminInput
+  scanAttempts?: Prisma.ScanAttemptCreateNestedManyWithoutUserInput
+  createdTickets?: Prisma.TicketCreateNestedManyWithoutCreatedByInput
+  claimedTickets?: Prisma.TicketCreateNestedManyWithoutClaimedByInput
+  project?: Prisma.ProjectCreateNestedOneWithoutCreatorInput
+  organizationMemberships?: Prisma.MemberCreateNestedManyWithoutUserInput
+  createdTeams?: Prisma.OrganizationCreateNestedManyWithoutCreatorInput
+  sentInvitations?: Prisma.InvitationCreateNestedManyWithoutInviterInput
+}
+
+export type UserUncheckedCreateWithoutJudgeInfoInput = {
+  id?: string
+  name: string
+  email: string
+  role?: string | null
+  emailVerified?: boolean
+  image?: string | null
+  createdAt?: Date | string
+  updatedAt?: Date | string
+  twoFactorEnabled?: boolean | null
+  totpSecret?: string | null
+  totpBackupCodes?: Prisma.UserCreatetotpBackupCodesInput | string[]
+  banned?: boolean | null
+  banReason?: string | null
+  banExpires?: Date | string | null
+  travelReimbursementId?: string | null
+  prefillData?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  isRegistered?: boolean
+  accounts?: Prisma.AccountUncheckedCreateNestedManyWithoutUserInput
+  sessions?: Prisma.SessionUncheckedCreateNestedManyWithoutUserInput
+  twoFactors?: Prisma.TwoFactorUncheckedCreateNestedManyWithoutUserInput
+  passkeys?: Prisma.PasskeyUncheckedCreateNestedManyWithoutUserInput
+  reimbursementInvites?: Prisma.ReimbursementInviteUncheckedCreateNestedManyWithoutUserInput
+  createdReimbursement?: Prisma.TravelReimbursementUncheckedCreateNestedOneWithoutCreatorInput
+  checkinsPerformed?: Prisma.CheckinUncheckedCreateNestedManyWithoutAdminInput
+  checkins?: Prisma.CheckinUncheckedCreateNestedManyWithoutUserInput
+  ParticipantInfo?: Prisma.ParticipantInfoUncheckedCreateNestedOneWithoutUserInput
+  scansPerformed?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutAdminInput
+  scanAttempts?: Prisma.ScanAttemptUncheckedCreateNestedManyWithoutUserInput
+  createdTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutCreatedByInput
+  claimedTickets?: Prisma.TicketUncheckedCreateNestedManyWithoutClaimedByInput
+  project?: Prisma.ProjectUncheckedCreateNestedOneWithoutCreatorInput
+  organizationMemberships?: Prisma.MemberUncheckedCreateNestedManyWithoutUserInput
+  createdTeams?: Prisma.OrganizationUncheckedCreateNestedManyWithoutCreatorInput
+  sentInvitations?: Prisma.InvitationUncheckedCreateNestedManyWithoutInviterInput
+}
+
+export type UserCreateOrConnectWithoutJudgeInfoInput = {
+  where: Prisma.UserWhereUniqueInput
+  create: Prisma.XOR<Prisma.UserCreateWithoutJudgeInfoInput, Prisma.UserUncheckedCreateWithoutJudgeInfoInput>
+}
+
+export type UserUpsertWithoutJudgeInfoInput = {
+  update: Prisma.XOR<Prisma.UserUpdateWithoutJudgeInfoInput, Prisma.UserUncheckedUpdateWithoutJudgeInfoInput>
+  create: Prisma.XOR<Prisma.UserCreateWithoutJudgeInfoInput, Prisma.UserUncheckedCreateWithoutJudgeInfoInput>
+  where?: Prisma.UserWhereInput
+}
+
+export type UserUpdateToOneWithWhereWithoutJudgeInfoInput = {
+  where?: Prisma.UserWhereInput
+  data: Prisma.XOR<Prisma.UserUpdateWithoutJudgeInfoInput, Prisma.UserUncheckedUpdateWithoutJudgeInfoInput>
+}
+
+export type UserUpdateWithoutJudgeInfoInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  name?: Prisma.StringFieldUpdateOperationsInput | string
+  email?: Prisma.StringFieldUpdateOperationsInput | string
+  role?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  emailVerified?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  image?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  twoFactorEnabled?: Prisma.NullableBoolFieldUpdateOperationsInput | boolean | null
+  totpSecret?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  totpBackupCodes?: Prisma.UserUpdatetotpBackupCodesInput | string[]
+  banned?: Prisma.NullableBoolFieldUpdateOperationsInput | boolean | null
+  banReason?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  banExpires?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  prefillData?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  isRegistered?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  accounts?: Prisma.AccountUpdateManyWithoutUserNestedInput
+  sessions?: Prisma.SessionUpdateManyWithoutUserNestedInput
+  twoFactors?: Prisma.TwoFactorUpdateManyWithoutUserNestedInput
+  passkeys?: Prisma.PasskeyUpdateManyWithoutUserNestedInput
+  travelReimbursement?: Prisma.TravelReimbursementUpdateOneWithoutMembersNestedInput
+  reimbursementInvites?: Prisma.ReimbursementInviteUpdateManyWithoutUserNestedInput
+  createdReimbursement?: Prisma.TravelReimbursementUpdateOneWithoutCreatorNestedInput
+  checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
+  checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
+  ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
+  scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
+  createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
+  claimedTickets?: Prisma.TicketUpdateManyWithoutClaimedByNestedInput
+  project?: Prisma.ProjectUpdateOneWithoutCreatorNestedInput
+  organizationMemberships?: Prisma.MemberUpdateManyWithoutUserNestedInput
+  createdTeams?: Prisma.OrganizationUpdateManyWithoutCreatorNestedInput
+  sentInvitations?: Prisma.InvitationUpdateManyWithoutInviterNestedInput
+}
+
+export type UserUncheckedUpdateWithoutJudgeInfoInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  name?: Prisma.StringFieldUpdateOperationsInput | string
+  email?: Prisma.StringFieldUpdateOperationsInput | string
+  role?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  emailVerified?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  image?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  twoFactorEnabled?: Prisma.NullableBoolFieldUpdateOperationsInput | boolean | null
+  totpSecret?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  totpBackupCodes?: Prisma.UserUpdatetotpBackupCodesInput | string[]
+  banned?: Prisma.NullableBoolFieldUpdateOperationsInput | boolean | null
+  banReason?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  banExpires?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  travelReimbursementId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  prefillData?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  isRegistered?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  accounts?: Prisma.AccountUncheckedUpdateManyWithoutUserNestedInput
+  sessions?: Prisma.SessionUncheckedUpdateManyWithoutUserNestedInput
+  twoFactors?: Prisma.TwoFactorUncheckedUpdateManyWithoutUserNestedInput
+  passkeys?: Prisma.PasskeyUncheckedUpdateManyWithoutUserNestedInput
+  reimbursementInvites?: Prisma.ReimbursementInviteUncheckedUpdateManyWithoutUserNestedInput
+  createdReimbursement?: Prisma.TravelReimbursementUncheckedUpdateOneWithoutCreatorNestedInput
+  checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
+  checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
+  ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
+  scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
+  createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
+  claimedTickets?: Prisma.TicketUncheckedUpdateManyWithoutClaimedByNestedInput
   project?: Prisma.ProjectUncheckedUpdateOneWithoutCreatorNestedInput
   organizationMemberships?: Prisma.MemberUncheckedUpdateManyWithoutUserNestedInput
   createdTeams?: Prisma.OrganizationUncheckedUpdateManyWithoutCreatorNestedInput
@@ -3913,6 +4168,7 @@ export type UserUpdateWithoutTravelReimbursementInput = {
   checkinsPerformed?: Prisma.CheckinUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUpdateManyWithoutCreatedByNestedInput
@@ -3949,6 +4205,7 @@ export type UserUncheckedUpdateWithoutTravelReimbursementInput = {
   checkinsPerformed?: Prisma.CheckinUncheckedUpdateManyWithoutAdminNestedInput
   checkins?: Prisma.CheckinUncheckedUpdateManyWithoutUserNestedInput
   ParticipantInfo?: Prisma.ParticipantInfoUncheckedUpdateOneWithoutUserNestedInput
+  JudgeInfo?: Prisma.JudgeInfoUncheckedUpdateOneWithoutUserNestedInput
   scansPerformed?: Prisma.ScanAttemptUncheckedUpdateManyWithoutAdminNestedInput
   scanAttempts?: Prisma.ScanAttemptUncheckedUpdateManyWithoutUserNestedInput
   createdTickets?: Prisma.TicketUncheckedUpdateManyWithoutCreatedByNestedInput
@@ -4154,6 +4411,7 @@ export type UserSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs = r
   checkinsPerformed?: boolean | Prisma.User$checkinsPerformedArgs<ExtArgs>
   checkins?: boolean | Prisma.User$checkinsArgs<ExtArgs>
   ParticipantInfo?: boolean | Prisma.User$ParticipantInfoArgs<ExtArgs>
+  JudgeInfo?: boolean | Prisma.User$JudgeInfoArgs<ExtArgs>
   scansPerformed?: boolean | Prisma.User$scansPerformedArgs<ExtArgs>
   scanAttempts?: boolean | Prisma.User$scanAttemptsArgs<ExtArgs>
   createdTickets?: boolean | Prisma.User$createdTicketsArgs<ExtArgs>
@@ -4239,6 +4497,7 @@ export type UserInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = 
   checkinsPerformed?: boolean | Prisma.User$checkinsPerformedArgs<ExtArgs>
   checkins?: boolean | Prisma.User$checkinsArgs<ExtArgs>
   ParticipantInfo?: boolean | Prisma.User$ParticipantInfoArgs<ExtArgs>
+  JudgeInfo?: boolean | Prisma.User$JudgeInfoArgs<ExtArgs>
   scansPerformed?: boolean | Prisma.User$scansPerformedArgs<ExtArgs>
   scanAttempts?: boolean | Prisma.User$scanAttemptsArgs<ExtArgs>
   createdTickets?: boolean | Prisma.User$createdTicketsArgs<ExtArgs>
@@ -4269,6 +4528,7 @@ export type $UserPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs =
     checkinsPerformed: Prisma.$CheckinPayload<ExtArgs>[]
     checkins: Prisma.$CheckinPayload<ExtArgs>[]
     ParticipantInfo: Prisma.$ParticipantInfoPayload<ExtArgs> | null
+    JudgeInfo: Prisma.$JudgeInfoPayload<ExtArgs> | null
     scansPerformed: Prisma.$ScanAttemptPayload<ExtArgs>[]
     scanAttempts: Prisma.$ScanAttemptPayload<ExtArgs>[]
     createdTickets: Prisma.$TicketPayload<ExtArgs>[]
@@ -4700,6 +4960,7 @@ export interface Prisma__UserClient<T, Null = never, ExtArgs extends runtime.Typ
   checkinsPerformed<T extends Prisma.User$checkinsPerformedArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.User$checkinsPerformedArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$CheckinPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   checkins<T extends Prisma.User$checkinsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.User$checkinsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$CheckinPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   ParticipantInfo<T extends Prisma.User$ParticipantInfoArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.User$ParticipantInfoArgs<ExtArgs>>): Prisma.Prisma__ParticipantInfoClient<runtime.Types.Result.GetResult<Prisma.$ParticipantInfoPayload<ExtArgs>, T, "findUniqueOrThrow", GlobalOmitOptions> | null, null, ExtArgs, GlobalOmitOptions>
+  JudgeInfo<T extends Prisma.User$JudgeInfoArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.User$JudgeInfoArgs<ExtArgs>>): Prisma.Prisma__JudgeInfoClient<runtime.Types.Result.GetResult<Prisma.$JudgeInfoPayload<ExtArgs>, T, "findUniqueOrThrow", GlobalOmitOptions> | null, null, ExtArgs, GlobalOmitOptions>
   scansPerformed<T extends Prisma.User$scansPerformedArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.User$scansPerformedArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$ScanAttemptPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   scanAttempts<T extends Prisma.User$scanAttemptsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.User$scanAttemptsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$ScanAttemptPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   createdTickets<T extends Prisma.User$createdTicketsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.User$createdTicketsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$TicketPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
@@ -5377,6 +5638,25 @@ export type User$ParticipantInfoArgs<ExtArgs extends runtime.Types.Extensions.In
    */
   include?: Prisma.ParticipantInfoInclude<ExtArgs> | null
   where?: Prisma.ParticipantInfoWhereInput
+}
+
+/**
+ * User.JudgeInfo
+ */
+export type User$JudgeInfoArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  /**
+   * Select specific fields to fetch from the JudgeInfo
+   */
+  select?: Prisma.JudgeInfoSelect<ExtArgs> | null
+  /**
+   * Omit specific fields from the JudgeInfo
+   */
+  omit?: Prisma.JudgeInfoOmit<ExtArgs> | null
+  /**
+   * Choose, which related nodes to fetch as well
+   */
+  include?: Prisma.JudgeInfoInclude<ExtArgs> | null
+  where?: Prisma.JudgeInfoWhereInput
 }
 
 /**
