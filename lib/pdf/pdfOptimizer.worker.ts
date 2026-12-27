@@ -1,28 +1,32 @@
 /// <reference lib="webworker" />
 
-import type { QpdfInstance } from "@neslinesli93/qpdf-wasm";
-import type { WGhostscriptInstance } from "@wasmedia/wghostscript";
 import {
-  buildGhostscriptArgs,
   buildQpdfOptimizeArgs,
   type PdfOptimizationStage,
 } from "@/lib/pdf/pdfUtils";
 import {
-  GHOSTSCRIPT_JS_URL,
   PDF_TARGET_IMAGE_DPI,
   QPDF_JS_URL,
   QPDF_WASM_URL,
 } from "@/types/client-constants";
 
-interface QpdfExtendedFS {
+interface QpdfFS {
   writeFile(path: string, data: Uint8Array): void;
   readFile(path: string): Uint8Array;
   unlink(path: string): void;
 }
 
-interface QpdfExtendedInstance extends Omit<QpdfInstance, "FS"> {
-  FS: QpdfInstance["FS"] & QpdfExtendedFS;
+interface QpdfModuleInstance {
+  FS: QpdfFS;
+  callMain(args: string[]): number;
 }
+
+type QpdfModuleFactory = (opts: {
+  locateFile(path: string): string;
+  noInitialRun?: boolean;
+  print?(text: string): void;
+  printErr?(text: string): void;
+}) => Promise<QpdfModuleInstance>;
 
 type PdfWorkerRequest =
   | {
@@ -32,7 +36,7 @@ type PdfWorkerRequest =
     }
   | {
       id: number;
-      type: "optimize_with_ghostscript";
+      type: "optimize_images";
       bytes: Uint8Array;
       dpi?: number;
     };
@@ -47,7 +51,7 @@ type PdfWorkerResponse =
       id: number;
       type: "success";
       bytes: Uint8Array;
-      usedGhostscript: boolean;
+      usedDeepOptimization: boolean;
       pageCount?: number;
     }
   | {
@@ -56,18 +60,10 @@ type PdfWorkerResponse =
       error: string;
     };
 
-let qpdfPromise: Promise<QpdfExtendedInstance> | null = null;
+let qpdfPromise: Promise<QpdfModuleInstance> | null = null;
 let qpdfPrintSink: ((text: string) => void) | null = null;
-let gsPromise: Promise<WGhostscriptInstance> | null = null;
 
-type QpdfModuleFactory = (opts: {
-  locateFile(): string;
-  noInitialRun?: boolean;
-  print?(text: string): void;
-  printErr?(text: string): void;
-}) => Promise<QpdfExtendedInstance>;
-
-function getQpdf(): Promise<QpdfExtendedInstance> {
+function getQpdf(): Promise<QpdfModuleInstance> {
   if (!qpdfPromise) {
     qpdfPromise = (async () => {
       const qpdfJsUrl = new URL(QPDF_JS_URL, self.location.origin).href;
@@ -92,21 +88,7 @@ function getQpdf(): Promise<QpdfExtendedInstance> {
   return qpdfPromise;
 }
 
-function getGhostscript(): Promise<WGhostscriptInstance> {
-  if (!gsPromise) {
-    gsPromise = (async () => {
-      const { initWGhostscript } = await import("@wasmedia/wghostscript");
-      const wasmPath = new URL(GHOSTSCRIPT_JS_URL, self.location.origin).href;
-      return initWGhostscript({ wasmPath });
-    })().catch((err) => {
-      gsPromise = null;
-      throw err;
-    });
-  }
-  return gsPromise;
-}
-
-function safeUnlink(qpdf: QpdfExtendedInstance, path: string) {
+function safeUnlink(qpdf: QpdfModuleInstance, path: string) {
   try {
     qpdf.FS.unlink(path);
   } catch {
@@ -114,7 +96,7 @@ function safeUnlink(qpdf: QpdfExtendedInstance, path: string) {
   }
 }
 
-function runQpdfMain(qpdf: QpdfExtendedInstance, args: string[]): number {
+function runQpdfMain(qpdf: QpdfModuleInstance, args: string[]): number {
   try {
     return qpdf.callMain(args);
   } catch (error) {
@@ -131,7 +113,7 @@ function runQpdfMain(qpdf: QpdfExtendedInstance, args: string[]): number {
 }
 
 function validatePdfWithQpdf(
-  qpdf: QpdfExtendedInstance,
+  qpdf: QpdfModuleInstance,
   inputPath: string,
 ): { ok: true } | { ok: false; error: string } {
   // qpdf --is-encrypted exits 0 if encrypted, 2 if not encrypted
@@ -158,7 +140,7 @@ function validatePdfWithQpdf(
 }
 
 function getPdfPageCount(
-  qpdf: QpdfExtendedInstance,
+  qpdf: QpdfModuleInstance,
   inputPath: string,
 ): number | undefined {
   const lines: string[] = [];
@@ -178,7 +160,7 @@ function getPdfPageCount(
 }
 
 function optimizeBytesWithQpdf(
-  qpdf: QpdfExtendedInstance,
+  qpdf: QpdfModuleInstance,
   inputBytes: Uint8Array,
   prefix: string,
 ): Uint8Array {
@@ -248,51 +230,45 @@ self.addEventListener(
           id,
           type: "success",
           bytes: best,
-          usedGhostscript: false,
+          usedDeepOptimization: false,
           pageCount,
         };
         self.postMessage(response, [best.buffer]);
         return;
       }
 
-      // Opt-in Ghostscript pass (only loaded after QPDF confirms PDF is valid & unencrypted)
-      postProgress(id, "loading_ghostscript");
-      const gs = await getGhostscript();
-
-      postProgress(id, "compressing_ghostscript");
-      const gsOutputName = "gs-out.pdf";
-      const gsArgs = buildGhostscriptArgs({
-        dpi: req.dpi ?? PDF_TARGET_IMAGE_DPI,
-        inputFile: "input.pdf",
-        outputFile: gsOutputName,
-      });
-      const gsResult = await gs.execute(
-        gsArgs,
-        new Map([["input.pdf", req.bytes]]),
+      // Opt-in @libpdf/core image optimization & deduplication pass
+      // (only loaded after QPDF confirms PDF is valid & unencrypted)
+      postProgress(id, "loading_optimizer");
+      const { optimizePdfWithLibPdf } = await import(
+        "@/lib/pdf/libpdfOptimize"
       );
-      const gsBytes = gsResult.outputFiles.get(gsOutputName);
-      if (gsResult.exitCode !== 0 || !gsBytes || gsBytes.byteLength === 0) {
-        throw new Error(
-          "Ghostscript could not optimize this PDF. You can still use the QPDF-cleaned version.",
-        );
-      }
+
+      postProgress(id, "optimizing_images");
+      const { bytes: libpdfBytes } = await optimizePdfWithLibPdf(req.bytes, {
+        dpi: req.dpi ?? PDF_TARGET_IMAGE_DPI,
+      });
 
       postProgress(id, "optimizing_qpdf");
-      const qpdfAfterGs = optimizeBytesWithQpdf(qpdf, gsBytes, `gs-qpdf-${id}`);
-      const gsCandidate =
-        qpdfAfterGs.byteLength < gsBytes.byteLength
-          ? qpdfAfterGs
-          : new Uint8Array(gsBytes);
+      const qpdfAfterLibPdf = optimizeBytesWithQpdf(
+        qpdf,
+        libpdfBytes,
+        `libpdf-qpdf-${id}`,
+      );
+      const candidate =
+        qpdfAfterLibPdf.byteLength < libpdfBytes.byteLength
+          ? qpdfAfterLibPdf
+          : new Uint8Array(libpdfBytes);
       const best =
-        gsCandidate.byteLength < req.bytes.byteLength
-          ? gsCandidate
+        candidate.byteLength < req.bytes.byteLength
+          ? candidate
           : new Uint8Array(req.bytes);
 
       const response: PdfWorkerResponse = {
         id,
         type: "success",
         bytes: best,
-        usedGhostscript: true,
+        usedDeepOptimization: true,
         pageCount,
       };
       self.postMessage(response, [best.buffer]);

@@ -1,15 +1,12 @@
-import {
-  PDF_MAX_INPUT_BYTES,
-  PDF_TARGET_IMAGE_DPI,
-} from "@/types/client-constants";
+import { PDF_MAX_INPUT_BYTES } from "@/types/client-constants";
 
 const PDF_MAGIC_BYTES = [0x25, 0x50, 0x44, 0x46, 0x2d] as const; // "%PDF-"
 
 export type PdfOptimizationStage =
   | "validating"
   | "optimizing_qpdf"
-  | "loading_ghostscript"
-  | "compressing_ghostscript"
+  | "loading_optimizer"
+  | "optimizing_images"
   | "done";
 
 export interface PdfSpaceSavings {
@@ -67,52 +64,6 @@ export function validatePdfFileBasics(
   }
 
   return { ok: true };
-}
-
-/**
- * Builds the Ghostscript CLI arguments for resume PDF optimization:
- * - QPDF-compatible PDF 1.5 output
- * - Image downsampling to target DPI (default 150) & recompression
- * - Image deduplication
- * - Font embedding, subsetting, and compression (NEVER passes `-dNoOutputFonts`)
- */
-export function buildGhostscriptArgs(options?: {
-  dpi?: number;
-  inputFile?: string;
-  outputFile?: string;
-}): string[] {
-  const dpi = options?.dpi ?? PDF_TARGET_IMAGE_DPI;
-  const inputFile = options?.inputFile ?? "input.pdf";
-  const outputFile = options?.outputFile ?? "gs-out.pdf";
-
-  return [
-    "-dBATCH",
-    "-dNOPAUSE",
-    "-dSAFER",
-    "-sDEVICE=pdfwrite",
-    "-dCompatibilityLevel=1.5",
-    "-dDetectDuplicateImages=true",
-    "-dDownsampleColorImages=true",
-    "-dColorImageDownsampleType=/Bicubic",
-    `-dColorImageResolution=${dpi}`,
-    "-dDownsampleGrayImages=true",
-    "-dGrayImageDownsampleType=/Bicubic",
-    `-dGrayImageResolution=${dpi}`,
-    "-dDownsampleMonoImages=true",
-    "-dMonoImageDownsampleType=/Bicubic",
-    `-dMonoImageResolution=${dpi}`,
-    "-dAutoFilterColorImages=false",
-    "-dColorImageFilter=/DCTEncode",
-    "-dJPEGQ=80",
-    "-dAutoFilterGrayImages=false",
-    "-dGrayImageFilter=/DCTEncode",
-    "-dEmbedAllFonts=true",
-    "-dSubsetFonts=true",
-    "-dCompressFonts=true",
-    "-dCompressStreams=true",
-    `-sOutputFile=${outputFile}`,
-    inputFile,
-  ];
 }
 
 /**

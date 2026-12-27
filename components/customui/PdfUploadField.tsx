@@ -45,8 +45,10 @@ export function PdfUploadField({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [isPreviewingCurrent, setIsPreviewingCurrent] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [lastSavings, setLastSavings] = useState<PdfSpaceSavings | null>(null);
+  const [isCurrentOptimized, setIsCurrentOptimized] = useState(false);
   const [inlineError, setInlineError] = useState<string | null>(null);
 
   const handleIncomingFile = (file: File | null | undefined) => {
@@ -64,6 +66,7 @@ export function PdfUploadField({
     }
 
     setPendingFile(file);
+    setIsPreviewingCurrent(false);
     setDialogOpen(true);
   };
 
@@ -98,12 +101,14 @@ export function PdfUploadField({
 
   const handleAccept = (result: PdfAcceptedResult) => {
     setLastSavings(result.savings);
+    setIsCurrentOptimized(result.usedDeepOptimization);
     setInlineError(null);
     onChange(result.file);
   };
 
   const handleRemove = () => {
     setLastSavings(null);
+    setIsCurrentOptimized(false);
     setInlineError(null);
     onChange(undefined);
   };
@@ -149,6 +154,7 @@ export function PdfUploadField({
               disabled={disabled}
               onClick={() => {
                 setPendingFile(selectedFile);
+                setIsPreviewingCurrent(true);
                 setDialogOpen(true);
               }}>
               <Eye data-icon="inline-start" />
@@ -214,10 +220,14 @@ export function PdfUploadField({
             setDialogOpen(nextOpen);
             if (!nextOpen) {
               setPendingFile(null);
+              setIsPreviewingCurrent(false);
             }
           }}
           onAccept={handleAccept}
           preferredMaxPages={preferredMaxPages}
+          initialUsedDeepOptimization={
+            isPreviewingCurrent && isCurrentOptimized
+          }
         />
       ) : null}
     </div>

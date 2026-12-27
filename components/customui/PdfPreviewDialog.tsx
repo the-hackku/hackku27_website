@@ -23,7 +23,7 @@ import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import {
-  optimizePdfWithGhostscript,
+  optimizePdfImages,
   validateAndCleanPdf,
 } from "@/lib/pdf/pdfOptimizerClient";
 import {
@@ -46,12 +46,12 @@ const STAGE_PROGRESS: Record<
     label: "Cleaning metadata & packing PDF streams...",
     pct: 75,
   },
-  loading_ghostscript: {
-    label: "Loading image & font optimizer...",
+  loading_optimizer: {
+    label: "Loading image optimizer...",
     pct: 35,
   },
-  compressing_ghostscript: {
-    label: `Compressing images (${PDF_TARGET_IMAGE_DPI} DPI) & subsetting fonts...`,
+  optimizing_images: {
+    label: `Compressing & deduplicating images (${PDF_TARGET_IMAGE_DPI} DPI)...`,
     pct: 65,
   },
   done: { label: "Optimization complete", pct: 100 },
@@ -63,14 +63,20 @@ interface PdfPreviewDialogProps {
   onOpenChange(open: boolean): void;
   onAccept(result: PdfAcceptedResult): void;
   preferredMaxPages?: number;
+  initialUsedDeepOptimization?: boolean;
 }
 
-type DialogPhase = "idle" | "validating" | "ready" | "optimizing_gs" | "error";
+type DialogPhase =
+  | "idle"
+  | "validating"
+  | "ready"
+  | "optimizing_deep"
+  | "error";
 
 export interface PdfAcceptedResult {
   file: File;
   savings: PdfSpaceSavings;
-  usedGhostscript: boolean;
+  usedDeepOptimization: boolean;
 }
 
 export function PdfPreviewDialog({
@@ -79,15 +85,18 @@ export function PdfPreviewDialog({
   onOpenChange,
   onAccept,
   preferredMaxPages,
+  initialUsedDeepOptimization = false,
 }: PdfPreviewDialogProps) {
   const [phase, setPhase] = useState<DialogPhase>("idle");
   const [stage, setStage] = useState<PdfOptimizationStage>("validating");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [gsWarning, setGsWarning] = useState<string | null>(null);
+  const [deepOptWarning, setDeepOptWarning] = useState<string | null>(null);
   const [originalBytes, setOriginalBytes] = useState<Uint8Array | null>(null);
   const [currentBytes, setCurrentBytes] = useState<Uint8Array | null>(null);
   const [pageCount, setPageCount] = useState<number | undefined>(undefined);
-  const [usedGhostscript, setUsedGhostscript] = useState(false);
+  const [usedDeepOptimization, setUsedDeepOptimization] = useState(
+    initialUsedDeepOptimization,
+  );
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const runIdRef = useRef(0);
 
@@ -101,11 +110,11 @@ export function PdfPreviewDialog({
     setPhase("validating");
     setStage("validating");
     setErrorMessage(null);
-    setGsWarning(null);
+    setDeepOptWarning(null);
     setOriginalBytes(null);
     setCurrentBytes(null);
     setPageCount(undefined);
-    setUsedGhostscript(false);
+    setUsedDeepOptimization(initialUsedDeepOptimization);
 
     validateAndCleanPdf(file, (nextStage) => {
       if (runIdRef.current === runId) {
@@ -132,7 +141,7 @@ export function PdfPreviewDialog({
         );
         setPhase("error");
       });
-  }, [open, file]);
+  }, [open, file, initialUsedDeepOptimization]);
 
   // Manage Blob URL lifecycle for the live PDF preview iframe.
   useEffect(() => {
@@ -166,19 +175,19 @@ export function PdfPreviewDialog({
     preferredMaxPages !== undefined &&
     pageCount !== undefined &&
     pageCount > preferredMaxPages;
-  const isBusy = phase === "validating" || phase === "optimizing_gs";
+  const isBusy = phase === "validating" || phase === "optimizing_deep";
 
-  const handleRunGhostscript = async () => {
+  const handleRunDeepOptimization = async () => {
     if (!(currentBytes && originalBytes)) {
       return;
     }
     const runId = ++runIdRef.current;
-    setPhase("optimizing_gs");
-    setStage("loading_ghostscript");
-    setGsWarning(null);
+    setPhase("optimizing_deep");
+    setStage("loading_optimizer");
+    setDeepOptWarning(null);
 
     try {
-      const result = await optimizePdfWithGhostscript(currentBytes, {
+      const result = await optimizePdfImages(currentBytes, {
         dpi: PDF_TARGET_IMAGE_DPI,
         onStage: (nextStage) => {
           if (runIdRef.current === runId) {
@@ -190,16 +199,16 @@ export function PdfPreviewDialog({
         return;
       }
       setCurrentBytes(result.bytes);
-      setUsedGhostscript(true);
+      setUsedDeepOptimization(true);
       setPhase("ready");
     } catch (err: unknown) {
       if (runIdRef.current !== runId) {
         return;
       }
-      setGsWarning(
+      setDeepOptWarning(
         err instanceof Error
           ? err.message
-          : "Deep compression failed. You can still use the cleaned PDF.",
+          : "Image optimization failed. You can still use the cleaned PDF.",
       );
       setPhase("ready");
     }
@@ -216,7 +225,7 @@ export function PdfPreviewDialog({
     onAccept({
       file: outputFile,
       savings,
-      usedGhostscript,
+      usedDeepOptimization,
     });
     onOpenChange(false);
   };
@@ -280,16 +289,16 @@ export function PdfPreviewDialog({
                 ) : (
                   <Badge variant="secondary">Already compact</Badge>
                 )}
-                {usedGhostscript ? (
-                  <Badge variant="outline">Images & fonts compressed</Badge>
+                {usedDeepOptimization ? (
+                  <Badge variant="outline">Images optimized</Badge>
                 ) : (
                   <Badge variant="outline">Structure cleaned</Badge>
                 )}
               </div>
             </div>
 
-            {/* Over 300 KB prompt — Ghostscript is strictly opt-in */}
-            {isOverRecommendedSize && !usedGhostscript ? (
+            {/* Over 300 KB prompt — deep image optimization is strictly opt-in */}
+            {isOverRecommendedSize && !usedDeepOptimization ? (
               <Alert>
                 <AlertTriangle />
                 <AlertTitle>
@@ -298,14 +307,13 @@ export function PdfPreviewDialog({
                 <AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <span>
                     Your PDF is {formatBytes(currentBytes.byteLength)}. Would
-                    you like us to compress embedded images (
-                    {PDF_TARGET_IMAGE_DPI} DPI) and optimize fonts so it loads
-                    faster?
+                    you like us to compress and deduplicate embedded images (
+                    {PDF_TARGET_IMAGE_DPI} DPI) so it fits under the limit?
                   </span>
                   <Button
                     type="button"
                     size="sm"
-                    onClick={handleRunGhostscript}
+                    onClick={handleRunDeepOptimization}
                     className="shrink-0">
                     <Sparkles data-icon="inline-start" />
                     Optimize PDF
@@ -315,7 +323,7 @@ export function PdfPreviewDialog({
             ) : null}
 
             {/* Over 300 KB after optimization — still too large to attach */}
-            {isOverRecommendedSize && usedGhostscript ? (
+            {isOverRecommendedSize && usedDeepOptimization ? (
               <Alert variant="destructive">
                 <XCircle />
                 <AlertTitle>
@@ -344,36 +352,36 @@ export function PdfPreviewDialog({
               </Alert>
             ) : null}
 
-            {/* Under 300 KB optional deep compression */}
-            {!(isOverRecommendedSize || usedGhostscript) ? (
+            {/* Under 300 KB optional image compression */}
+            {!(isOverRecommendedSize || usedDeepOptimization) ? (
               <div className="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex flex-col gap-0.5">
                   <span className="text-sm font-medium">
                     Want to shrink it even further?
                   </span>
                   <span className="text-xs text-muted-foreground">
-                    Compress embedded images to {PDF_TARGET_IMAGE_DPI} DPI and
-                    subset fonts while keeping all text selectable for
-                    recruiters and ATS.
+                    Downsample embedded images to {PDF_TARGET_IMAGE_DPI} DPI and
+                    deduplicate repeated images while keeping all text
+                    selectable for recruiters and ATS.
                   </span>
                 </div>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={handleRunGhostscript}
+                  onClick={handleRunDeepOptimization}
                   className="shrink-0">
                   <Sparkles data-icon="inline-start" />
-                  Deep Compress
+                  Optimize Images
                 </Button>
               </div>
             ) : null}
 
-            {gsWarning ? (
+            {deepOptWarning ? (
               <Alert variant="destructive">
                 <AlertTriangle />
-                <AlertTitle>Deep Compression Skipped</AlertTitle>
-                <AlertDescription>{gsWarning}</AlertDescription>
+                <AlertTitle>Image Optimization Skipped</AlertTitle>
+                <AlertDescription>{deepOptWarning}</AlertDescription>
               </Alert>
             ) : null}
 

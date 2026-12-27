@@ -1,16 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import {
-  buildGhostscriptArgs,
   buildQpdfOptimizeArgs,
   computeSpaceSavings,
   formatBytes,
   hasPdfMagicHeader,
   validatePdfFileBasics,
 } from "@/lib/pdf/pdfUtils";
-import {
-  PDF_MAX_INPUT_BYTES,
-  PDF_TARGET_IMAGE_DPI,
-} from "@/types/client-constants";
+import { PDF_MAX_INPUT_BYTES } from "@/types/client-constants";
 
 describe("lib/pdf/pdfUtils", () => {
   describe("hasPdfMagicHeader", () => {
@@ -68,22 +64,6 @@ describe("lib/pdf/pdfUtils", () => {
           validHeader,
         ),
       ).toEqual({ ok: true });
-    });
-  });
-
-  describe("buildGhostscriptArgs", () => {
-    it("configures QPDF compatibility, 150 DPI downsampling, font subsetting/embedding, image deduplication, and never passes -dNoOutputFonts", () => {
-      const args = buildGhostscriptArgs();
-
-      expect(args).toContain("-dCompatibilityLevel=1.5");
-      expect(args).toContain(`-dColorImageResolution=${PDF_TARGET_IMAGE_DPI}`);
-      expect(args).toContain(`-dGrayImageResolution=${PDF_TARGET_IMAGE_DPI}`);
-      expect(args).toContain(`-dMonoImageResolution=${PDF_TARGET_IMAGE_DPI}`);
-      expect(args).toContain("-dDetectDuplicateImages=true");
-      expect(args).toContain("-dEmbedAllFonts=true");
-      expect(args).toContain("-dSubsetFonts=true");
-      expect(args).toContain("-dCompressFonts=true");
-      expect(args).not.toContain("-dNoOutputFonts");
     });
   });
 

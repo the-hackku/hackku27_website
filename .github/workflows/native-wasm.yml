@@ -1,0 +1,151 @@
+name: Native WASM Builds
+
+on:
+  push:
+    paths:
+      - "native/judging/**"
+      - "native/qpdf/**"
+      - ".gitmodules"
+      - ".github/workflows/native-wasm.yml"
+  pull_request:
+    paths:
+      - "native/judging/**"
+      - "native/qpdf/**"
+      - ".gitmodules"
+      - ".github/workflows/native-wasm.yml"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Which native WASM target(s) to build"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - judging
+          - qpdf
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Detect Native Changes
+    runs-on: ubuntu-latest
+    outputs:
+      judging: ${{ steps.filter.outputs.judging }}
+      qpdf: ${{ steps.filter.outputs.qpdf }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Determine changed targets
+        id: filter
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            target="${{ inputs.target }}"
+            echo "judging=$([ "$target" = "all" ] || [ "$target" = "judging" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            echo "qpdf=$([ "$target" = "all" ] || [ "$target" = "qpdf" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch origin "${{ github.base_ref }}" --depth=1
+            CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          else
+            CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "native/judging/ native/qpdf/")
+          fi
+
+          if echo "$CHANGED" | grep -qE '^(\.gitmodules|\.github/workflows/native-wasm\.yml)$'; then
+            echo "judging=true" >> "$GITHUB_OUTPUT"
+            echo "qpdf=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "judging=$(echo "$CHANGED" | grep -q '^native/judging/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "qpdf=$(echo "$CHANGED" | grep -q '^native/qpdf/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  build-judging:
+    name: Build Judging WASM
+    needs: changes
+    if: needs.changes.outputs.judging == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout with submodules
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install LLVM / Clang / LLD
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm make
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+
+      - name: Build Judging release WASM
+        run: make -C native/judging release
+
+      - name: Verify Judging WASM
+        run: make -C native/judging test BUILD_TYPE=release
+
+      - name: Upload Judging WASM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-judging-wasm
+          path: native/judging/build/release/judging.wasm
+          retention-days: 90
+          if-no-files-found: error
+
+  build-qpdf:
+    name: Build QPDF WASM (Emscripten)
+    needs: changes
+    if: needs.changes.outputs.qpdf == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout with submodules
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Setup Emscripten SDK
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: latest
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+
+      - name: Install Bun dependencies (for verification script)
+        run: bun install --frozen-lockfile
+
+      - name: Build QPDF release WASM
+        run: make -C native/qpdf release
+
+      - name: Verify QPDF WASM
+        run: make -C native/qpdf test BUILD_TYPE=release
+
+      - name: Upload QPDF WASM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-qpdf-wasm
+          path: |
+            native/qpdf/build/release/qpdf.mjs
+            native/qpdf/build/release/qpdf.wasm
+          retention-days: 90
+          if-no-files-found: error

@@ -15,7 +15,7 @@ interface PendingJob {
 
 type PdfWorkerPayload =
   | { type: "validate_and_qpdf"; bytes: Uint8Array }
-  | { type: "optimize_with_ghostscript"; bytes: Uint8Array; dpi?: number };
+  | { type: "optimize_images"; bytes: Uint8Array; dpi?: number };
 
 let workerInstance: Worker | null = null;
 let nextRequestId = 1;
@@ -23,7 +23,7 @@ const pendingJobs = new Map<number, PendingJob>();
 
 /**
  * Lazily instantiates the PDF optimizer Web Worker on first use.
- * Neither QPDF nor Ghostscript is loaded until a user selects/drops a PDF.
+ * Neither QPDF nor @libpdf/core is loaded until a user selects/drops a PDF.
  */
 function getOptimizerWorker(): Worker {
   if (!workerInstance) {
@@ -52,7 +52,7 @@ function getOptimizerWorker(): Worker {
         job.onStage?.("done");
         job.resolve({
           bytes: msg.bytes,
-          usedGhostscript: msg.usedGhostscript,
+          usedDeepOptimization: msg.usedDeepOptimization,
           pageCount: msg.pageCount,
         });
       },
@@ -96,13 +96,13 @@ function sendWorkerRequest(
 
 export interface PdfOptimizationResult {
   bytes: Uint8Array;
-  usedGhostscript: boolean;
+  usedDeepOptimization: boolean;
   pageCount?: number;
 }
 
 /**
  * Validates the selected PDF (header, hard size limit, encryption, structure)
- * and runs the QPDF optimization pass. Never loads Ghostscript.
+ * and runs the QPDF optimization pass. Never loads @libpdf/core.
  */
 export async function validateAndCleanPdf(
   file: File,
@@ -137,9 +137,10 @@ export async function validateAndCleanPdf(
 }
 
 /**
- * Runs the opt-in Ghostscript image/font compression pass followed by QPDF cleanup.
+ * Runs the opt-in @libpdf/core image downsampling, JPEG recompression, and
+ * deduplication pass followed by QPDF cleanup.
  */
-export function optimizePdfWithGhostscript(
+export function optimizePdfImages(
   bytes: Uint8Array,
   options?: {
     dpi?: number;
@@ -148,7 +149,7 @@ export function optimizePdfWithGhostscript(
 ): Promise<PdfOptimizationResult> {
   return sendWorkerRequest(
     {
-      type: "optimize_with_ghostscript",
+      type: "optimize_images",
       bytes,
       dpi: options?.dpi,
     },
