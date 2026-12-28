@@ -1,3 +1,4 @@
+"use client";
 import * as React from "react";
 import type { ScheduleDay, ScheduleEvent } from "@/components/schedule/types";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -29,6 +30,7 @@ function formatDayTab(input: string | Date): string {
 export function ScheduleView({ days, events }: ScheduleViewProps) {
   //Today's Date
   const todayKey = toDayKey(new Date());
+  const timeNowKey = new Date();
 
   //
   const defaultDayId = React.useMemo(() => {
@@ -49,19 +51,34 @@ export function ScheduleView({ days, events }: ScheduleViewProps) {
     );
   }
 
+  const happeningNow = events.filter(
+    (event) => event.startDate <= timeNowKey && timeNowKey <= event.endDate,
+  );
+
   //the return function if there are days in the ScheduleDay array
   return (
     <div className="space-y-4">
+      {/* checks for events that are happening now and displays them*/}
+      <div className="w-full text-center">
+        <p>
+          Happening now:{" "}
+          {happeningNow.map((event) => event.name).join(", ") ||
+            "No events currently happening."}
+        </p>
+      </div>
+
       {/* 
         Placeholders for other stuff:
-          - Happening Now
           - Category filter 
           - Add "dialouge" on click (more research :D)
       */}
 
       {/*for each item in the days array, make a new tab*/}
-      <Tabs value={selectedDayId} onValueChange={setSelectedDayId}>
-        <TabsList className="flex w-full justify-start overflow-x-auto">
+      <Tabs
+        value={selectedDayId}
+        onValueChange={setSelectedDayId}
+        className="flex flex-col gap-4">
+        <TabsList className="flex w-full flex-wrap justify-start overflow-visible group-data-horizontal/tabs:h-auto">
           {days.map((day) => {
             const isToday = toDayKey(day.date) === todayKey;
 
@@ -81,7 +98,7 @@ export function ScheduleView({ days, events }: ScheduleViewProps) {
         {days.map((day) => {
           const dayKey = toDayKey(day.date);
           const dayEvents = events.filter(
-            (event) => toDayKey(event.startTime) === dayKey,
+            (event) => toDayKey(event.startDate) === dayKey,
           );
 
           {
@@ -103,11 +120,12 @@ export function ScheduleView({ days, events }: ScheduleViewProps) {
                     <li
                       key={event.id}
                       className="rounded-lg border p-3 transition hover:bg-accent/50">
-                      <div className="font-medium">{event.title}</div>
+                      <div className="font-medium">{event.name}</div>
                       <div className="text-xs text-muted-foreground">
-                        {new Date(event.startTime).toLocaleTimeString([], {
+                        {new Date(event.startDate).toLocaleTimeString([], {
                           hour: "numeric",
                           minute: "2-digit",
+                          timeZone: "UTC",
                         })}
                       </div>
                     </li>
