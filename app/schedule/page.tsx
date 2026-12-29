@@ -8,9 +8,9 @@ import { db } from "@/lib/db";
 export default async function SchedulePage() {
   "use cache";
   const days = [
-    { id: "day 1", date: new Date("2027-04-02") },
-    { id: "day 2", date: new Date("2027-04-03") },
-    { id: "day 3", date: new Date("2027-04-04") },
+    { id: "day 1", date: new Date("2027-04-02T00:00:00") },
+    { id: "day 2", date: new Date("2027-04-03T00:00:00") },
+    { id: "day 3", date: new Date("2027-04-04T00:00:00") },
   ];
   const events = await db.query.event.findMany({
     columns: {
@@ -27,13 +27,13 @@ export default async function SchedulePage() {
   });
 
   //Convert date fields to ISO strings (so that they are serializable on the client)
-  const mainScheduleEvents = events.map((event) => ({
-    ...event,
-    startDate: event.startDate.toISOString(),
-    endDate: event.endDate.toISOString(),
-    createdAt: event.createdAt.toISOString(),
-    updatedAt: event.updatedAt.toISOString(),
-  }));
+  //const mainScheduleEvents = events.map((event) => ({
+  //...event,
+  //startDate: event.startDate.toISOString(),
+  //endDate: event.endDate.toISOString(),
+  //createdAt: event.createdAt.toISOString(),
+  //updatedAt: event.updatedAt.toISOString(),
+  //}));
 
   // //Decide how to identify "beginner workshops" vs. "normal" events.
   //const cutoffDate = new Date(constants.cutoffDate);

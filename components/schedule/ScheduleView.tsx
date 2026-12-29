@@ -8,13 +8,17 @@ type ScheduleViewProps = {
   events: ScheduleEvent[];
 };
 
-//Changes a Date (or string) to a string that looks like a date
+// Changes a Date (or string) to a string that looks like a date
+// Also used to change all date variables to Central Time
 function toDayKey(input: string | Date): string {
   const date = input instanceof Date ? input : new Date(input);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Chicago",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
 }
 
 function formatDayTab(input: string | Date): string {
@@ -23,14 +27,16 @@ function formatDayTab(input: string | Date): string {
     weekday: "short",
     month: "short",
     day: "numeric",
+    timeZone: "America/Chicago",
   }).format(date);
 }
 
 //Takes in the Props from above and outputs the days
 export function ScheduleView({ days, events }: ScheduleViewProps) {
-  //Today's Date
+  //Today's Date (Central)
   const todayKey = toDayKey(new Date());
-  const timeNowKey = new Date();
+  //Current Time In Central
+  const timeNowKey = toDayKey(new Date());
 
   //
   const defaultDayId = React.useMemo(() => {
@@ -52,7 +58,9 @@ export function ScheduleView({ days, events }: ScheduleViewProps) {
   }
 
   const happeningNow = events.filter(
-    (event) => event.startDate <= timeNowKey && timeNowKey <= event.endDate,
+    (event) =>
+      toDayKey(event.startDate) <= timeNowKey &&
+      timeNowKey <= toDayKey(event.endDate),
   );
 
   //the return function if there are days in the ScheduleDay array
@@ -87,7 +95,9 @@ export function ScheduleView({ days, events }: ScheduleViewProps) {
                 key={day.id}
                 value={day.id}
                 className={
-                  isToday ? "font-semibold ring-1 ring-primary/40" : undefined
+                  isToday
+                    ? "font-semibold ring-3 ring-primary/40 box-shadow-2xl/50"
+                    : undefined
                 }>
                 {formatDayTab(day.date)}
               </TabsTrigger>
@@ -125,7 +135,7 @@ export function ScheduleView({ days, events }: ScheduleViewProps) {
                         {new Date(event.startDate).toLocaleTimeString([], {
                           hour: "numeric",
                           minute: "2-digit",
-                          timeZone: "UTC",
+                          timeZone: "America/Chicago",
                         })}
                       </div>
                     </li>
