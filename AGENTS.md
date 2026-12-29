@@ -54,6 +54,10 @@ bun run native:judging:release # make -C native/judging release
 
 **Only if your task may interact with authentication, sessions, roles/permissions, `proxy.ts`, or protected pages/Server Actions**, read [`docs/auth.md`](./docs/auth.md) before making changes. Skip it for unrelated work.
 
+## Registration & Group Registration
+
+**Only if your task is related to event registration or group registration**, read [`docs/registration.md`](./docs/registration.md) before making changes. Skip it for unrelated work.
+
 ## Data Mutations & Validation
 
 - Mutations are `"use server"` functions in `app/actions/*.ts`, called directly from client components (no REST layer, except `/api/upload` for files).

@@ -1,15 +1,17 @@
-import { and, eq, sql } from "drizzle-orm";
-import { forbidden } from "next/navigation";
+import { and, desc, eq, sql } from "drizzle-orm";
 import {
+  account as accountTable,
+  invitation as invitationTable,
   member as memberTable,
   organization as organizationTable,
 } from "@/db/schema";
-import { isOrgManagerRole, roles } from "@/lib/auth/permissions";
+import { isOrgManagerRole } from "@/lib/auth/permissions";
 import { db } from "@/lib/db";
 import {
   GROUP_REGISTRATION_METADATA_TYPE,
   type GroupRegistrationMetadata,
   parseGroupRegistrationMetadata,
+  type SupportedSignInProvider,
 } from "@/types/schemas/groupRegistrationOrg";
 
 type DbOrTx = Pick<typeof db, "select" | "query">;
@@ -43,7 +45,7 @@ export async function getUserActiveStudentGroup(
     .where(
       and(
         eq(memberTable.userId, userId),
-        sql`(${organizationTable.metadata}->>'type') = ${GROUP_REGISTRATION_METADATA_TYPE}`,
+        sql`(NULLIF(${organizationTable.metadata}::text, '')::jsonb->>'type') = ${GROUP_REGISTRATION_METADATA_TYPE}`,
       ),
     );
 
@@ -84,6 +86,13 @@ export async function countGroupStudentMembers(
   return count;
 }
 
+export async function hasGroupStudentMembers(
+  organizationId: string,
+  executor: Pick<typeof db, "select"> = db,
+): Promise<boolean> {
+  return (await countGroupStudentMembers(organizationId, executor)) > 0;
+}
+
 export async function findGroupByJoinCode(joinCode: string) {
   const trimmed = joinCode.trim().toLowerCase();
   if (!trimmed) {
@@ -115,33 +124,77 @@ export async function findGroupByJoinCode(joinCode: string) {
   };
 }
 
-export function hasGlobalGroupManagePermission(
-  roleName: string | null | undefined,
-): boolean {
-  if (!(roleName && roleName in roles)) {
-    return false;
+export async function checkUserSatisfiesRequiredProvider(
+  userId: string,
+  emailVerified: boolean,
+  requiredProvider: SupportedSignInProvider,
+  executor: Pick<typeof db, "select"> = db,
+): Promise<boolean> {
+  const accounts = await executor
+    .select({ providerId: accountTable.providerId })
+    .from(accountTable)
+    .where(eq(accountTable.userId, userId));
+
+  if (requiredProvider === "email") {
+    const hasEmailAccount = accounts.some(
+      (acc) =>
+        acc.providerId === "email" ||
+        acc.providerId === "email-otp" ||
+        acc.providerId === "credential",
+    );
+    return hasEmailAccount || emailVerified;
   }
-  return roles[roleName as keyof typeof roles].authorize({
-    group_registrations: ["manage"],
-  }).success;
+
+  return accounts.some((acc) => acc.providerId === requiredProvider);
 }
 
-export async function assertCanManageGroup(
-  userId: string,
-  userRole: string | null | undefined,
+export async function findLatestGroupInvitation(
   organizationId: string,
-): Promise<void> {
-  if (hasGlobalGroupManagePermission(userRole)) {
-    return;
+  email: string,
+  executor: Pick<typeof db, "select"> = db,
+) {
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!normalizedEmail) {
+    return null;
   }
-  const membership = await db.query.member.findFirst({
-    where: {
-      organizationId,
-      userId,
-    },
-    columns: { role: true },
-  });
-  if (!(membership && isOrgManagerRole(membership.role))) {
-    forbidden();
+  const rows = await executor
+    .select({
+      id: invitationTable.id,
+      status: invitationTable.status,
+      blocked: invitationTable.blocked,
+      expiresAt: invitationTable.expiresAt,
+    })
+    .from(invitationTable)
+    .where(
+      and(
+        eq(invitationTable.organizationId, organizationId),
+        eq(invitationTable.email, normalizedEmail),
+      ),
+    )
+    .orderBy(desc(invitationTable.createdAt))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+export async function isEmailBlockedForGroup(
+  organizationId: string,
+  email: string,
+  executor: Pick<typeof db, "select"> = db,
+): Promise<boolean> {
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!normalizedEmail) {
+    return false;
   }
+  const rows = await executor
+    .select({ id: invitationTable.id })
+    .from(invitationTable)
+    .where(
+      and(
+        eq(invitationTable.organizationId, organizationId),
+        eq(invitationTable.email, normalizedEmail),
+        eq(invitationTable.blocked, true),
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
 }

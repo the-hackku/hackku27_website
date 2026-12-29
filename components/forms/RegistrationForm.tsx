@@ -7,6 +7,8 @@ import { GenericForm } from "@/components/forms/GenericForm";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { event } from "@/constants";
+import { authClient } from "@/lib/auth/auth-client";
+import { clearClientCookie } from "@/lib/clientCookies";
 import type { FormConfig } from "@/types/form";
 import {
   clientParticipantRegistrationSchema,
@@ -20,17 +22,20 @@ import {
   raceOptions,
 } from "./predefinedOptions";
 
-const LOCAL_STORAGE_KEY = "hackku_registration_form";
+const DRAFT_COOKIE_PREFIX = "hackku_registration_form_";
 
 export function RegistrationForm({
+  userId,
   prefillData,
   lockedFields,
   groupName,
 }: {
+  userId: string;
   prefillData: ParticipantRegistrationData | null | undefined;
   lockedFields?: Partial<ParticipantRegistrationData>;
   groupName?: string;
 }) {
+  const draftCookieKey = `${DRAFT_COOKIE_PREFIX}${userId}`;
   const formConfig: FormConfig<ParticipantRegistrationData> = {
     // --- Personal Information ---
     firstName: {
@@ -376,6 +381,12 @@ export function RegistrationForm({
       if (!registerResult.success) {
         throw new Error(registerResult.error);
       }
+
+      clearClientCookie(draftCookieKey);
+      // Invalidate Better Auth's JWE cookie cache so useSession() immediately reflects isRegistered: true.
+      await authClient.getSession({
+        query: { disableCookieCache: true },
+      });
     })();
 
     toast.promise(submission, {
@@ -454,7 +465,7 @@ export function RegistrationForm({
           onSubmit={onSubmit}
           defaultValues={prefillData ?? undefined}
           lockedFields={lockedFields}
-          localStorageKey={LOCAL_STORAGE_KEY}
+          draftCookieKey={draftCookieKey}
           submitLabel="Register!"
           turnstileAction={TURNSTILE_ACTIONS.registerParticipant}
         />

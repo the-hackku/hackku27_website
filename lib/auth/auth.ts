@@ -10,7 +10,7 @@ import {
   organization,
   twoFactor,
 } from "better-auth/plugins";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import { forbidden, unauthorized } from "next/navigation";
 import { jsx } from "react/jsx-runtime";
@@ -35,6 +35,15 @@ import {
   roles,
 } from "@/lib/auth/permissions";
 import { db } from "@/lib/db";
+import { canUserManageGroup } from "@/lib/registration/groupPermissions";
+import { hasGroupStudentMembers } from "@/lib/registration/groupQueries";
+import { validateUserEligibleForGroupJoin } from "@/lib/registration/groupValidation";
+import { acquireGroupAndUserLocks } from "@/lib/registration/locks";
+import {
+  applyPrefilledQuestionsToUserRegistration,
+  propagatePrefilledQuestionsToMembers,
+} from "@/lib/registration/prefilledQuestions";
+import { resetVisitorRegistrationForUsers } from "@/lib/registration/visitorCleanup";
 import { resend } from "@/lib/resend";
 import {
   GROUP_COOKIE_MAX_AGE_SECONDS,
@@ -101,7 +110,7 @@ function parseMetadataInput(raw: unknown): Record<string, unknown> | null {
   return null;
 }
 
-async function assertSingleGroupRegistrationMembership(
+async function assertEligibleGroupRegistrationMembership(
   userId: string,
   targetOrganizationId: string,
   memberRole: string,
@@ -112,55 +121,33 @@ async function assertSingleGroupRegistrationMembership(
 
   const targetOrg = await db.query.organization.findFirst({
     where: { id: targetOrganizationId },
-    columns: { id: true, metadata: true },
+    columns: { id: true, name: true, metadata: true },
   });
   const parsedGroupMeta = parseGroupRegistrationMetadata(targetOrg?.metadata);
   if (!(targetOrg && parsedGroupMeta)) {
     return;
   }
 
-  if (parsedGroupMeta.headCount !== undefined) {
-    const orgMembers = await db
-      .select({ role: memberTable.role })
-      .from(memberTable)
-      .where(eq(memberTable.organizationId, targetOrganizationId));
-    const currentStudentCount = orgMembers.filter(
-      (row) => !isOrgManagerRole(row.role),
-    ).length;
-    if (currentStudentCount >= parsedGroupMeta.headCount) {
-      throw new APIError("CONFLICT", {
-        message:
-          "This group registration has reached its maximum head count and is no longer accepting new members.",
-      });
-    }
-  }
+  const userRecord = await db.query.user.findFirst({
+    where: { id: userId },
+    columns: { id: true, email: true, emailVerified: true, role: true },
+  });
 
-  const existingGroupMemberships = await db
-    .select({
-      memberId: memberTable.id,
-      memberRole: memberTable.role,
-      organizationId: memberTable.organizationId,
-    })
-    .from(memberTable)
-    .innerJoin(
-      organizationTable,
-      eq(memberTable.organizationId, organizationTable.id),
-    )
-    .where(
-      and(
-        eq(memberTable.userId, userId),
-        ne(memberTable.organizationId, targetOrganizationId),
-        sql`(${organizationTable.metadata}->>'type') = ${GROUP_REGISTRATION_METADATA_TYPE}`,
-      ),
-    );
+  const eligibility = await validateUserEligibleForGroupJoin({
+    group: {
+      id: targetOrg.id,
+      name: targetOrg.name,
+      metadata: parsedGroupMeta,
+    },
+    userId,
+    userEmail: userRecord?.email ?? "",
+    emailVerified: Boolean(userRecord?.emailVerified),
+    userRole: userRecord?.role,
+  });
 
-  const hasExistingStudentGroup = existingGroupMemberships.some(
-    (row) => !isOrgManagerRole(row.memberRole),
-  );
-  if (hasExistingStudentGroup) {
-    throw new APIError("CONFLICT", {
-      message:
-        "You are already a member of another group registration. Contact your current group leader to be removed first.",
+  if (!eligibility.eligible) {
+    throw new APIError(eligibility.code, {
+      message: eligibility.error,
     });
   }
 }
@@ -466,6 +453,23 @@ export const auth = betterAuth({
                   "Invalid group registration metadata.",
               });
             }
+
+            const existingMeta = parseGroupRegistrationMetadata(
+              existingOrg?.metadata,
+            );
+            if (
+              existingOrg &&
+              existingMeta &&
+              validated.data.registrationType !==
+                existingMeta.registrationType &&
+              (await hasGroupStudentMembers(existingOrg.id))
+            ) {
+              throw new APIError("BAD_REQUEST", {
+                message:
+                  "Cannot change registration type while student members belong to this group.",
+              });
+            }
+
             return {
               data: {
                 ...orgUpdate,
@@ -476,8 +480,91 @@ export const auth = betterAuth({
 
           return { data: orgUpdate };
         },
+        afterUpdateOrganization: async ({ organization: updatedOrg }) => {
+          if (!updatedOrg) {
+            return;
+          }
+          const parsedMeta = parseGroupRegistrationMetadata(
+            updatedOrg.metadata,
+          );
+          if (
+            parsedMeta?.registrationType === "participating" &&
+            parsedMeta.prefilledQuestions &&
+            Object.keys(parsedMeta.prefilledQuestions).length > 0
+          ) {
+            await db.transaction(async (tx) => {
+              await acquireGroupAndUserLocks(tx, {
+                organizationIds: [updatedOrg.id],
+              });
+              await propagatePrefilledQuestionsToMembers(
+                tx,
+                updatedOrg.id,
+                parsedMeta.prefilledQuestions as NonNullable<
+                  typeof parsedMeta.prefilledQuestions
+                >,
+                updatedOrg.name,
+              );
+            });
+          }
+        },
+        beforeAcceptInvitation: async ({
+          invitation: inv,
+          user,
+          organization: targetOrg,
+        }) => {
+          const parsedMeta = parseGroupRegistrationMetadata(targetOrg.metadata);
+          if (!parsedMeta || isOrgManagerRole(inv.role ?? "org_member")) {
+            return;
+          }
+
+          const invRecord = await db.query.invitation.findFirst({
+            where: { id: inv.id },
+            columns: { blocked: true },
+          });
+          if (invRecord?.blocked) {
+            throw new APIError("FORBIDDEN", {
+              message:
+                "You have been blocked from joining this group registration.",
+            });
+          }
+
+          await assertEligibleGroupRegistrationMembership(
+            user.id,
+            targetOrg.id,
+            inv.role ?? "org_member",
+          );
+        },
+        afterAcceptInvitation: async ({
+          member: addedMember,
+          user,
+          organization: targetOrg,
+        }) => {
+          const parsedMeta = parseGroupRegistrationMetadata(targetOrg.metadata);
+          if (
+            !parsedMeta ||
+            isOrgManagerRole(addedMember.role) ||
+            parsedMeta.registrationType !== "participating" ||
+            !parsedMeta.prefilledQuestions
+          ) {
+            return;
+          }
+          await db.transaction(async (tx) => {
+            await acquireGroupAndUserLocks(tx, {
+              organizationIds: [targetOrg.id],
+              userIds: [user.id],
+            });
+            await applyPrefilledQuestionsToUserRegistration(
+              tx,
+              user.id,
+              parsedMeta.prefilledQuestions as NonNullable<
+                typeof parsedMeta.prefilledQuestions
+              >,
+              targetOrg.name,
+            );
+          });
+        },
         beforeAddMember: async ({ member: memberInput }) => {
-          await assertSingleGroupRegistrationMembership(
+          await assertEligibleGroupRegistrationMembership(
             memberInput.userId,
             memberInput.organizationId,
             memberInput.role,
@@ -492,31 +579,38 @@ export const auth = betterAuth({
           if (!isGroupRegistrationMetadata(targetOrg.metadata)) {
             return;
           }
-          const permissionCheck = await auth.api.userHasPermission({
-            body: {
-              userId: actingUser.id,
-              permissions: { group_registrations: ["manage"] },
-            },
-          });
-          if (permissionCheck.success) {
-            return;
-          }
-          const actingMembership = await db.query.member.findFirst({
-            where: {
-              organizationId: targetOrg.id,
-              userId: actingUser.id,
-            },
-            columns: { role: true },
-          });
-          if (
-            !(actingMembership && isOrgManagerRole(actingMembership.role)) ||
-            targetMember.userId === actingUser.id
-          ) {
+          const actingRole =
+            typeof actingUser.role === "string" ? actingUser.role : null;
+          const canManage = await canUserManageGroup(
+            actingUser.id,
+            actingRole,
+            targetOrg.id,
+          );
+          if (!canManage || targetMember.userId === actingUser.id) {
             throw new APIError("FORBIDDEN", {
               message:
                 "Only group managers or administrators can remove members from a group registration.",
             });
           }
+        },
+        afterRemoveMember: async ({
+          member: removedMember,
+          organization: targetOrg,
+        }) => {
+          const parsedMeta = parseGroupRegistrationMetadata(targetOrg.metadata);
+          if (
+            parsedMeta?.registrationType !== "visiting" ||
+            isOrgManagerRole(removedMember.role)
+          ) {
+            return;
+          }
+          await db.transaction(async (tx) => {
+            await acquireGroupAndUserLocks(tx, {
+              organizationIds: [targetOrg.id],
+              userIds: [removedMember.userId],
+            });
+            await resetVisitorRegistrationForUsers(tx, [removedMember.userId]);
+          });
         },
       },
     }),
@@ -573,7 +667,7 @@ export const auth = betterAuth({
           organizationId: string;
           role: string;
         }) => {
-          await assertSingleGroupRegistrationMembership(
+          await assertEligibleGroupRegistrationMembership(
             memberRecord.userId,
             memberRecord.organizationId,
             memberRecord.role,

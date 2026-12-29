@@ -27,13 +27,11 @@ import { SIGN_IN_PROVIDER_LABELS } from "@/types/schemas/groupRegistrationOrg";
 
 interface GroupJoinPageProps {
   params: Promise<{ joinCode: string }>;
-  searchParams: Promise<{ newAccount?: string }>;
 }
 
-async function GroupJoinContent({ params, searchParams }: GroupJoinPageProps) {
-  const [{ joinCode }, resolvedSearchParams, session] = await Promise.all([
+async function GroupJoinContent({ params }: GroupJoinPageProps) {
+  const [{ joinCode }, session] = await Promise.all([
     params,
-    searchParams,
     auth.api.getSession({
       headers: await headers(),
     }),
@@ -179,15 +177,13 @@ async function GroupJoinContent({ params, searchParams }: GroupJoinPageProps) {
   }
 
   // Authenticated visitor: run full server-side evaluation.
-  const evaluation = await evaluateGroupJoin(joinCode, {
-    isNewAccountFromUrl: resolvedSearchParams.newAccount === "1",
-  });
+  const evaluation = await evaluateGroupJoin(joinCode);
 
   if (evaluation.status === "already_member") {
     redirect(evaluation.isRegistered ? "/profile" : "/register");
   }
 
-  // Brand-new account created via the group link = implicit consent -> auto-join & route to registration form.
+  // Brand-new account created via the group link (verified via httpOnly cookie) = implicit consent.
   if (evaluation.status === "ready_implicit_join") {
     const joinResult = await joinGroupRegistration(joinCode, {
       implicit: true,
@@ -195,6 +191,19 @@ async function GroupJoinContent({ params, searchParams }: GroupJoinPageProps) {
     if (joinResult.success) {
       redirect(joinResult.data.redirectTo);
     }
+    return (
+      <div className="container mx-auto max-w-2xl px-4 py-12">
+        <GroupJoinView
+          joinCode={joinCode}
+          evaluation={{
+            status: "join_failed",
+            groupName: evaluation.groupName,
+            error: joinResult.error,
+            groupDetails: evaluation.groupDetails,
+          }}
+        />
+      </div>
+    );
   }
 
   return (

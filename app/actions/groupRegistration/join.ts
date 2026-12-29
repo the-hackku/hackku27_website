@@ -1,24 +1,32 @@
 "use server";
 
 import { createId } from "@paralleldrive/cuid2";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
+import { revalidateGroupRegistrationPaths } from "@/app/actions/groupRegistration/actionHelpers";
 import {
-  countGroupStudentMembers,
-  findGroupByJoinCode,
-  getUserActiveStudentGroup,
-} from "@/app/actions/groupRegistration/helpers";
-import {
-  account as accountTable,
   invitation as invitationTable,
   member as memberTable,
-  registrationInfo as registrationInfoTable,
 } from "@/db/schema";
 import { logAuditEvent } from "@/lib/auditLog";
 import { getAuthorizedSession } from "@/lib/auth/auth";
 import { isOrgManagerRole } from "@/lib/auth/permissions";
 import { db } from "@/lib/db";
+import {
+  checkUserSatisfiesRequiredProvider,
+  countGroupStudentMembers,
+  findGroupByJoinCode,
+  findLatestGroupInvitation,
+  getUserActiveStudentGroup,
+  isEmailBlockedForGroup,
+} from "@/lib/registration/groupQueries";
+import {
+  isEligibleGroupStudentRole,
+  validateUserEligibleForGroupJoin,
+} from "@/lib/registration/groupValidation";
+import { acquireGroupAndUserLocks } from "@/lib/registration/locks";
+import { applyPrefilledQuestionsToUserRegistration } from "@/lib/registration/prefilledQuestions";
 import { TURNSTILE_ACTIONS, verifyTurnstileToken } from "@/lib/turnstile";
 import {
   GROUP_JOIN_CODE_COOKIE,
@@ -35,98 +43,21 @@ import {
   type PrefilledQuestionKey,
   type PrefilledQuestions,
   type PublicGroupInfo,
-  type SupportedSignInProvider,
-  splitPrefilledQuestions,
 } from "@/types/schemas/groupRegistrationOrg";
-import type { RegistrationRoleInfo } from "@/types/schemas/participantForm";
 
 const APPROVAL_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
 
-async function findLatestGroupInvitation(
-  organizationId: string,
-  email: string,
-  executor: Pick<typeof db, "select"> = db,
-) {
-  const normalizedEmail = email.trim().toLowerCase();
-  if (!normalizedEmail) {
-    return null;
-  }
-  const rows = await executor
-    .select({
-      id: invitationTable.id,
-      status: invitationTable.status,
-      expiresAt: invitationTable.expiresAt,
-    })
-    .from(invitationTable)
-    .where(
-      and(
-        eq(invitationTable.organizationId, organizationId),
-        eq(invitationTable.email, normalizedEmail),
-      ),
-    )
-    .orderBy(desc(invitationTable.createdAt))
-    .limit(1);
-  return rows[0] ?? null;
-}
-
-async function checkUserSatisfiesRequiredProvider(
+async function hasVerifiedNewGroupUserCookie(
   userId: string,
-  emailVerified: boolean,
-  requiredProvider: SupportedSignInProvider,
+  groupSlug: string,
 ): Promise<boolean> {
-  const accounts = await db
-    .select({ providerId: accountTable.providerId })
-    .from(accountTable)
-    .where(eq(accountTable.userId, userId));
-
-  if (requiredProvider === "email") {
-    const hasEmailAccount = accounts.some(
-      (acc) =>
-        acc.providerId === "email" ||
-        acc.providerId === "email-otp" ||
-        acc.providerId === "credential",
-    );
-    return hasEmailAccount || emailVerified;
-  }
-
-  return accounts.some((acc) => acc.providerId === requiredProvider);
-}
-
-async function applyPrefilledQuestionsToUserRegistration(
-  tx: Pick<typeof db, "query" | "update">,
-  userId: string,
-  prefilled: PrefilledQuestions,
-): Promise<boolean> {
-  const entries = Object.entries(prefilled).filter(
-    ([, value]) => value !== undefined,
-  );
-  if (entries.length === 0) {
+  try {
+    const cookieStore = await cookies();
+    const newUserCookie = cookieStore.get(GROUP_NEW_USER_COOKIE)?.value;
+    return newUserCookie === `${userId}:${groupSlug}`;
+  } catch {
     return false;
   }
-
-  const existing = await tx.query.registrationInfo.findFirst({
-    where: { userId },
-    columns: { id: true, role: true, roleInfo: true },
-  });
-  if (existing?.role !== "hacker") {
-    return false;
-  }
-
-  const { sharedColumns, roleInfoPatch } = splitPrefilledQuestions(prefilled);
-  const mergedRoleInfo = {
-    ...(existing.roleInfo as Record<string, unknown>),
-    ...roleInfoPatch,
-  } as RegistrationRoleInfo;
-
-  await tx
-    .update(registrationInfoTable)
-    .set({
-      ...sharedColumns,
-      roleInfo: mergedRoleInfo,
-    })
-    .where(eq(registrationInfoTable.id, existing.id));
-
-  return true;
 }
 
 function formatPreviewValue(value: unknown): string {
@@ -180,7 +111,8 @@ async function clearGroupJoinCookies() {
 /**
  * Minimal public metadata for unauthenticated visitors to `/register/group/[joinCode]`
  * and `/signin?joinCode=[joinCode]`.
- * Never exposes `allowedEmailDomain`, `prefilledQuestions`, or member lists.
+ * Never exposes `allowedEmailDomain` (except when email-only sign-in is required),
+ * `prefilledQuestions`, or member lists.
  */
 export async function getPublicGroupInfo(
   joinCode: string,
@@ -211,10 +143,10 @@ export async function getPublicGroupInfo(
 
 /**
  * Evaluates the authenticated user's eligibility and exact UI state for joining a group.
+ * Implicit auto-join requires the server-set `httpOnly` `GROUP_NEW_USER_COOKIE`.
  */
 export async function evaluateGroupJoin(
   joinCode: string,
-  options?: { isNewAccountFromUrl?: boolean },
 ): Promise<GroupJoinEvaluation> {
   const session = await getAuthorizedSession({ skipCache: true });
   const { userId } = session.session;
@@ -267,8 +199,17 @@ export async function evaluateGroupJoin(
     requireApproval: Boolean(group.metadata.requireApproval),
   };
 
-  // Existing members of this group bypass cutoff and head count so they can continue to registration.
-  if (existingMembership && !isOrgManagerRole(existingMembership.role)) {
+  // Managers visiting their own group's join link should not be treated as students.
+  if (existingMembership && isOrgManagerRole(existingMembership.role)) {
+    return {
+      status: "already_manager",
+      groupName: group.name,
+      groupDetails,
+    };
+  }
+
+  // Existing student members of this group bypass cutoff and head count so they can continue to registration.
+  if (existingMembership) {
     return {
       status: "already_member",
       groupName: group.name,
@@ -287,6 +228,16 @@ export async function evaluateGroupJoin(
     memberCount >= group.metadata.headCount
   ) {
     return { status: "full", groupName: group.name, groupDetails };
+  }
+
+  const userRole = userRecord?.role ?? session.session.role;
+  if (!isEligibleGroupStudentRole(userRole)) {
+    return {
+      status: "conflict_incompatible_role",
+      groupName: group.name,
+      currentRole: userRole,
+      groupDetails,
+    };
   }
 
   const userEmail = userRecord?.email ?? "";
@@ -340,6 +291,15 @@ export async function evaluateGroupJoin(
       status: "in_other_group",
       groupName: group.name,
       currentGroupName: activeStudentGroup.name,
+      groupDetails,
+    };
+  }
+
+  // Check manager blocklist before approval/join states.
+  if (await isEmailBlockedForGroup(group.id, userEmail)) {
+    return {
+      status: "approval_blocked",
+      groupName: group.name,
       groupDetails,
     };
   }
@@ -419,18 +379,11 @@ export async function evaluateGroupJoin(
     };
   }
 
-  let isNewAccountViaCookie = false;
-  try {
-    const cookieStore = await cookies();
-    const newUserCookie = cookieStore.get(GROUP_NEW_USER_COOKIE)?.value;
-    if (newUserCookie === `${userId}:${group.slug}`) {
-      isNewAccountViaCookie = true;
-    }
-  } catch {
-    // Ignore if cookies() is unavailable in test context
-  }
-
-  if (options?.isNewAccountFromUrl || isNewAccountViaCookie) {
+  const isNewAccountViaCookie = await hasVerifiedNewGroupUserCookie(
+    userId,
+    group.slug,
+  );
+  if (isNewAccountViaCookie) {
     return {
       status: "ready_implicit_join",
       groupName: group.name,
@@ -449,7 +402,8 @@ export async function evaluateGroupJoin(
 
 /**
  * Adds the authenticated user to a group registration after full server-side validation.
- * Enforces cutoff, head count cap (excluding managers), provider, domain, and single-group membership.
+ * Implicit join is ONLY permitted when the server-set `httpOnly` `GROUP_NEW_USER_COOKIE`
+ * matches `${userId}:${group.slug}` — never trusted from client parameters alone.
  */
 export async function joinGroupRegistration(
   joinCode: string,
@@ -462,14 +416,31 @@ export async function joinGroupRegistration(
   const session = await getAuthorizedSession({ skipCache: true });
   const { userId } = session.session;
 
-  if (!(options?.acceptedConsent || options?.implicit)) {
+  const group = await findGroupByJoinCode(joinCode);
+  if (!group) {
+    return { success: false, error: "Group registration not found." };
+  }
+
+  let verifiedImplicit = false;
+  if (options?.implicit) {
+    verifiedImplicit = await hasVerifiedNewGroupUserCookie(userId, group.slug);
+    if (!verifiedImplicit) {
+      return {
+        success: false,
+        error:
+          "You must confirm consent before joining this group registration.",
+      };
+    }
+  }
+
+  if (!(options?.acceptedConsent || verifiedImplicit)) {
     return {
       success: false,
       error: "You must confirm consent before joining this group registration.",
     };
   }
 
-  if (!options?.implicit) {
+  if (!verifiedImplicit) {
     const turnstileResult = await verifyTurnstileToken({
       token: options?.turnstileToken,
       expectedAction: TURNSTILE_ACTIONS.groupJoin,
@@ -479,120 +450,42 @@ export async function joinGroupRegistration(
     }
   }
 
-  const group = await findGroupByJoinCode(joinCode);
-  if (!group) {
-    return { success: false, error: "Group registration not found." };
-  }
-
-  if (isGroupCutoffPassed(group.metadata.visitStartTime)) {
-    return {
-      success: false,
-      error:
-        "This group registration is closed and no longer accepting members.",
-    };
-  }
-
   const userRecord = await db.query.user.findFirst({
     where: { id: userId },
-    columns: { id: true, email: true, emailVerified: true },
+    columns: { id: true, email: true, emailVerified: true, role: true },
   });
   const userEmail = userRecord?.email ?? "";
   const emailVerified = Boolean(userRecord?.emailVerified);
-
-  if (group.metadata.requiredSignInProvider) {
-    const providerOk = await checkUserSatisfiesRequiredProvider(
-      userId,
-      emailVerified,
-      group.metadata.requiredSignInProvider,
-    );
-    if (!providerOk) {
-      return {
-        success: false,
-        error:
-          "Your account does not use the sign-in provider required by this group.",
-      };
-    }
-  }
-
-  if (
-    group.metadata.allowedEmailDomain &&
-    !matchesAllowedEmailDomain(userEmail, group.metadata.allowedEmailDomain)
-  ) {
-    return {
-      success: false,
-      error: "Your email domain is not allowed for this group registration.",
-    };
-  }
+  const userRole = userRecord?.role ?? session.session.role;
 
   const txResult = await db.transaction(async (tx) => {
-    // Deterministic lock ordering (org first, then user) prevents deadlocks while guarding
-    // against both concurrent head-count races and double-group joins.
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${group.id}))`);
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${userId}))`);
-
-    const existingMembership = await tx.query.member.findFirst({
-      where: { organizationId: group.id, userId },
-      columns: { id: true, role: true },
+    await acquireGroupAndUserLocks(tx, {
+      organizationIds: [group.id],
+      userIds: [userId],
     });
 
-    if (!existingMembership && group.metadata.headCount !== undefined) {
-      const currentStudentCount = await countGroupStudentMembers(group.id, tx);
-      if (currentStudentCount >= group.metadata.headCount) {
-        return {
-          ok: false as const,
-          error:
-            "This group registration has reached its maximum head count and is no longer accepting new members.",
-        };
-      }
+    const eligibility = await validateUserEligibleForGroupJoin({
+      group,
+      userId,
+      userEmail,
+      emailVerified,
+      userRole,
+      executor: tx,
+    });
+    if (!eligibility.eligible) {
+      return { ok: false as const, error: eligibility.error };
     }
 
-    const activeStudentGroup = await getUserActiveStudentGroup(userId, tx);
-    if (activeStudentGroup && activeStudentGroup.organizationId !== group.id) {
+    const { existingMembership, existingReg } = eligibility;
+
+    if (
+      !existingMembership &&
+      (await isEmailBlockedForGroup(group.id, userEmail, tx))
+    ) {
       return {
         ok: false as const,
-        error:
-          "You are already a member of another group registration. Contact your current group leader to be removed first.",
+        error: "You have been blocked from joining this group registration.",
       };
-    }
-
-    const existingReg = await tx.query.registrationInfo.findFirst({
-      where: { userId },
-      columns: { id: true, role: true },
-    });
-
-    if (existingReg) {
-      if (
-        existingReg.role === "hacker" &&
-        group.metadata.registrationType === "visiting"
-      ) {
-        return {
-          ok: false as const,
-          error:
-            "You are already registered as a participating hacker and cannot join a visiting group.",
-        };
-      }
-      if (
-        existingReg.role === "visitor" &&
-        group.metadata.registrationType === "participating"
-      ) {
-        return {
-          ok: false as const,
-          error:
-            "You are already registered as a visitor. Contact your group leader to be removed first.",
-        };
-      }
-      if (
-        existingReg.role !== "hacker" &&
-        !(
-          existingReg.role === "visitor" &&
-          group.metadata.registrationType === "visiting"
-        )
-      ) {
-        return {
-          ok: false as const,
-          error: `Your current registration role ("${existingReg.role}") is not compatible with this group.`,
-        };
-      }
     }
 
     let approvedInvitationId: string | null = null;
@@ -642,6 +535,7 @@ export async function joinGroupRegistration(
         tx,
         userId,
         group.metadata.prefilledQuestions,
+        group.name,
       );
     }
 
@@ -654,7 +548,7 @@ export async function joinGroupRegistration(
         targetId: group.id,
         summary: `User joined group registration "${group.name}"`,
         metadata: {
-          implicit: Boolean(options?.implicit),
+          implicit: verifiedImplicit,
           overwroteExistingRegistration: Boolean(existingReg),
         },
       },
@@ -714,11 +608,19 @@ export async function requestGroupApproval(
 
   const userRecord = await db.query.user.findFirst({
     where: { id: userId },
-    columns: { id: true, email: true, emailVerified: true },
+    columns: { id: true, email: true, emailVerified: true, role: true },
   });
   const userEmail = (userRecord?.email ?? "").trim().toLowerCase();
   if (!userEmail) {
     return { success: false, error: "Account email address is required." };
+  }
+
+  const userRole = userRecord?.role ?? session.session.role;
+  if (!isEligibleGroupStudentRole(userRole)) {
+    return {
+      success: false,
+      error: `Accounts with role "${userRole}" cannot join a group registration.`,
+    };
   }
 
   if (group.metadata.requiredSignInProvider) {
@@ -746,19 +648,40 @@ export async function requestGroupApproval(
     };
   }
 
+  if (await isEmailBlockedForGroup(group.id, userEmail)) {
+    return {
+      success: false,
+      error: "You have been blocked from joining this group registration.",
+    };
+  }
+
   const existingInvitation = await findLatestGroupInvitation(
     group.id,
     userEmail,
   );
+  if (existingInvitation?.status === "approval_requested") {
+    return {
+      success: false,
+      error: "You already have a pending approval request for this group.",
+    };
+  }
   if (
-    existingInvitation?.status === "approval_requested" ||
-    (existingInvitation?.status === "pending" &&
-      existingInvitation.expiresAt > new Date())
+    existingInvitation?.status === "pending" &&
+    existingInvitation.expiresAt > new Date()
   ) {
-    return { success: true };
+    return {
+      success: false,
+      error:
+        "Your approval request has already been approved. Refresh the page to join.",
+    };
   }
 
   await db.transaction(async (tx) => {
+    await acquireGroupAndUserLocks(tx, {
+      organizationIds: [group.id],
+      userIds: [userId],
+    });
+
     const invitationId = createId();
     await tx.insert(invitationTable).values({
       id: invitationId,
@@ -766,6 +689,7 @@ export async function requestGroupApproval(
       email: userEmail,
       role: "org_member",
       status: "approval_requested",
+      blocked: false,
       expiresAt: new Date(Date.now() + APPROVAL_EXPIRY_MS),
       inviterId: userId,
     });
@@ -784,9 +708,7 @@ export async function requestGroupApproval(
     );
   });
 
-  revalidatePath(`/register/group/${group.slug}`);
-  revalidatePath("/admin/group-registrations");
-  revalidatePath("/group-registrations");
+  revalidateGroupRegistrationPaths({ slug: group.slug });
 
   return { success: true };
 }

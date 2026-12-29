@@ -3,13 +3,20 @@
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { getUserActiveStudentGroup } from "@/app/actions/groupRegistration/helpers";
 import {
+  member as memberTable,
   registrationInfo as registrationInfoTable,
   user as userTable,
 } from "@/db/schema";
 import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
+import { getUserActiveStudentGroup } from "@/lib/registration/groupQueries";
+import { isRegistrationClosed } from "@/lib/registration/groupValidation";
+import { acquireGroupAndUserLocks } from "@/lib/registration/locks";
+import {
+  resolveOtherSchool,
+  resolvePrefilledQuestionsPatch,
+} from "@/lib/registration/prefilledQuestions";
 import {
   TURNSTILE_ACTIONS,
   type TurnstileAction,
@@ -50,6 +57,24 @@ function getTurnstileActionForRole(role: RegisterableRole): TurnstileAction {
   }
 }
 
+function isUniqueConstraintError(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const err = error as { code?: unknown; cause?: { code?: unknown } };
+  return err.code === "23505" || err.cause?.code === "23505";
+}
+
+function resolveSchoolOverride(
+  payload: Record<string, unknown>,
+  lockedFields: Record<string, unknown>,
+): Record<string, unknown> {
+  return resolveOtherSchool({
+    ...payload,
+    ...lockedFields,
+  });
+}
+
 export type RegisterUserResult =
   | { success: true }
   | {
@@ -66,6 +91,13 @@ export async function registerUser(
 ): Promise<RegisterUserResult> {
   // Authenticate the user (bypass cookie cache for state-changing write).
   const session = await getAuthorizedSession({ skipCache: true });
+
+  if (isRegistrationClosed()) {
+    return {
+      success: false,
+      error: "Registration is closed.",
+    };
+  }
 
   // Validate that the requested role is registerable (rejects "volunteer", "admin", etc.).
   const parsedRole = registrationRoleSchema.safeParse(role);
@@ -85,8 +117,20 @@ export async function registerUser(
     };
   }
 
-  // For non-visitor roles, verify role ownership before hitting the database.
-  if (validatedRole !== "visitor" && session.session.role !== validatedRole) {
+  // Verify role eligibility:
+  // - Visitor registration is restricted to accounts with role "hacker" or "visitor".
+  // - All other roles require exact role ownership.
+  if (validatedRole === "visitor") {
+    if (
+      session.session.role !== "hacker" &&
+      session.session.role !== "visitor"
+    ) {
+      return {
+        success: false,
+        error: `Accounts with role "${session.session.role}" are not eligible for visitor registration.`,
+      };
+    }
+  } else if (session.session.role !== validatedRole) {
     return {
       success: false,
       error: `You do not hold the "${validatedRole}" role required for this registration.`,
@@ -104,275 +148,410 @@ export async function registerUser(
     };
   }
 
-  const existingRegistration = await db.query.registrationInfo.findFirst({
-    where: { userId: session.session.userId },
-    columns: { id: true },
-  });
-  if (existingRegistration) {
-    return {
-      success: false,
-      error: "User is already registered.",
-    };
-  }
+  const { userId } = session.session;
 
-  // Visiting group registration flow: verifies visiting group membership and assigns global "visitor" role.
-  if (validatedRole === "visitor") {
-    const activeGroup = await getUserActiveStudentGroup(session.session.userId);
-    if (activeGroup?.metadata.registrationType !== "visiting") {
-      return {
-        success: false,
-        error:
-          "You must belong to a visiting group registration to submit the visitor registration form.",
+  let txResult: RegisterUserResult;
+  try {
+    txResult = await db.transaction(async (tx): Promise<RegisterUserResult> => {
+      await acquireGroupAndUserLocks(tx, { userIds: [userId] });
+
+      const existingRegistration = await tx.query.registrationInfo.findFirst({
+        where: { userId },
+        columns: { id: true },
+      });
+      if (existingRegistration) {
+        return {
+          success: false,
+          error: "User is already registered.",
+        };
+      }
+
+      // Visiting group registration flow: verifies visiting group membership and assigns global "visitor" role.
+      if (validatedRole === "visitor") {
+        const activeGroup = await getUserActiveStudentGroup(userId, tx);
+        if (activeGroup?.metadata.registrationType !== "visiting") {
+          return {
+            success: false,
+            error:
+              "You must belong to a visiting group registration to submit the visitor registration form.",
+          };
+        }
+
+        const parsedVisitor = visitorRegistrationSchema.safeParse(data);
+        if (!parsedVisitor.success) {
+          const flattened = z.flattenError(parsedVisitor.error);
+          return {
+            success: false,
+            error:
+              parsedVisitor.error.issues[0]?.message ??
+              "Invalid visitor registration data.",
+            fieldErrors: flattened.fieldErrors,
+          };
+        }
+
+        const {
+          firstName,
+          lastName,
+          agreeHackKUCode,
+          agreeMLHCode,
+          photoWaiver,
+        } = parsedVisitor.data;
+
+        await tx.insert(registrationInfoTable).values({
+          userId,
+          role: "visitor",
+          firstName,
+          lastName,
+          resumeUrl: null,
+          tShirtSize: null,
+          dietaryRestrictions: null,
+          specialAccommodations: null,
+          agreeHackKUCode,
+          agreeMLHCode,
+          photoWaiver,
+          roleInfo: {} as RegistrationRoleInfo,
+        });
+
+        await tx
+          .update(userTable)
+          .set({ isRegistered: true, role: "visitor" })
+          .where(eq(userTable.id, userId));
+
+        return { success: true };
+      }
+
+      // For hacker registrations, enforce any locked prefilledQuestions from a participating group server-side.
+      const dataWithResume = data as Record<string, unknown>;
+      let lockedPrefilledFields: Record<string, unknown> = {};
+      if (validatedRole === "hacker") {
+        const activeGroup = await getUserActiveStudentGroup(userId, tx);
+        if (activeGroup?.metadata.registrationType === "visiting") {
+          return {
+            success: false,
+            error:
+              "Your group is registered as a visiting group. Please complete the visitor registration form instead.",
+          };
+        }
+        if (
+          activeGroup?.metadata.registrationType === "participating" &&
+          activeGroup.metadata.prefilledQuestions
+        ) {
+          lockedPrefilledFields = resolvePrefilledQuestionsPatch(
+            activeGroup.metadata.prefilledQuestions,
+            activeGroup.name,
+            dataWithResume,
+          );
+        }
+      }
+
+      // Runtime validation against the role-specific schema (with locked group fields enforced).
+      const payload = {
+        ...resolveSchoolOverride(dataWithResume, lockedPrefilledFields),
+        resumeUrl: resumeUrl || dataWithResume.resumeUrl || undefined,
       };
-    }
+      const schema = getSchemaForRole(validatedRole);
+      const parsed = schema.safeParse(payload);
+      if (!parsed.success) {
+        const flattened = z.flattenError(parsed.error);
+        return {
+          success: false,
+          error:
+            parsed.error.issues[0]?.message ?? "Invalid registration data.",
+          fieldErrors: flattened.fieldErrors,
+        };
+      }
 
-    const parsedVisitor = visitorRegistrationSchema.safeParse(data);
-    if (!parsedVisitor.success) {
-      const flattened = z.flattenError(parsedVisitor.error);
-      return {
-        success: false,
-        error:
-          parsedVisitor.error.issues[0]?.message ??
-          "Invalid visitor registration data.",
-        fieldErrors: flattened.fieldErrors,
-      };
-    }
-
-    const { firstName, lastName, agreeHackKUCode, agreeMLHCode, photoWaiver } =
-      parsedVisitor.data;
-
-    await db.transaction(async (tx) => {
-      await tx.insert(registrationInfoTable).values({
-        userId: session.session.userId,
-        role: "visitor",
+      const {
         firstName,
         lastName,
-        resumeUrl: null,
-        tShirtSize: null,
-        dietaryRestrictions: null,
-        specialAccommodations: null,
+        resumeUrl: validatedResumeUrl,
+        tShirtSize,
+        dietaryRestrictions,
+        specialAccommodations,
         agreeHackKUCode,
         agreeMLHCode,
         photoWaiver,
-        roleInfo: {} as RegistrationRoleInfo,
+        ...roleInfo
+      } = parsed.data;
+
+      await tx.insert(registrationInfoTable).values({
+        userId,
+        role: validatedRole,
+        firstName,
+        lastName,
+        resumeUrl: validatedResumeUrl ?? null,
+        tShirtSize,
+        dietaryRestrictions: dietaryRestrictions ?? null,
+        specialAccommodations: specialAccommodations ?? null,
+        agreeHackKUCode,
+        agreeMLHCode,
+        photoWaiver,
+        roleInfo: roleInfo as RegistrationRoleInfo,
       });
 
       await tx
         .update(userTable)
-        .set({ isRegistered: true, role: "visitor" })
-        .where(eq(userTable.id, session.session.userId));
+        .set({ isRegistered: true })
+        .where(eq(userTable.id, userId));
+
+      return { success: true };
     });
-
-    revalidatePath("/register");
-    revalidatePath("/profile");
-
-    return { success: true };
-  }
-
-  // For hacker registrations, enforce any locked prefilledQuestions from a participating group server-side.
-  let lockedPrefilledFields: Record<string, unknown> = {};
-  if (validatedRole === "hacker") {
-    const activeGroup = await getUserActiveStudentGroup(session.session.userId);
-    if (activeGroup?.metadata.registrationType === "visiting") {
+  } catch (error) {
+    if (isUniqueConstraintError(error)) {
       return {
         success: false,
-        error:
-          "Your group is registered as a visiting group. Please complete the visitor registration form instead.",
+        error: "User is already registered.",
       };
     }
-    if (
-      activeGroup?.metadata.registrationType === "participating" &&
-      activeGroup.metadata.prefilledQuestions
-    ) {
-      lockedPrefilledFields = Object.fromEntries(
-        Object.entries(activeGroup.metadata.prefilledQuestions).filter(
-          ([, value]) => value !== undefined,
-        ),
-      );
-    }
+    throw error;
   }
 
-  // Runtime validation against the role-specific schema (with locked group fields enforced).
-  const dataWithResume = data as Record<string, unknown>;
-  const payload = {
-    ...dataWithResume,
-    ...lockedPrefilledFields,
-    resumeUrl: resumeUrl || dataWithResume.resumeUrl || undefined,
-  };
-  const schema = getSchemaForRole(validatedRole);
-  const parsed = schema.safeParse(payload);
-  if (!parsed.success) {
-    const flattened = z.flattenError(parsed.error);
-    return {
-      success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid registration data.",
-      fieldErrors: flattened.fieldErrors,
-    };
+  if (txResult.success) {
+    revalidatePath("/register");
+    revalidatePath("/profile");
   }
 
-  const {
-    firstName,
-    lastName,
-    resumeUrl: validatedResumeUrl,
-    tShirtSize,
-    dietaryRestrictions,
-    specialAccommodations,
-    agreeHackKUCode,
-    agreeMLHCode,
-    photoWaiver,
-    ...roleInfo
-  } = parsed.data;
-
-  await db.transaction(async (tx) => {
-    await tx.insert(registrationInfoTable).values({
-      userId: session.session.userId,
-      role: validatedRole,
-      firstName,
-      lastName,
-      resumeUrl: validatedResumeUrl ?? null,
-      tShirtSize,
-      dietaryRestrictions: dietaryRestrictions ?? null,
-      specialAccommodations: specialAccommodations ?? null,
-      agreeHackKUCode,
-      agreeMLHCode,
-      photoWaiver,
-      roleInfo: roleInfo as RegistrationRoleInfo,
-    });
-
-    await tx
-      .update(userTable)
-      .set({ isRegistered: true })
-      .where(eq(userTable.id, session.session.userId));
-  });
-
-  revalidatePath("/register");
-  revalidatePath("/profile");
-
-  return { success: true };
+  return txResult;
 }
 
 /**
  * Updates an existing user's registration record.
- * Enforces any group-locked `prefilledQuestions` server-side for participating group members.
+ * Enforces `event.endDate` cutoff, role matching, and any group-locked `prefilledQuestions`.
+ * Passing `resumeUrl: null` or `""` explicitly clears the stored resume URL.
  */
 export async function updateRegistration(
   data: AnyRegistrationData,
-  resumeUrl?: string,
+  resumeUrl?: string | null,
 ): Promise<RegisterUserResult> {
   const session = await getAuthorizedSession({ skipCache: true });
-  const { userId } = session.session;
 
-  const existingRegistration = await db.query.registrationInfo.findFirst({
-    where: { userId },
-    columns: { id: true, role: true, resumeUrl: true },
-  });
-  if (!existingRegistration) {
+  if (isRegistrationClosed()) {
     return {
       success: false,
-      error: "No existing registration found to update.",
+      error: "Registration is closed.",
     };
   }
 
-  if (existingRegistration.role === "visitor") {
-    const parsedVisitor = visitorRegistrationSchema.safeParse(data);
-    if (!parsedVisitor.success) {
-      const flattened = z.flattenError(parsedVisitor.error);
-      return {
-        success: false,
-        error:
-          parsedVisitor.error.issues[0]?.message ??
-          "Invalid visitor registration data.",
-        fieldErrors: flattened.fieldErrors,
+  const { userId } = session.session;
+
+  const txResult = await db.transaction(
+    async (tx): Promise<RegisterUserResult> => {
+      await acquireGroupAndUserLocks(tx, { userIds: [userId] });
+
+      const existingRegistration = await tx.query.registrationInfo.findFirst({
+        where: { userId },
+        columns: { id: true, role: true, resumeUrl: true },
+      });
+      if (!existingRegistration) {
+        return {
+          success: false,
+          error: "No existing registration found to update.",
+        };
+      }
+
+      if (session.session.role !== existingRegistration.role) {
+        return {
+          success: false,
+          error:
+            "Your account role does not match your existing registration role.",
+        };
+      }
+
+      if (existingRegistration.role === "visitor") {
+        const parsedVisitor = visitorRegistrationSchema.safeParse(data);
+        if (!parsedVisitor.success) {
+          const flattened = z.flattenError(parsedVisitor.error);
+          return {
+            success: false,
+            error:
+              parsedVisitor.error.issues[0]?.message ??
+              "Invalid visitor registration data.",
+            fieldErrors: flattened.fieldErrors,
+          };
+        }
+
+        const {
+          firstName,
+          lastName,
+          agreeHackKUCode,
+          agreeMLHCode,
+          photoWaiver,
+        } = parsedVisitor.data;
+
+        await tx
+          .update(registrationInfoTable)
+          .set({
+            firstName,
+            lastName,
+            agreeHackKUCode,
+            agreeMLHCode,
+            photoWaiver,
+          })
+          .where(eq(registrationInfoTable.id, existingRegistration.id));
+
+        return { success: true };
+      }
+
+      const dataWithResume = data as Record<string, unknown>;
+      let lockedPrefilledFields: Record<string, unknown> = {};
+      if (existingRegistration.role === "hacker") {
+        const activeGroup = await getUserActiveStudentGroup(userId, tx);
+        if (
+          activeGroup?.metadata.registrationType === "participating" &&
+          activeGroup.metadata.prefilledQuestions
+        ) {
+          lockedPrefilledFields = resolvePrefilledQuestionsPatch(
+            activeGroup.metadata.prefilledQuestions,
+            activeGroup.name,
+            dataWithResume,
+          );
+        }
+      }
+
+      let resolvedResumeUrl: string | undefined;
+      if (resumeUrl === null || resumeUrl === "") {
+        resolvedResumeUrl = undefined;
+      } else if (typeof resumeUrl === "string") {
+        resolvedResumeUrl = resumeUrl;
+      } else if (
+        dataWithResume.resumeUrl === null ||
+        dataWithResume.resumeUrl === ""
+      ) {
+        resolvedResumeUrl = undefined;
+      } else if (typeof dataWithResume.resumeUrl === "string") {
+        resolvedResumeUrl = dataWithResume.resumeUrl;
+      } else {
+        resolvedResumeUrl = existingRegistration.resumeUrl ?? undefined;
+      }
+
+      const payload = {
+        ...resolveSchoolOverride(dataWithResume, lockedPrefilledFields),
+        resumeUrl: resolvedResumeUrl,
       };
-    }
+      const schema = getSchemaForRole(existingRegistration.role);
+      const parsed = schema.safeParse(payload);
+      if (!parsed.success) {
+        const flattened = z.flattenError(parsed.error);
+        return {
+          success: false,
+          error:
+            parsed.error.issues[0]?.message ?? "Invalid registration data.",
+          fieldErrors: flattened.fieldErrors,
+        };
+      }
 
-    const { firstName, lastName, agreeHackKUCode, agreeMLHCode, photoWaiver } =
-      parsedVisitor.data;
-
-    await db
-      .update(registrationInfoTable)
-      .set({
+      const {
         firstName,
         lastName,
+        resumeUrl: validatedResumeUrl,
+        tShirtSize,
+        dietaryRestrictions,
+        specialAccommodations,
         agreeHackKUCode,
         agreeMLHCode,
         photoWaiver,
-      })
-      .where(eq(registrationInfoTable.id, existingRegistration.id));
+        ...roleInfo
+      } = parsed.data;
 
+      await tx
+        .update(registrationInfoTable)
+        .set({
+          firstName,
+          lastName,
+          resumeUrl: validatedResumeUrl ?? null,
+          tShirtSize,
+          dietaryRestrictions: dietaryRestrictions ?? null,
+          specialAccommodations: specialAccommodations ?? null,
+          agreeHackKUCode,
+          agreeMLHCode,
+          photoWaiver,
+          roleInfo: roleInfo as RegistrationRoleInfo,
+        })
+        .where(eq(registrationInfoTable.id, existingRegistration.id));
+
+      return { success: true };
+    },
+  );
+
+  if (txResult.success) {
     revalidatePath("/register");
     revalidatePath("/profile");
-
-    return { success: true };
   }
 
-  let lockedPrefilledFields: Record<string, unknown> = {};
-  if (existingRegistration.role === "hacker") {
-    const activeGroup = await getUserActiveStudentGroup(userId);
-    if (
-      activeGroup?.metadata.registrationType === "participating" &&
-      activeGroup.metadata.prefilledQuestions
-    ) {
-      lockedPrefilledFields = Object.fromEntries(
-        Object.entries(activeGroup.metadata.prefilledQuestions).filter(
-          ([, value]) => value !== undefined,
-        ),
-      );
-    }
-  }
+  return txResult;
+}
 
-  const dataWithResume = data as Record<string, unknown>;
-  const payload = {
-    ...dataWithResume,
-    ...lockedPrefilledFields,
-    resumeUrl:
-      resumeUrl ||
-      dataWithResume.resumeUrl ||
-      existingRegistration.resumeUrl ||
-      undefined,
-  };
-  const schema = getSchemaForRole(existingRegistration.role);
-  const parsed = schema.safeParse(payload);
-  if (!parsed.success) {
-    const flattened = z.flattenError(parsed.error);
+/**
+ * Deletes the authenticated user's registration record.
+ * Resets `user.isRegistered = false` (and resets `role` to `"hacker"` + cleans up
+ * any visiting-group membership if the deleted registration was a `"visitor"`).
+ */
+export async function deleteRegistration(): Promise<RegisterUserResult> {
+  const session = await getAuthorizedSession({ skipCache: true });
+
+  if (isRegistrationClosed()) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid registration data.",
-      fieldErrors: flattened.fieldErrors,
+      error: "Registration is closed.",
     };
   }
 
-  const {
-    firstName,
-    lastName,
-    resumeUrl: validatedResumeUrl,
-    tShirtSize,
-    dietaryRestrictions,
-    specialAccommodations,
-    agreeHackKUCode,
-    agreeMLHCode,
-    photoWaiver,
-    ...roleInfo
-  } = parsed.data;
+  const { userId } = session.session;
 
-  await db
-    .update(registrationInfoTable)
-    .set({
-      firstName,
-      lastName,
-      resumeUrl: validatedResumeUrl ?? null,
-      tShirtSize,
-      dietaryRestrictions: dietaryRestrictions ?? null,
-      specialAccommodations: specialAccommodations ?? null,
-      agreeHackKUCode,
-      agreeMLHCode,
-      photoWaiver,
-      roleInfo: roleInfo as RegistrationRoleInfo,
-    })
-    .where(eq(registrationInfoTable.id, existingRegistration.id));
+  const txResult = await db.transaction(
+    async (tx): Promise<RegisterUserResult> => {
+      await acquireGroupAndUserLocks(tx, { userIds: [userId] });
 
-  revalidatePath("/register");
-  revalidatePath("/profile");
+      const existingRegistration = await tx.query.registrationInfo.findFirst({
+        where: { userId },
+        columns: { id: true, role: true },
+      });
+      if (!existingRegistration) {
+        return {
+          success: false,
+          error: "No existing registration found to delete.",
+        };
+      }
 
-  return { success: true };
+      if (session.session.role !== existingRegistration.role) {
+        return {
+          success: false,
+          error:
+            "Your account role does not match your existing registration role.",
+        };
+      }
+
+      await tx
+        .delete(registrationInfoTable)
+        .where(eq(registrationInfoTable.id, existingRegistration.id));
+
+      if (existingRegistration.role === "visitor") {
+        await tx
+          .update(userTable)
+          .set({ isRegistered: false, role: "hacker" })
+          .where(eq(userTable.id, userId));
+
+        const activeGroup = await getUserActiveStudentGroup(userId, tx);
+        if (activeGroup?.metadata.registrationType === "visiting") {
+          await tx
+            .delete(memberTable)
+            .where(eq(memberTable.id, activeGroup.memberId));
+        }
+      } else {
+        await tx
+          .update(userTable)
+          .set({ isRegistered: false })
+          .where(eq(userTable.id, userId));
+      }
+
+      return { success: true };
+    },
+  );
+
+  if (txResult.success) {
+    revalidatePath("/register");
+    revalidatePath("/profile");
+  }
+
+  return txResult;
 }

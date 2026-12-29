@@ -2,18 +2,21 @@
 
 import { createId } from "@paralleldrive/cuid2";
 import { and, eq, inArray } from "drizzle-orm";
-import { revalidatePath } from "next/cache";
-import { assertCanManageGroup } from "@/app/actions/groupRegistration/helpers";
+import {
+  assertCanManageGroup,
+  revalidateGroupRegistrationPaths,
+} from "@/app/actions/groupRegistration/actionHelpers";
 import {
   invitation as invitationTable,
   member as memberTable,
-  registrationInfo as registrationInfoTable,
-  user as userTable,
 } from "@/db/schema";
 import { logAuditEvent } from "@/lib/auditLog";
 import { getAuthorizedSession } from "@/lib/auth/auth";
 import { isOrgManagerRole } from "@/lib/auth/permissions";
 import { db } from "@/lib/db";
+import { getUserActiveStudentGroup } from "@/lib/registration/groupQueries";
+import { acquireGroupAndUserLocks } from "@/lib/registration/locks";
+import { resetVisitorRegistrationForUsers } from "@/lib/registration/visitorCleanup";
 import {
   type ActionResult,
   parseGroupRegistrationMetadata,
@@ -42,11 +45,12 @@ export async function assignGroupManager(
     }),
     db.query.user.findFirst({
       where: { email: normalizedEmail },
-      columns: { id: true, email: true, name: true },
+      columns: { id: true, email: true, name: true, role: true },
     }),
   ]);
 
-  if (!(targetOrg && parseGroupRegistrationMetadata(targetOrg.metadata))) {
+  const targetMeta = parseGroupRegistrationMetadata(targetOrg?.metadata);
+  if (!(targetOrg && targetMeta)) {
     return { success: false, error: "Group registration not found." };
   }
   if (!targetUser) {
@@ -57,10 +61,26 @@ export async function assignGroupManager(
   }
 
   await db.transaction(async (tx) => {
+    await acquireGroupAndUserLocks(tx, {
+      organizationIds: [organizationId],
+      userIds: [targetUser.id],
+    });
+
     const existingMember = await tx.query.member.findFirst({
       where: { organizationId, userId: targetUser.id },
       columns: { id: true, role: true },
     });
+
+    let resetVisitorRegistration = false;
+    if (
+      targetMeta.registrationType === "visiting" &&
+      existingMember &&
+      !isOrgManagerRole(existingMember.role)
+    ) {
+      resetVisitorRegistration = await resetVisitorRegistrationForUsers(tx, [
+        targetUser.id,
+      ]);
+    }
 
     if (existingMember) {
       await tx
@@ -85,14 +105,16 @@ export async function assignGroupManager(
         targetType: "organization",
         targetId: organizationId,
         summary: `Assigned ${targetUser.email} as manager of "${targetOrg.name}"`,
-        metadata: { managerUserId: targetUser.id },
+        metadata: {
+          managerUserId: targetUser.id,
+          resetVisitorRegistration,
+        },
       },
       tx,
     );
   });
 
-  revalidatePath("/admin/group-registrations");
-  revalidatePath("/group-registrations");
+  revalidateGroupRegistrationPaths();
 
   return { success: true };
 }
@@ -115,7 +137,21 @@ export async function removeGroupManager(
   }
 
   await db.transaction(async (tx) => {
+    await acquireGroupAndUserLocks(tx, {
+      organizationIds: [organizationId],
+      userIds: [membership.userId],
+    });
+
     await tx.delete(memberTable).where(eq(memberTable.id, memberId));
+
+    // Safety guard: ensure removing a manager never leaves an orphaned visitor record.
+    const activeStudentGroup = await getUserActiveStudentGroup(
+      membership.userId,
+      tx,
+    );
+    if (activeStudentGroup?.metadata.registrationType !== "visiting") {
+      await resetVisitorRegistrationForUsers(tx, [membership.userId]);
+    }
 
     await logAuditEvent(
       {
@@ -131,8 +167,7 @@ export async function removeGroupManager(
     );
   });
 
-  revalidatePath("/admin/group-registrations");
-  revalidatePath("/group-registrations");
+  revalidateGroupRegistrationPaths();
 
   return { success: true };
 }
@@ -168,24 +203,18 @@ export async function removeGroupMember(
   }
 
   await db.transaction(async (tx) => {
+    await acquireGroupAndUserLocks(tx, {
+      organizationIds: [organizationId],
+      userIds: [membership.userId],
+    });
+
     await tx.delete(memberTable).where(eq(memberTable.id, memberId));
 
     let resetVisitorRegistration = false;
     if (metadata.registrationType === "visiting") {
-      const existingReg = await tx.query.registrationInfo.findFirst({
-        where: { userId: membership.userId },
-        columns: { id: true, role: true },
-      });
-      if (existingReg?.role === "visitor") {
-        await tx
-          .delete(registrationInfoTable)
-          .where(eq(registrationInfoTable.id, existingReg.id));
-        await tx
-          .update(userTable)
-          .set({ isRegistered: false, role: "hacker" })
-          .where(eq(userTable.id, membership.userId));
-        resetVisitorRegistration = true;
-      }
+      resetVisitorRegistration = await resetVisitorRegistrationForUsers(tx, [
+        membership.userId,
+      ]);
     }
 
     await logAuditEvent(
@@ -205,10 +234,10 @@ export async function removeGroupMember(
     );
   });
 
-  revalidatePath("/admin/group-registrations");
-  revalidatePath("/group-registrations");
-  revalidatePath(`/register/group/${targetOrg.slug}`);
-  revalidatePath("/register");
+  revalidateGroupRegistrationPaths({
+    slug: targetOrg.slug,
+    includeRegister: true,
+  });
 
   return { success: true };
 }
@@ -243,10 +272,13 @@ export async function approveGroupJoinRequest(
   }
 
   await db.transaction(async (tx) => {
+    await acquireGroupAndUserLocks(tx, { organizationIds: [organizationId] });
+
     await tx
       .update(invitationTable)
       .set({
         status: "pending",
+        blocked: false,
         inviterId: session.session.userId,
         expiresAt: new Date(Date.now() + APPROVED_INVITATION_TTL_MS),
       })
@@ -266,9 +298,7 @@ export async function approveGroupJoinRequest(
     );
   });
 
-  revalidatePath("/admin/group-registrations");
-  revalidatePath("/group-registrations");
-  revalidatePath(`/register/group/${targetOrg.slug}`);
+  revalidateGroupRegistrationPaths({ slug: targetOrg.slug });
 
   return { success: true };
 }
@@ -276,6 +306,7 @@ export async function approveGroupJoinRequest(
 export async function rejectGroupJoinRequest(
   organizationId: string,
   invitationId: string,
+  options?: { block?: boolean },
 ): Promise<ActionResult> {
   const session = await getAuthorizedSession({ skipCache: true });
   await assertCanManageGroup(
@@ -302,29 +333,97 @@ export async function rejectGroupJoinRequest(
     return { success: false, error: "Pending approval request not found." };
   }
 
+  const shouldBlock = Boolean(options?.block);
+
   await db.transaction(async (tx) => {
+    await acquireGroupAndUserLocks(tx, { organizationIds: [organizationId] });
+
     await tx
       .update(invitationTable)
-      .set({ status: "rejected" })
+      .set({ status: "rejected", blocked: shouldBlock })
       .where(eq(invitationTable.id, invitationId));
 
     await logAuditEvent(
       {
         type: "group_registration",
-        action: "approval_rejected",
+        action: shouldBlock
+          ? "approval_rejected_and_blocked"
+          : "approval_rejected",
         actorId: session.session.userId,
         targetType: "organization",
         targetId: organizationId,
-        summary: `Rejected join request from ${inv.email} for "${targetOrg.name}"`,
+        summary: shouldBlock
+          ? `Rejected and blocked join request from ${inv.email} for "${targetOrg.name}"`
+          : `Rejected join request from ${inv.email} for "${targetOrg.name}"`,
+        metadata: { invitationId, email: inv.email, blocked: shouldBlock },
+      },
+      tx,
+    );
+  });
+
+  revalidateGroupRegistrationPaths({ slug: targetOrg.slug });
+
+  return { success: true };
+}
+
+export async function unblockGroupUser(
+  organizationId: string,
+  invitationId: string,
+): Promise<ActionResult> {
+  const session = await getAuthorizedSession({ skipCache: true });
+  await assertCanManageGroup(
+    session.session.userId,
+    session.session.role,
+    organizationId,
+  );
+
+  const [targetOrg, inv] = await Promise.all([
+    db.query.organization.findFirst({
+      where: { id: organizationId },
+      columns: { id: true, name: true, slug: true, metadata: true },
+    }),
+    db.query.invitation.findFirst({
+      where: { id: invitationId, organizationId },
+      columns: { id: true, email: true, blocked: true },
+    }),
+  ]);
+
+  if (!(targetOrg && parseGroupRegistrationMetadata(targetOrg.metadata))) {
+    return { success: false, error: "Group registration not found." };
+  }
+  if (!inv?.blocked) {
+    return { success: false, error: "Blocked user record not found." };
+  }
+
+  await db.transaction(async (tx) => {
+    await acquireGroupAndUserLocks(tx, { organizationIds: [organizationId] });
+
+    await tx
+      .update(invitationTable)
+      .set({ blocked: false })
+      .where(
+        and(
+          eq(invitationTable.organizationId, organizationId),
+          eq(invitationTable.email, inv.email),
+          eq(invitationTable.blocked, true),
+        ),
+      );
+
+    await logAuditEvent(
+      {
+        type: "group_registration",
+        action: "user_unblocked",
+        actorId: session.session.userId,
+        targetType: "organization",
+        targetId: organizationId,
+        summary: `Unblocked ${inv.email} for "${targetOrg.name}"`,
         metadata: { invitationId, email: inv.email },
       },
       tx,
     );
   });
 
-  revalidatePath("/admin/group-registrations");
-  revalidatePath("/group-registrations");
-  revalidatePath(`/register/group/${targetOrg.slug}`);
+  revalidateGroupRegistrationPaths({ slug: targetOrg.slug });
 
   return { success: true };
 }
@@ -378,10 +477,13 @@ export async function bulkApproveGroupJoinRequests(
   const idsToApprove = matchingInvitations.map((inv) => inv.id);
 
   await db.transaction(async (tx) => {
+    await acquireGroupAndUserLocks(tx, { organizationIds: [organizationId] });
+
     await tx
       .update(invitationTable)
       .set({
         status: "pending",
+        blocked: false,
         inviterId: session.session.userId,
         expiresAt: new Date(Date.now() + APPROVED_INVITATION_TTL_MS),
       })
@@ -404,9 +506,7 @@ export async function bulkApproveGroupJoinRequests(
     );
   });
 
-  revalidatePath("/admin/group-registrations");
-  revalidatePath("/group-registrations");
-  revalidatePath(`/register/group/${targetOrg.slug}`);
+  revalidateGroupRegistrationPaths({ slug: targetOrg.slug });
 
   return { success: true, data: { count: idsToApprove.length } };
 }
@@ -414,6 +514,7 @@ export async function bulkApproveGroupJoinRequests(
 export async function bulkRejectGroupJoinRequests(
   organizationId: string,
   invitationIds: string[],
+  options?: { block?: boolean },
 ): Promise<ActionResult<{ count: number }>> {
   const session = await getAuthorizedSession({ skipCache: true });
   await assertCanManageGroup(
@@ -457,33 +558,39 @@ export async function bulkRejectGroupJoinRequests(
   }
 
   const idsToReject = matchingInvitations.map((inv) => inv.id);
+  const shouldBlock = Boolean(options?.block);
 
   await db.transaction(async (tx) => {
+    await acquireGroupAndUserLocks(tx, { organizationIds: [organizationId] });
+
     await tx
       .update(invitationTable)
-      .set({ status: "rejected" })
+      .set({ status: "rejected", blocked: shouldBlock })
       .where(inArray(invitationTable.id, idsToReject));
 
     await logAuditEvent(
       {
         type: "group_registration",
-        action: "approval_rejected_bulk",
+        action: shouldBlock
+          ? "approval_rejected_and_blocked_bulk"
+          : "approval_rejected_bulk",
         actorId: session.session.userId,
         targetType: "organization",
         targetId: organizationId,
-        summary: `Rejected ${idsToReject.length} join request${idsToReject.length === 1 ? "" : "s"} for "${targetOrg.name}"`,
+        summary: shouldBlock
+          ? `Rejected and blocked ${idsToReject.length} join request${idsToReject.length === 1 ? "" : "s"} for "${targetOrg.name}"`
+          : `Rejected ${idsToReject.length} join request${idsToReject.length === 1 ? "" : "s"} for "${targetOrg.name}"`,
         metadata: {
           invitationIds: idsToReject,
           emails: matchingInvitations.map((inv) => inv.email),
+          blocked: shouldBlock,
         },
       },
       tx,
     );
   });
 
-  revalidatePath("/admin/group-registrations");
-  revalidatePath("/group-registrations");
-  revalidatePath(`/register/group/${targetOrg.slug}`);
+  revalidateGroupRegistrationPaths({ slug: targetOrg.slug });
 
   return { success: true, data: { count: idsToReject.length } };
 }
@@ -541,28 +648,17 @@ export async function bulkRemoveGroupMembers(
   const studentUserIds = studentMembers.map((m) => m.userId);
 
   await db.transaction(async (tx) => {
+    await acquireGroupAndUserLocks(tx, {
+      organizationIds: [organizationId],
+      userIds: studentUserIds,
+    });
+
     await tx
       .delete(memberTable)
       .where(inArray(memberTable.id, memberIdsToDelete));
 
     if (metadata.registrationType === "visiting") {
-      await tx
-        .delete(registrationInfoTable)
-        .where(
-          and(
-            inArray(registrationInfoTable.userId, studentUserIds),
-            eq(registrationInfoTable.role, "visitor"),
-          ),
-        );
-      await tx
-        .update(userTable)
-        .set({ isRegistered: false, role: "hacker" })
-        .where(
-          and(
-            inArray(userTable.id, studentUserIds),
-            eq(userTable.role, "visitor"),
-          ),
-        );
+      await resetVisitorRegistrationForUsers(tx, studentUserIds);
     }
 
     await logAuditEvent(
@@ -582,10 +678,10 @@ export async function bulkRemoveGroupMembers(
     );
   });
 
-  revalidatePath("/admin/group-registrations");
-  revalidatePath("/group-registrations");
-  revalidatePath(`/register/group/${targetOrg.slug}`);
-  revalidatePath("/register");
+  revalidateGroupRegistrationPaths({
+    slug: targetOrg.slug,
+    includeRegister: true,
+  });
 
   return { success: true, data: { count: studentMembers.length } };
 }

@@ -1,17 +1,18 @@
 import { Suspense } from "react";
-import { hasGlobalGroupManagePermission } from "@/app/actions/groupRegistration/helpers";
 import { listManagedGroupRegistrations } from "@/app/actions/groupRegistration/manage";
 import { GroupManagerWorkspace } from "@/components/group-registration/GroupManagerWorkspace";
 import { GroupDashboardSkeleton } from "@/components/group-registration/GroupSkeletons";
 import { getAuthorizedSession } from "@/lib/auth/auth";
+import { hasGlobalGroupPermission } from "@/lib/registration/groupPermissions";
 
 async function ManagedGroupsContent() {
   const [session, groups] = await Promise.all([
     getAuthorizedSession({ skipCache: true }),
     listManagedGroupRegistrations(),
   ]);
-  const canManageManagers = hasGlobalGroupManagePermission(
+  const canManageManagers = hasGlobalGroupPermission(
     session.session.role,
+    "manage",
   );
   return (
     <GroupManagerWorkspace

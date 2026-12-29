@@ -8,6 +8,8 @@ import { GenericForm } from "@/components/forms/GenericForm";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { event } from "@/constants";
+import { authClient } from "@/lib/auth/auth-client";
+import { clearClientCookie } from "@/lib/clientCookies";
 import type { FormConfig } from "@/types/form";
 import {
   type VisitorRegistrationData,
@@ -89,14 +91,19 @@ const VISITOR_FORM_CONFIG: FormConfig<VisitorRegistrationData> = {
   },
 };
 
+const VISITOR_DRAFT_COOKIE_PREFIX = "hackku_visitor_form_";
+
 export function VisitorForm({
+  userId,
   prefillData,
   groupName,
 }: {
+  userId: string;
   prefillData?: Partial<VisitorRegistrationData> | null;
   groupName: string;
 }) {
   const router = useRouter();
+  const draftCookieKey = `${VISITOR_DRAFT_COOKIE_PREFIX}${userId}`;
 
   const onSubmit = async (
     data: VisitorRegistrationData,
@@ -113,6 +120,11 @@ export function VisitorForm({
         toast.error(result.error);
         return;
       }
+      clearClientCookie(draftCookieKey);
+      // Invalidate Better Auth's JWE cookie cache so useSession() immediately reflects isRegistered: true and role: "visitor".
+      await authClient.getSession({
+        query: { disableCookieCache: true },
+      });
       toast.success("Visitor registration complete!");
       router.push("/profile");
       router.refresh();
@@ -166,6 +178,7 @@ export function VisitorForm({
             agreeMLHCode: false,
             photoWaiver: false,
           }}
+          draftCookieKey={draftCookieKey}
           submitLabel="Complete Visitor Registration"
           turnstileAction={TURNSTILE_ACTIONS.registerVisitor}
         />

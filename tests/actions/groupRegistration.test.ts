@@ -45,10 +45,39 @@ const turnstile = await import("@/lib/turnstile");
 const { getGroupProjectorStats, regenerateGroupJoinCode } = await import(
   "@/app/actions/groupRegistration/manage"
 );
-const { bulkApproveGroupJoinRequests, bulkRemoveGroupMembers } = await import(
-  "@/app/actions/groupRegistration/members"
-);
+const {
+  bulkApproveGroupJoinRequests,
+  bulkRemoveGroupMembers,
+  rejectGroupJoinRequest,
+  unblockGroupUser,
+} = await import("@/app/actions/groupRegistration/members");
 const { GROUP_NEW_USER_COOKIE } = await import("@/types/client-constants");
+
+function makeSelectQueryMock(options?: {
+  innerJoinRows?: unknown[];
+  whereRows?: unknown[];
+  limitRows?: unknown[];
+  orderLimitRows?: unknown[];
+}) {
+  const whereResult = Promise.resolve(options?.whereRows ?? []) as Promise<
+    unknown[]
+  > & {
+    limit: () => Promise<unknown[]>;
+    orderBy: () => { limit: () => Promise<unknown[]> };
+  };
+  whereResult.limit = async () => options?.limitRows ?? [];
+  whereResult.orderBy = () => ({
+    limit: async () => options?.orderLimitRows ?? [],
+  });
+  return {
+    from: () => ({
+      innerJoin: () => ({
+        where: async () => options?.innerJoinRows ?? [],
+      }),
+      where: () => whereResult,
+    }),
+  };
+}
 
 type SessionReturn = NonNullable<
   Awaited<ReturnType<typeof auth.api.getSession>>
@@ -317,20 +346,91 @@ describe("app/actions/groupRegistration", () => {
         emailVerified: true,
         role: "hacker",
       } as never);
-      spyOn(db, "select").mockReturnValue({
-        from: () => ({
-          innerJoin: () => ({
-            where: async () => [],
-          }),
-          where: async () => [],
-        }),
-      } as never);
+      spyOn(db, "select").mockReturnValue(makeSelectQueryMock() as never);
 
       const evaluation = await evaluateGroupJoin("ku-123456");
       expect(evaluation).toEqual({
         status: "ready_implicit_join",
         groupName: "University of Kansas",
         registrationType: "participating",
+        groupDetails: {
+          memberCount: 0,
+          requireApproval: false,
+        },
+      });
+    });
+
+    it("returns already_manager when an org_manager visits their own group join link", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({ userId: "mgr-1", role: "hacker" }),
+      );
+      spyOn(db.query.organization, "findFirst").mockResolvedValue({
+        id: "org-1",
+        name: "University of Kansas",
+        slug: "ku-123456",
+        createdAt: new Date(),
+        metadata: {
+          type: "group_registration",
+          registrationType: "participating",
+        },
+      } as never);
+      spyOn(db.query.member, "findFirst").mockResolvedValue({
+        id: "mem-mgr",
+        role: "org_manager",
+      } as never);
+      spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue(
+        undefined,
+      );
+      spyOn(db.query.user, "findFirst").mockResolvedValue({
+        id: "mgr-1",
+        email: "teacher@ku.edu",
+        emailVerified: true,
+        role: "hacker",
+      } as never);
+      spyOn(db, "select").mockReturnValue(makeSelectQueryMock() as never);
+
+      const evaluation = await evaluateGroupJoin("ku-123456");
+      expect(evaluation).toEqual({
+        status: "already_manager",
+        groupName: "University of Kansas",
+        groupDetails: {
+          memberCount: 0,
+          requireApproval: false,
+        },
+      });
+    });
+
+    it("blocks non-hacker/non-visitor staff roles even when not yet registered", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({ userId: "judge-1", role: "judge" }),
+      );
+      spyOn(db.query.organization, "findFirst").mockResolvedValue({
+        id: "org-1",
+        name: "University of Kansas",
+        slug: "ku-123456",
+        createdAt: new Date(),
+        metadata: {
+          type: "group_registration",
+          registrationType: "participating",
+        },
+      } as never);
+      spyOn(db.query.member, "findFirst").mockResolvedValue(undefined);
+      spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue(
+        undefined,
+      );
+      spyOn(db.query.user, "findFirst").mockResolvedValue({
+        id: "judge-1",
+        email: "judge@ku.edu",
+        emailVerified: true,
+        role: "judge",
+      } as never);
+      spyOn(db, "select").mockReturnValue(makeSelectQueryMock() as never);
+
+      const evaluation = await evaluateGroupJoin("ku-123456");
+      expect(evaluation).toEqual({
+        status: "conflict_incompatible_role",
+        groupName: "University of Kansas",
+        currentRole: "judge",
         groupDetails: {
           memberCount: 0,
           requireApproval: false,
@@ -374,14 +474,7 @@ describe("app/actions/groupRegistration", () => {
         emailVerified: true,
         role: "hacker",
       } as never);
-      spyOn(db, "select").mockReturnValue({
-        from: () => ({
-          innerJoin: () => ({
-            where: async () => [],
-          }),
-          where: async () => [],
-        }),
-      } as never);
+      spyOn(db, "select").mockReturnValue(makeSelectQueryMock() as never);
 
       const evaluation = await evaluateGroupJoin("ku-123456");
       expect(evaluation.status).toBe("ready_consent_overwrite");
@@ -432,14 +525,7 @@ describe("app/actions/groupRegistration", () => {
         emailVerified: true,
         role: "hacker",
       } as never);
-      spyOn(db, "select").mockReturnValue({
-        from: () => ({
-          innerJoin: () => ({
-            where: async () => [],
-          }),
-          where: async () => [],
-        }),
-      } as never);
+      spyOn(db, "select").mockReturnValue(makeSelectQueryMock() as never);
 
       const evaluation = await evaluateGroupJoin("ku-visit-123456");
       expect(evaluation).toEqual({
@@ -545,18 +631,7 @@ describe("app/actions/groupRegistration", () => {
       } as never);
 
       // 1. No invitation yet -> approval_required
-      spyOn(db, "select").mockReturnValue({
-        from: () => ({
-          innerJoin: () => ({
-            where: async () => [],
-          }),
-          where: () => ({
-            orderBy: () => ({
-              limit: async () => [],
-            }),
-          }),
-        }),
-      } as never);
+      spyOn(db, "select").mockReturnValue(makeSelectQueryMock() as never);
 
       expect(await evaluateGroupJoin("ku-approval-123456")).toEqual({
         status: "approval_required",
@@ -569,24 +644,18 @@ describe("app/actions/groupRegistration", () => {
       });
 
       // 2. Request submitted -> approval_pending
-      spyOn(db, "select").mockReturnValue({
-        from: () => ({
-          innerJoin: () => ({
-            where: async () => [],
-          }),
-          where: () => ({
-            orderBy: () => ({
-              limit: async () => [
-                {
-                  id: "inv-1",
-                  status: "approval_requested",
-                  expiresAt: new Date(Date.now() + 60_000),
-                },
-              ],
-            }),
-          }),
-        }),
-      } as never);
+      spyOn(db, "select").mockReturnValue(
+        makeSelectQueryMock({
+          orderLimitRows: [
+            {
+              id: "inv-1",
+              status: "approval_requested",
+              blocked: false,
+              expiresAt: new Date(Date.now() + 60_000),
+            },
+          ],
+        }) as never,
+      );
 
       expect(await evaluateGroupJoin("ku-approval-123456")).toEqual({
         status: "approval_pending",
@@ -598,29 +667,39 @@ describe("app/actions/groupRegistration", () => {
       });
 
       // 3. Manager approved (Better Auth status: "pending") -> ready_consent_new
-      spyOn(db, "select").mockReturnValue({
-        from: () => ({
-          innerJoin: () => ({
-            where: async () => [],
-          }),
-          where: () => ({
-            orderBy: () => ({
-              limit: async () => [
-                {
-                  id: "inv-1",
-                  status: "pending",
-                  expiresAt: new Date(Date.now() + 60_000),
-                },
-              ],
-            }),
-          }),
-        }),
-      } as never);
+      spyOn(db, "select").mockReturnValue(
+        makeSelectQueryMock({
+          orderLimitRows: [
+            {
+              id: "inv-1",
+              status: "pending",
+              blocked: false,
+              expiresAt: new Date(Date.now() + 60_000),
+            },
+          ],
+        }) as never,
+      );
 
       expect(await evaluateGroupJoin("ku-approval-123456")).toEqual({
         status: "ready_consent_new",
         groupName: "University of Kansas Approved",
         registrationType: "participating",
+        groupDetails: {
+          memberCount: 0,
+          requireApproval: true,
+        },
+      });
+
+      // 4. Blocked user -> approval_blocked
+      spyOn(db, "select").mockReturnValue(
+        makeSelectQueryMock({
+          limitRows: [{ id: "inv-blocked" }],
+        }) as never,
+      );
+
+      expect(await evaluateGroupJoin("ku-approval-123456")).toEqual({
+        status: "approval_blocked",
+        groupName: "University of Kansas Approved",
         groupDetails: {
           memberCount: 0,
           requireApproval: true,
@@ -751,6 +830,7 @@ describe("app/actions/groupRegistration", () => {
       const insertedAuditEvents: unknown[] = [];
       spyOn(db, "transaction").mockImplementation(async (callback) => {
         const fakeTx = {
+          execute: async () => {},
           update: () => ({
             set: (payload: unknown) => {
               updatedPayloads.push(payload);
@@ -809,6 +889,15 @@ describe("app/actions/groupRegistration", () => {
       const userUpdates: unknown[] = [];
       spyOn(db, "transaction").mockImplementation(async (callback) => {
         const fakeTx = {
+          execute: async () => {},
+          select: () => ({
+            from: () => ({
+              where: async () => [
+                { id: "reg-1", userId: "student-1" },
+                { id: "reg-2", userId: "student-2" },
+              ],
+            }),
+          }),
           delete: () => ({
             where: async () => {
               deleteCalls++;
@@ -839,16 +928,27 @@ describe("app/actions/groupRegistration", () => {
     });
   });
 
-  describe("Turnstile verification gating", () => {
+  describe("Turnstile verification gating & implicit join hardening", () => {
     it("blocks explicit joinGroupRegistration and requestGroupApproval when Turnstile fails", async () => {
       spyOn(auth.api, "getSession").mockResolvedValue(
         makeFakeSession({ userId: "student-1", role: "hacker" }),
       );
+      spyOn(db.query.organization, "findFirst").mockResolvedValue({
+        id: "org-1",
+        name: "University of Kansas",
+        slug: "ku-123456",
+        createdAt: new Date(),
+        metadata: {
+          type: "group_registration",
+          registrationType: "participating",
+          requireApproval: true,
+        },
+      } as never);
       spyOn(turnstile, "verifyTurnstileToken").mockResolvedValue({
         success: false,
         error: "Bot verification failed. Please refresh and try again.",
       });
-      const orgSpy = spyOn(db.query.organization, "findFirst");
+      const txSpy = spyOn(db, "transaction");
 
       const joinResult = await joinGroupRegistration("ku-123456", {
         acceptedConsent: true,
@@ -868,7 +968,149 @@ describe("app/actions/groupRegistration", () => {
         error: "Bot verification failed. Please refresh and try again.",
       });
 
-      expect(orgSpy).not.toHaveBeenCalled();
+      expect(txSpy).not.toHaveBeenCalled();
+    });
+
+    it("rejects client-supplied implicit: true without matching httpOnly GROUP_NEW_USER_COOKIE", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({ userId: "student-1", role: "hacker" }),
+      );
+      spyOn(db.query.organization, "findFirst").mockResolvedValue({
+        id: "org-1",
+        name: "University of Kansas",
+        slug: "ku-123456",
+        createdAt: new Date(),
+        metadata: {
+          type: "group_registration",
+          registrationType: "participating",
+        },
+      } as never);
+      const txSpy = spyOn(db, "transaction");
+
+      const result = await joinGroupRegistration("ku-123456", {
+        implicit: true,
+      });
+      expect(result).toEqual({
+        success: false,
+        error:
+          "You must confirm consent before joining this group registration.",
+      });
+      expect(txSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("approval request deduplication & blocklist", () => {
+    it("returns an error when requesting approval with an existing pending request or when blocked", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({ userId: "student-1", role: "hacker" }),
+      );
+      spyOn(turnstile, "verifyTurnstileToken").mockResolvedValue({
+        success: true,
+      });
+      spyOn(db.query.organization, "findFirst").mockResolvedValue({
+        id: "org-1",
+        name: "University of Kansas",
+        slug: "ku-123456",
+        createdAt: new Date(),
+        metadata: {
+          type: "group_registration",
+          registrationType: "participating",
+          requireApproval: true,
+        },
+      } as never);
+      spyOn(db.query.user, "findFirst").mockResolvedValue({
+        id: "student-1",
+        email: "student@ku.edu",
+        emailVerified: true,
+        role: "hacker",
+      } as never);
+
+      // Existing pending approval_requested -> error
+      spyOn(db, "select").mockReturnValue(
+        makeSelectQueryMock({
+          limitRows: [],
+          orderLimitRows: [
+            {
+              id: "inv-1",
+              status: "approval_requested",
+              blocked: false,
+              expiresAt: new Date(Date.now() + 60_000),
+            },
+          ],
+        }) as never,
+      );
+      const dupResult = await requestGroupApproval("ku-123456", "valid-token");
+      expect(dupResult).toEqual({
+        success: false,
+        error: "You already have a pending approval request for this group.",
+      });
+
+      // Blocked user -> error
+      spyOn(db, "select").mockReturnValue(
+        makeSelectQueryMock({
+          limitRows: [{ id: "inv-blocked" }],
+        }) as never,
+      );
+      const blockedResult = await requestGroupApproval(
+        "ku-123456",
+        "valid-token",
+      );
+      expect(blockedResult).toEqual({
+        success: false,
+        error: "You have been blocked from joining this group registration.",
+      });
+    });
+
+    it("rejectGroupJoinRequest with block: true sets blocked flag and unblockGroupUser clears it", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({ userId: "mgr-1", role: "hacker" }),
+      );
+      spyOn(db.query.member, "findFirst").mockResolvedValue({
+        role: "org_manager",
+      } as never);
+      spyOn(db.query.organization, "findFirst").mockResolvedValue({
+        id: "org-1",
+        name: "University of Kansas",
+        slug: "ku-123456",
+        metadata: {
+          type: "group_registration",
+          registrationType: "participating",
+          requireApproval: true,
+        },
+      } as never);
+      spyOn(db.query.invitation, "findFirst").mockResolvedValue({
+        id: "inv-1",
+        email: "spam@ku.edu",
+        status: "approval_requested",
+        blocked: true,
+      } as never);
+
+      const updates: unknown[] = [];
+      spyOn(db, "transaction").mockImplementation(async (callback) => {
+        const fakeTx = {
+          execute: async () => {},
+          update: () => ({
+            set: (vals: unknown) => {
+              updates.push(vals);
+              return { where: async () => {} };
+            },
+          }),
+          insert: () => ({
+            values: async () => {},
+          }),
+        };
+        return callback(fakeTx as never);
+      });
+
+      const blockRes = await rejectGroupJoinRequest("org-1", "inv-1", {
+        block: true,
+      });
+      expect(blockRes).toEqual({ success: true });
+      expect(updates[0]).toEqual({ status: "rejected", blocked: true });
+
+      const unblockRes = await unblockGroupUser("org-1", "inv-1");
+      expect(unblockRes).toEqual({ success: true });
+      expect(updates[1]).toEqual({ blocked: false });
     });
   });
 });

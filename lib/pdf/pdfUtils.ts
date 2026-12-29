@@ -2,6 +2,9 @@ import { PDF_MAX_INPUT_BYTES } from "@/types/client-constants";
 
 const PDF_MAGIC_BYTES = [0x25, 0x50, 0x44, 0x46, 0x2d] as const; // "%PDF-"
 
+export const PDF_MIME_TYPE = "application/pdf";
+export const PDF_FILE_EXTENSION = ".pdf";
+
 export type PdfOptimizationStage =
   | "validating"
   | "optimizing_qpdf"
@@ -39,8 +42,8 @@ export function validatePdfFileBasics(
   file: { name: string; type: string; size: number },
   headerBytes?: Uint8Array,
 ): { ok: true } | { ok: false; error: string } {
-  const isPdfMime = file.type === "application/pdf";
-  const isPdfExt = file.name.toLowerCase().endsWith(".pdf");
+  const isPdfMime = file.type === PDF_MIME_TYPE;
+  const isPdfExt = file.name.toLowerCase().endsWith(PDF_FILE_EXTENSION);
   if (!(isPdfMime || isPdfExt)) {
     return { ok: false, error: "Please select a PDF file (.pdf)." };
   }

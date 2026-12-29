@@ -1,12 +1,12 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { getUserActiveStudentGroup } from "@/app/actions/groupRegistration/helpers";
 import { RegistrationForm } from "@/components/forms/RegistrationForm";
 import { VisitorForm } from "@/components/forms/VisitorForm";
 import { GroupProgressTracker } from "@/components/group-registration/GroupProgressTracker";
-import { event } from "@/constants";
 import { auth } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
+import { getUserActiveStudentGroup } from "@/lib/registration/groupQueries";
+import { isRegistrationClosed } from "@/lib/registration/groupValidation";
 import type { ParticipantRegistrationData } from "@/types/schemas/participantForm";
 
 export async function Register() {
@@ -44,7 +44,7 @@ export async function Register() {
     | null
     | undefined;
 
-  if (new Date() > new Date(event.endDate)) {
+  if (isRegistrationClosed()) {
     return (
       <div className="flex flex-col items-center justify-center h-screen">
         <p>Registration is closed</p>
@@ -62,6 +62,7 @@ export async function Register() {
           className="px-2"
         />
         <VisitorForm
+          userId={session.session.userId}
           prefillData={{
             firstName: prefillData?.firstName,
             lastName: prefillData?.lastName,
@@ -82,6 +83,7 @@ export async function Register() {
         />
       ) : null}
       <RegistrationForm
+        userId={session.session.userId}
         prefillData={prefillData}
         lockedFields={
           activeGroup?.metadata.registrationType === "participating"

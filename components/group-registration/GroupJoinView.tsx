@@ -122,7 +122,9 @@ export function GroupJoinView({ joinCode, evaluation }: GroupJoinViewProps) {
   const needsJoinTurnstile =
     evaluation.status === "ready_consent_new" ||
     evaluation.status === "ready_consent_overwrite";
-  const needsApprovalTurnstile = evaluation.status === "approval_required";
+  const needsApprovalTurnstile =
+    evaluation.status === "approval_required" ||
+    evaluation.status === "approval_rejected";
   const joinTurnstile = useTurnstile(
     needsJoinTurnstile ? TURNSTILE_ACTIONS.groupJoin : undefined,
   );
@@ -263,6 +265,109 @@ export function GroupJoinView({ joinCode, evaluation }: GroupJoinViewProps) {
           </Button>
         </CardFooter>
       </Card>
+    );
+  }
+
+  if (evaluation.status === "already_manager") {
+    return (
+      <Card className="w-full max-w-lg mx-auto">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <ShieldCheck />
+            You Manage This Group
+          </CardTitle>
+          <CardDescription>{evaluation.groupName}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Alert>
+            <AlertTitle>Group Manager Account</AlertTitle>
+            <AlertDescription>
+              You are already assigned as a manager for{" "}
+              <strong>{evaluation.groupName}</strong>. Share this link with your
+              students, or open the manager dashboard to manage settings and
+              members.
+            </AlertDescription>
+          </Alert>
+        </CardContent>
+        <CardFooter className="flex flex-wrap gap-2">
+          <Button
+            nativeButton={false}
+            render={<Link href="/group-registrations" />}>
+            Open Manager Dashboard
+            <ArrowRight data-icon="inline-end" />
+          </Button>
+          <Button
+            variant="outline"
+            nativeButton={false}
+            render={<Link href="/" />}>
+            Return Home
+          </Button>
+        </CardFooter>
+      </Card>
+    );
+  }
+
+  if (evaluation.status === "join_failed") {
+    return renderWithProgress(
+      <Card className="w-full max-w-lg mx-auto">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <AlertTriangle className="text-destructive" />
+            Unable to Complete Group Join
+          </CardTitle>
+          <CardDescription>{evaluation.groupName}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Alert variant="destructive">
+            <AlertTitle>Join Failed</AlertTitle>
+            <AlertDescription>{evaluation.error}</AlertDescription>
+          </Alert>
+        </CardContent>
+        <CardFooter className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => router.refresh()}>
+            <RefreshCw data-icon="inline-start" />
+            Try Again
+          </Button>
+          <Button
+            variant="outline"
+            nativeButton={false}
+            render={<Link href="/" />}>
+            Return Home
+          </Button>
+        </CardFooter>
+      </Card>,
+    );
+  }
+
+  if (evaluation.status === "approval_blocked") {
+    return renderWithProgress(
+      <Card className="w-full max-w-lg mx-auto">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Ban className="text-destructive" />
+            Blocked From Group Registration
+          </CardTitle>
+          <CardDescription>{evaluation.groupName}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Alert variant="destructive">
+            <AlertTitle>Access Restricted</AlertTitle>
+            <AlertDescription>
+              A group leader has blocked your account from joining{" "}
+              <strong>{evaluation.groupName}</strong>. Contact your group leader
+              if you believe this was a mistake.
+            </AlertDescription>
+          </Alert>
+        </CardContent>
+        <CardFooter>
+          <Button
+            variant="outline"
+            nativeButton={false}
+            render={<Link href="/" />}>
+            Return Home
+          </Button>
+        </CardFooter>
+      </Card>,
     );
   }
 
@@ -641,13 +746,18 @@ export function GroupJoinView({ joinCode, evaluation }: GroupJoinViewProps) {
           <Alert variant="destructive">
             <AlertTitle>Request Not Approved</AlertTitle>
             <AlertDescription>
-              Your request to join <strong>{evaluation.groupName}</strong> was
-              declined. Contact your group leader if you believe this was a
-              mistake.
+              Your previous request to join{" "}
+              <strong>{evaluation.groupName}</strong> was declined. If you
+              believe this was a mistake, you can submit a new approval request
+              or contact your group leader.
             </AlertDescription>
           </Alert>
         </CardContent>
-        <CardFooter>
+        <CardFooter className="flex flex-wrap gap-2">
+          <Button onClick={handleRequestApproval} disabled={isPending}>
+            {isPending ? <Spinner data-icon="inline-start" /> : null}
+            Request Approval Again
+          </Button>
           <Button
             variant="outline"
             nativeButton={false}

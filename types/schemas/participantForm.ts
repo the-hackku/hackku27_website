@@ -1,5 +1,51 @@
 import { z } from "zod";
 
+const VERCEL_BLOB_HOST_REGEX =
+  /^[a-z0-9-]+\.public\.blob\.vercel-storage\.com$/i;
+
+function checkAllowedResumeUrl(value: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return false;
+  }
+
+  if (
+    parsed.protocol === "https:" &&
+    VERCEL_BLOB_HOST_REGEX.test(parsed.hostname) &&
+    parsed.pathname.length > 1
+  ) {
+    return true;
+  }
+
+  if (
+    process.env.NODE_ENV === "development" &&
+    parsed.protocol === "http:" &&
+    (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") &&
+    parsed.port.length > 0 &&
+    parsed.pathname.length > 1
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+const resumeUrlValidator = z
+  .url({ message: "Resume URL must be a valid URL." })
+  .refine(checkAllowedResumeUrl, {
+    message: "Resume URL must point to a valid uploaded resume.",
+  });
+
+const emailValidator = z.email({
+  message: "Please enter a valid email address.",
+});
+
+const e164Validator = z.e164({
+  message: "Please enter a valid phone number in E.164 format.",
+});
+
 const participantRoleInfoFields = {
   phoneNumber: z.e164(),
   age: z.coerce
@@ -13,12 +59,18 @@ const participantRoleInfoFields = {
   race: z.array(z.string()).min(1, "Select at least one option"),
   hispanicOrLatino: z.enum(["Yes", "No", "Prefer not to answer"]),
   countryOfResidence: z.string().min(2, "Please enter a valid country."),
-  currentSchool: z.string(),
+  currentSchool: z
+    .string()
+    .trim()
+    .min(3, "School name must be at least 3 characters."),
   otherSchool: z.string().optional(),
   levelOfStudy: z.enum(["High School", "Undergraduate", "Graduate", "Other"]),
   major: z.array(z.string()).optional(),
   minor: z.array(z.string()).optional(),
-  previousHackathons: z.coerce.number(),
+  previousHackathons: z.coerce
+    .number()
+    .int("Must be a whole number.")
+    .min(0, "Must be 0 or greater."),
   chaperoneFirstName: z.string().optional(),
   chaperoneLastName: z.string().optional(),
   chaperoneEmail: z.string().optional(),
@@ -43,32 +95,46 @@ function validateParticipantRoleInfo(
   ctx: z.RefinementCtx,
 ) {
   if (data.levelOfStudy === "High School") {
-    if (!data.chaperoneFirstName) {
+    if (!data.chaperoneFirstName?.trim()) {
       ctx.addIssue({
         code: "custom",
         path: ["chaperoneFirstName"],
         message: "Chaperone first name is required for high school students.",
       });
     }
-    if (!data.chaperoneLastName) {
+    if (!data.chaperoneLastName?.trim()) {
       ctx.addIssue({
         code: "custom",
         path: ["chaperoneLastName"],
         message: "Chaperone last name is required for high school students.",
       });
     }
-    if (!data.chaperoneEmail) {
+    if (!data.chaperoneEmail?.trim()) {
       ctx.addIssue({
         code: "custom",
         path: ["chaperoneEmail"],
         message: "Chaperone email is required for high school students.",
       });
+    } else if (!emailValidator.safeParse(data.chaperoneEmail.trim()).success) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["chaperoneEmail"],
+        message: "Please enter a valid chaperone email address.",
+      });
     }
-    if (!data.chaperonePhoneNumber) {
+    if (!data.chaperonePhoneNumber?.trim()) {
       ctx.addIssue({
         code: "custom",
         path: ["chaperonePhoneNumber"],
         message: "Chaperone phone number is required for high school students.",
+      });
+    } else if (
+      !e164Validator.safeParse(data.chaperonePhoneNumber.trim()).success
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["chaperonePhoneNumber"],
+        message: "Please enter a valid chaperone phone number.",
       });
     }
   }
@@ -80,6 +146,9 @@ function validateParticipantRoleInfo(
     });
   }
 }
+
+export const isAllowedResumeUrl = checkAllowedResumeUrl;
+export const resumeUrlSchema = resumeUrlValidator;
 
 export const registrationRoleValues = [
   "hacker",
@@ -100,7 +169,7 @@ export const baseRegistrationSchema = z.object({
   lastName: z.string().min(2, {
     message: "Last name must be at least 2 characters.",
   }),
-  resumeUrl: z.url().optional(),
+  resumeUrl: resumeUrlSchema.optional(),
   tShirtSize: tShirtSizeSchema,
   dietaryRestrictions: z.string().optional(),
   specialAccommodations: z.string().optional(),
@@ -158,7 +227,7 @@ export const clientParticipantRegistrationSchema = baseRegistrationSchema
         z.custom<File>(
           (val) => typeof File !== "undefined" && val instanceof File,
         ),
-        z.url(),
+        resumeUrlSchema,
       ])
       .optional(),
   })

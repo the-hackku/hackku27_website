@@ -8,6 +8,20 @@ const TOKEN = process.env.GITHUB_ARTIFACTS_TOKEN ?? process.env.GITHUB_TOKEN;
 const TARGET_SHA = process.env.VERCEL_GIT_COMMIT_SHA;
 const TARGET_BRANCH = process.env.VERCEL_GIT_COMMIT_REF ?? "main";
 const FORCE_FETCH = process.argv.includes("--force");
+const WORKFLOW_FILE = "native-wasm.yml";
+const POLL_INTERVAL_MS = 5000;
+const POLL_TIMEOUT_MS = Number.parseInt(
+  process.env.WASM_FETCH_TIMEOUT_MS ?? String(5 * 60 * 1000),
+  10,
+);
+
+const ACTIVE_RUN_STATUSES = new Set([
+  "queued",
+  "in_progress",
+  "waiting",
+  "pending",
+  "requested",
+]);
 
 interface ArtifactTarget {
   artifactName: string;
@@ -91,17 +105,99 @@ function stageLocalQpdfIfPresent(): void {
   }
 }
 
+interface GitHubWorkflowRun {
+  id: number;
+  status: string;
+  conclusion: string | null;
+  html_url: string;
+}
+
+function githubHeaders(token: string): Record<string, string> {
+  return {
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${token}`,
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+}
+
+/**
+ * If a `native-wasm.yml` workflow run is currently queued or in progress for
+ * `VERCEL_GIT_COMMIT_SHA`, wait for it to finish before downloading artifacts
+ * so Vercel picks up the freshly built WASM for this commit.
+ */
+async function waitForCommitWorkflowRun(token: string): Promise<void> {
+  if (!TARGET_SHA) {
+    return;
+  }
+
+  const url = `https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs?head_sha=${encodeURIComponent(TARGET_SHA)}&per_page=5`;
+  const deadline = Date.now() + POLL_TIMEOUT_MS;
+  let waited = false;
+  let lastActiveRun: GitHubWorkflowRun | undefined;
+
+  while (Date.now() <= deadline) {
+    const res = await fetch(url, { headers: githubHeaders(token) });
+
+    if (res.status === 404) {
+      return;
+    }
+    if (!res.ok) {
+      throw new Error(
+        `GitHub API error (${res.status}) checking ${WORKFLOW_FILE} runs: ${await res.text()}`,
+      );
+    }
+
+    const data = (await res.json()) as {
+      workflow_runs: GitHubWorkflowRun[];
+    };
+    const runs = data.workflow_runs;
+    if (runs.length === 0) {
+      return;
+    }
+
+    const activeRun = runs.find((r) => ACTIVE_RUN_STATUSES.has(r.status));
+    if (!activeRun) {
+      const [latest] = runs;
+      if (
+        latest.conclusion &&
+        latest.conclusion !== "success" &&
+        latest.conclusion !== "skipped"
+      ) {
+        throw new Error(
+          `Native WASM build (${WORKFLOW_FILE}) for commit ${TARGET_SHA.slice(0, 7)} ended with "${latest.conclusion}": ${latest.html_url}`,
+        );
+      }
+      if (waited) {
+        console.log(
+          `Native WASM build for ${TARGET_SHA.slice(0, 7)} completed (${latest.conclusion ?? "done"}).`,
+        );
+      }
+      return;
+    }
+
+    lastActiveRun = activeRun;
+    if (!waited) {
+      console.log(
+        `Waiting for ${WORKFLOW_FILE} run #${activeRun.id} (${activeRun.status}) for commit ${TARGET_SHA.slice(0, 7)}...`,
+      );
+      waited = true;
+    }
+
+    await Bun.sleep(POLL_INTERVAL_MS);
+  }
+
+  throw new Error(
+    `Timed out waiting for ${WORKFLOW_FILE} run #${lastActiveRun?.id ?? "unknown"} (${lastActiveRun?.status ?? "in_progress"}): ${lastActiveRun?.html_url ?? url}`,
+  );
+}
+
 async function fetchLatestArtifact(
   artifactName: string,
   token: string,
 ): Promise<GitHubArtifact> {
   const url = `https://api.github.com/repos/${REPO}/actions/artifacts?name=${encodeURIComponent(artifactName)}&per_page=20`;
   const res = await fetch(url, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token}`,
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
+    headers: githubHeaders(token),
   });
 
   if (!res.ok) {
@@ -140,11 +236,7 @@ async function downloadAndExtract(
   );
 
   const zipRes = await fetch(artifact.archive_download_url, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token}`,
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
+    headers: githubHeaders(token),
     redirect: "follow",
   });
 
@@ -203,6 +295,8 @@ async function main(): Promise<void> {
     );
     return;
   }
+
+  await waitForCommitWorkflowRun(TOKEN);
 
   for (const target of missing) {
     await downloadAndExtract(target, TOKEN);

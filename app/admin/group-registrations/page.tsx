@@ -3,7 +3,7 @@ import { listAllGroupRegistrations } from "@/app/actions/groupRegistration/manag
 import { AdminGroupRegistrationsClient } from "@/components/group-registration/AdminGroupRegistrationsClient";
 import { GroupDashboardSkeleton } from "@/components/group-registration/GroupSkeletons";
 import { getAuthorizedSession } from "@/lib/auth/auth";
-import { roles } from "@/lib/auth/permissions";
+import { hasGlobalGroupPermission } from "@/lib/registration/groupPermissions";
 
 async function AdminGroupRegistrationsContent() {
   const [session, groups] = await Promise.all([
@@ -14,13 +14,8 @@ async function AdminGroupRegistrationsContent() {
     listAllGroupRegistrations(),
   ]);
 
-  const roleObj = roles[session.session.role as keyof typeof roles];
-  const canCreate = Boolean(
-    roleObj?.authorize({ group_registrations: ["create"] }).success,
-  );
-  const canManage = Boolean(
-    roleObj?.authorize({ group_registrations: ["manage"] }).success,
-  );
+  const canCreate = hasGlobalGroupPermission(session.session.role, "create");
+  const canManage = hasGlobalGroupPermission(session.session.role, "manage");
 
   return (
     <AdminGroupRegistrationsClient

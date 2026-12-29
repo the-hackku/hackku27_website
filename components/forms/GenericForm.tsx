@@ -27,6 +27,7 @@ import { useTurnstile } from "@/components/hooks/useTurnstile";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import { readClientCookie, writeClientCookie } from "@/lib/clientCookies";
 import type { FieldConfig, FormConfig } from "@/types/form";
 import type { TurnstileAction } from "@/types/turnstile";
 import { FormCountryComboboxField } from "../customui/form-inputs/FormCountryField";
@@ -38,7 +39,7 @@ interface GenericFormProps<TValues extends FieldValues> {
   onSubmit(values: TValues, turnstileToken?: string): unknown;
   defaultValues?: DefaultValues<TValues>;
   lockedFields?: Partial<TValues>;
-  localStorageKey?: string;
+  draftCookieKey?: string;
   submitLabel?: string;
   turnstileAction?: TurnstileAction;
 }
@@ -49,7 +50,7 @@ export function GenericForm<TValues extends FieldValues>({
   onSubmit,
   defaultValues,
   lockedFields,
-  localStorageKey,
+  draftCookieKey,
   submitLabel = "Submit",
   turnstileAction,
 }: GenericFormProps<TValues>) {
@@ -91,11 +92,11 @@ export function GenericForm<TValues extends FieldValues>({
   const currentValues = watch();
 
   useEffect(() => {
-    if (!localStorageKey) {
+    if (!draftCookieKey) {
       return;
     }
 
-    const saved = localStorage.getItem(localStorageKey);
+    const saved = readClientCookie(draftCookieKey);
     if (saved) {
       try {
         const parsed = JSON.parse(saved) as Record<string, unknown>;
@@ -110,10 +111,7 @@ export function GenericForm<TValues extends FieldValues>({
         }
 
         if (removedLockedKey) {
-          localStorage.setItem(
-            localStorageKey,
-            JSON.stringify(sanitizedParsed),
-          );
+          writeClientCookie(draftCookieKey, JSON.stringify(sanitizedParsed));
         }
 
         const fallbacks = defaultValues ?? ({} as DefaultValues<TValues>);
@@ -129,7 +127,7 @@ export function GenericForm<TValues extends FieldValues>({
       reset(mergedInitialDefaults);
     }
   }, [
-    localStorageKey,
+    draftCookieKey,
     defaultValues,
     lockedFields,
     lockedKeySet,
@@ -138,7 +136,7 @@ export function GenericForm<TValues extends FieldValues>({
   ]);
 
   useEffect(() => {
-    if (!localStorageKey) {
+    if (!draftCookieKey) {
       return;
     }
     const subscription = watch((values) => {
@@ -150,10 +148,10 @@ export function GenericForm<TValues extends FieldValues>({
             !lockedKeySet.has(key),
         ),
       );
-      localStorage.setItem(localStorageKey, JSON.stringify(savableValues));
+      writeClientCookie(draftCookieKey, JSON.stringify(savableValues));
     });
     return () => subscription.unsubscribe();
-  }, [watch, localStorageKey, config, lockedKeySet]);
+  }, [watch, draftCookieKey, config, lockedKeySet]);
 
   useEffect(() => {
     const totalFields = Object.keys(config).filter((key) => {

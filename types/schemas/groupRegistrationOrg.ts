@@ -307,6 +307,11 @@ export type GroupJoinEvaluation =
       groupDetails?: GroupJoinDetails;
     }
   | {
+      status: "already_manager";
+      groupName: string;
+      groupDetails?: GroupJoinDetails;
+    }
+  | {
       status: "wrong_provider";
       groupName: string;
       requiredSignInProvider: SupportedSignInProvider;
@@ -356,6 +361,17 @@ export type GroupJoinEvaluation =
   | {
       status: "approval_rejected";
       groupName: string;
+      groupDetails?: GroupJoinDetails;
+    }
+  | {
+      status: "approval_blocked";
+      groupName: string;
+      groupDetails?: GroupJoinDetails;
+    }
+  | {
+      status: "join_failed";
+      groupName: string;
+      error: string;
       groupDetails?: GroupJoinDetails;
     }
   | {
@@ -504,6 +520,8 @@ export function getGroupProgressStageFromEvaluation(
       return "join_group";
     case "already_member":
       return evaluation.isRegistered ? "complete" : "registration";
+    case "already_manager":
+      return null;
     case "closed":
     case "full":
     case "wrong_provider":
@@ -512,6 +530,8 @@ export function getGroupProgressStageFromEvaluation(
     case "conflict_hacker_to_visiting":
     case "conflict_visitor_to_participating":
     case "conflict_incompatible_role":
+    case "approval_blocked":
+    case "join_failed":
       return "blocked";
   }
 }
@@ -543,6 +563,14 @@ export interface PendingApprovalRequest {
   requestedAt: string;
 }
 
+export interface BlockedGroupUser {
+  invitationId: string;
+  userId: string | null;
+  name: string;
+  email: string;
+  blockedAt: string;
+}
+
 export interface GroupRegistrationSummary {
   id: string;
   name: string;
@@ -552,6 +580,7 @@ export interface GroupRegistrationSummary {
   members: GroupMemberSummary[];
   managers: GroupMemberSummary[];
   pendingRequests: PendingApprovalRequest[];
+  blockedUsers?: BlockedGroupUser[];
 }
 
 export function splitPrefilledQuestions(prefilled: PrefilledQuestions): {

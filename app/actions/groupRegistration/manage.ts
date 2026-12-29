@@ -2,25 +2,29 @@
 
 import { createId } from "@paralleldrive/cuid2";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import {
   assertCanManageGroup,
-  hasGlobalGroupManagePermission,
-} from "@/app/actions/groupRegistration/helpers";
+  revalidateGroupRegistrationPaths,
+} from "@/app/actions/groupRegistration/actionHelpers";
 import {
   invitation as invitationTable,
   member as memberTable,
   organization as organizationTable,
-  registrationInfo as registrationInfoTable,
   user as userTable,
 } from "@/db/schema";
 import { logAuditEvent } from "@/lib/auditLog";
 import { getAuthorizedSession } from "@/lib/auth/auth";
 import { isOrgManagerRole } from "@/lib/auth/permissions";
 import { db } from "@/lib/db";
+import { hasGlobalGroupPermission } from "@/lib/registration/groupPermissions";
+import { hasGroupStudentMembers } from "@/lib/registration/groupQueries";
+import { acquireGroupAndUserLocks } from "@/lib/registration/locks";
+import { propagatePrefilledQuestionsToMembers } from "@/lib/registration/prefilledQuestions";
+import { resetVisitorRegistrationForUsers } from "@/lib/registration/visitorCleanup";
 import {
   type ActionResult,
+  type BlockedGroupUser,
   type CreateGroupRegistrationInput,
   createGroupRegistrationInputSchema,
   GROUP_REGISTRATION_METADATA_TYPE,
@@ -32,11 +36,9 @@ import {
   type PendingApprovalRequest,
   type PrefilledQuestions,
   parseGroupRegistrationMetadata,
-  splitPrefilledQuestions,
   type UpdateGroupRegistrationInput,
   updateGroupRegistrationInputSchema,
 } from "@/types/schemas/groupRegistrationOrg";
-import type { RegistrationRoleInfo } from "@/types/schemas/participantForm";
 
 const MAX_SLUG_ATTEMPTS = 8;
 
@@ -54,69 +56,6 @@ async function generateUniqueGroupSlug(name: string): Promise<string> {
   return `${generateGroupJoinCode(name)}-${createId().slice(0, 4).toLowerCase()}`;
 }
 
-async function propagatePrefilledQuestionsToMembers(
-  tx: Pick<typeof db, "select" | "update">,
-  organizationId: string,
-  prefilled: PrefilledQuestions,
-): Promise<number> {
-  const entries = Object.entries(prefilled).filter(
-    ([, value]) => value !== undefined,
-  );
-  if (entries.length === 0) {
-    return 0;
-  }
-
-  const orgMembers = await tx
-    .select({
-      userId: memberTable.userId,
-      role: memberTable.role,
-    })
-    .from(memberTable)
-    .where(eq(memberTable.organizationId, organizationId));
-
-  const studentUserIds = orgMembers
-    .filter((m) => !isOrgManagerRole(m.role))
-    .map((m) => m.userId);
-
-  if (studentUserIds.length === 0) {
-    return 0;
-  }
-
-  const registrations = await tx
-    .select({
-      id: registrationInfoTable.id,
-      roleInfo: registrationInfoTable.roleInfo,
-    })
-    .from(registrationInfoTable)
-    .where(
-      and(
-        inArray(registrationInfoTable.userId, studentUserIds),
-        eq(registrationInfoTable.role, "hacker"),
-      ),
-    );
-
-  const { sharedColumns, roleInfoPatch } = splitPrefilledQuestions(prefilled);
-
-  await Promise.all(
-    registrations.map((reg) => {
-      const mergedRoleInfo = {
-        ...(reg.roleInfo as Record<string, unknown>),
-        ...roleInfoPatch,
-      } as RegistrationRoleInfo;
-
-      return tx
-        .update(registrationInfoTable)
-        .set({
-          ...sharedColumns,
-          roleInfo: mergedRoleInfo,
-        })
-        .where(eq(registrationInfoTable.id, reg.id));
-    }),
-  );
-
-  return registrations.length;
-}
-
 async function hydrateGroupSummaries(
   orgs: {
     id: string;
@@ -131,7 +70,7 @@ async function hydrateGroupSummaries(
   }
 
   const orgIds = orgs.map((o) => o.id);
-  const [memberRows, requestRows] = await Promise.all([
+  const [memberRows, requestRows, blockedRows] = await Promise.all([
     db
       .select({
         memberId: memberTable.id,
@@ -163,6 +102,24 @@ async function hydrateGroupSummaries(
         and(
           inArray(invitationTable.organizationId, orgIds),
           eq(invitationTable.status, "approval_requested"),
+        ),
+      )
+      .orderBy(desc(invitationTable.createdAt)),
+    db
+      .select({
+        invitationId: invitationTable.id,
+        organizationId: invitationTable.organizationId,
+        email: invitationTable.email,
+        blockedAt: invitationTable.createdAt,
+        userId: userTable.id,
+        userName: userTable.name,
+      })
+      .from(invitationTable)
+      .leftJoin(userTable, eq(invitationTable.email, userTable.email))
+      .where(
+        and(
+          inArray(invitationTable.organizationId, orgIds),
+          eq(invitationTable.blocked, true),
         ),
       )
       .orderBy(desc(invitationTable.createdAt)),
@@ -208,6 +165,28 @@ async function hydrateGroupSummaries(
     requestsByOrg.set(row.organizationId, list);
   }
 
+  const blockedByOrg = new Map<string, BlockedGroupUser[]>();
+  const seenBlockedEmails = new Map<string, Set<string>>();
+  for (const row of blockedRows) {
+    const seen = seenBlockedEmails.get(row.organizationId) ?? new Set<string>();
+    const normalizedEmail = row.email.trim().toLowerCase();
+    if (seen.has(normalizedEmail)) {
+      continue;
+    }
+    seen.add(normalizedEmail);
+    seenBlockedEmails.set(row.organizationId, seen);
+
+    const list = blockedByOrg.get(row.organizationId) ?? [];
+    list.push({
+      invitationId: row.invitationId,
+      userId: row.userId ?? null,
+      name: row.userName ?? "",
+      email: row.email,
+      blockedAt: row.blockedAt.toISOString(),
+    });
+    blockedByOrg.set(row.organizationId, list);
+  }
+
   const summaries: GroupRegistrationSummary[] = [];
   for (const org of orgs) {
     const metadata = parseGroupRegistrationMetadata(org.metadata);
@@ -224,6 +203,7 @@ async function hydrateGroupSummaries(
       members: bucket.members,
       managers: bucket.managers,
       pendingRequests: requestsByOrg.get(org.id) ?? [],
+      blockedUsers: blockedByOrg.get(org.id) ?? [],
     });
   }
   return summaries;
@@ -320,7 +300,7 @@ export async function listAllGroupRegistrations(): Promise<
     })
     .from(organizationTable)
     .where(
-      sql`(${organizationTable.metadata}->>'type') = ${GROUP_REGISTRATION_METADATA_TYPE}`,
+      sql`(NULLIF(${organizationTable.metadata}::text, '')::jsonb->>'type') = ${GROUP_REGISTRATION_METADATA_TYPE}`,
     )
     .orderBy(desc(organizationTable.createdAt));
 
@@ -332,7 +312,7 @@ export async function listManagedGroupRegistrations(): Promise<
 > {
   const session = await getAuthorizedSession({ skipCache: true });
 
-  if (hasGlobalGroupManagePermission(session.session.role)) {
+  if (hasGlobalGroupPermission(session.session.role, "manage")) {
     const orgs = await db
       .select({
         id: organizationTable.id,
@@ -343,7 +323,7 @@ export async function listManagedGroupRegistrations(): Promise<
       })
       .from(organizationTable)
       .where(
-        sql`(${organizationTable.metadata}->>'type') = ${GROUP_REGISTRATION_METADATA_TYPE}`,
+        sql`(NULLIF(${organizationTable.metadata}::text, '')::jsonb->>'type') = ${GROUP_REGISTRATION_METADATA_TYPE}`,
       )
       .orderBy(desc(organizationTable.createdAt));
     return hydrateGroupSummaries(orgs);
@@ -377,7 +357,7 @@ export async function listManagedGroupRegistrations(): Promise<
     .where(
       and(
         inArray(organizationTable.id, managedOrgIds),
-        sql`(${organizationTable.metadata}->>'type') = ${GROUP_REGISTRATION_METADATA_TYPE}`,
+        sql`(NULLIF(${organizationTable.metadata}::text, '')::jsonb->>'type') = ${GROUP_REGISTRATION_METADATA_TYPE}`,
       ),
     )
     .orderBy(desc(organizationTable.createdAt));
@@ -457,8 +437,7 @@ export async function createGroupRegistration(
     );
   });
 
-  revalidatePath("/admin/group-registrations");
-  revalidatePath("/group-registrations");
+  revalidateGroupRegistrationPaths();
 
   return { success: true, data: { id: orgId, slug } };
 }
@@ -484,21 +463,6 @@ export async function updateGroupRegistration(
     };
   }
 
-  const existingOrg = await db.query.organization.findFirst({
-    where: { id: organizationId },
-    columns: { id: true, name: true, slug: true, metadata: true },
-  });
-  if (!existingOrg) {
-    return { success: false, error: "Group registration not found." };
-  }
-  const existingMeta = parseGroupRegistrationMetadata(existingOrg.metadata);
-  if (!existingMeta) {
-    return {
-      success: false,
-      error: "Target organization is not a group registration.",
-    };
-  }
-
   const {
     name,
     registrationType,
@@ -509,21 +473,6 @@ export async function updateGroupRegistration(
     headCount,
     requireApproval,
   } = parsed.data;
-
-  if (registrationType !== existingMeta.registrationType) {
-    const orgMembers = await db
-      .select({ role: memberTable.role })
-      .from(memberTable)
-      .where(eq(memberTable.organizationId, organizationId));
-    const hasStudentMembers = orgMembers.some((m) => !isOrgManagerRole(m.role));
-    if (hasStudentMembers) {
-      return {
-        success: false,
-        error:
-          "Cannot change registration type while student members belong to this group.",
-      };
-    }
-  }
 
   const cleanedPrefilled =
     registrationType === "participating" && prefilledQuestions
@@ -552,11 +501,41 @@ export async function updateGroupRegistration(
 
   const validatedMeta = groupRegistrationMetadataSchema.parse(nextMetadata);
 
-  const propagatedCount = await db.transaction(async (tx) => {
+  const txResult = await db.transaction(async (tx) => {
+    await acquireGroupAndUserLocks(tx, { organizationIds: [organizationId] });
+
+    const existingOrg = await tx.query.organization.findFirst({
+      where: { id: organizationId },
+      columns: { id: true, name: true, slug: true, metadata: true },
+    });
+    if (!existingOrg) {
+      return { ok: false as const, error: "Group registration not found." };
+    }
+    const existingMeta = parseGroupRegistrationMetadata(existingOrg.metadata);
+    if (!existingMeta) {
+      return {
+        ok: false as const,
+        error: "Target organization is not a group registration.",
+      };
+    }
+
+    if (
+      registrationType !== existingMeta.registrationType &&
+      (await hasGroupStudentMembers(organizationId, tx))
+    ) {
+      return {
+        ok: false as const,
+        error:
+          "Cannot change registration type while student members belong to this group.",
+      };
+    }
+
+    const nextName = name ?? existingOrg.name;
+
     await tx
       .update(organizationTable)
       .set({
-        name: name ?? existingOrg.name,
+        name: nextName,
         metadata: validatedMeta,
       })
       .where(eq(organizationTable.id, organizationId));
@@ -571,6 +550,7 @@ export async function updateGroupRegistration(
         tx,
         organizationId,
         validatedMeta.prefilledQuestions,
+        nextName,
       );
     }
 
@@ -581,7 +561,7 @@ export async function updateGroupRegistration(
         actorId: session.session.userId,
         targetType: "organization",
         targetId: organizationId,
-        summary: `Updated group registration "${name ?? existingOrg.name}"`,
+        summary: `Updated group registration "${nextName}"`,
         metadata: {
           propagatedCount: updatedMembers,
           headCount: validatedMeta.headCount ?? null,
@@ -590,15 +570,23 @@ export async function updateGroupRegistration(
       tx,
     );
 
-    return updatedMembers;
+    return {
+      ok: true as const,
+      slug: existingOrg.slug,
+      propagatedCount: updatedMembers,
+    };
   });
 
-  revalidatePath("/admin/group-registrations");
-  revalidatePath("/group-registrations");
-  revalidatePath(`/register/group/${existingOrg.slug}`);
-  revalidatePath("/register");
+  if (!txResult.ok) {
+    return { success: false, error: txResult.error };
+  }
 
-  return { success: true, data: { propagatedCount } };
+  revalidateGroupRegistrationPaths({
+    slug: txResult.slug,
+    includeRegister: true,
+  });
+
+  return { success: true, data: { propagatedCount: txResult.propagatedCount } };
 }
 
 export async function regenerateGroupJoinCode(
@@ -622,6 +610,8 @@ export async function regenerateGroupJoinCode(
   const newSlug = await generateUniqueGroupSlug(existingOrg.name);
 
   await db.transaction(async (tx) => {
+    await acquireGroupAndUserLocks(tx, { organizationIds: [organizationId] });
+
     await tx
       .update(organizationTable)
       .set({ slug: newSlug })
@@ -641,9 +631,7 @@ export async function regenerateGroupJoinCode(
     );
   });
 
-  revalidatePath("/admin/group-registrations");
-  revalidatePath("/group-registrations");
-  revalidatePath(`/register/group/${existingOrg.slug}`);
+  revalidateGroupRegistrationPaths({ slug: existingOrg.slug });
 
   return { success: true, data: { slug: newSlug } };
 }
@@ -666,6 +654,8 @@ export async function deleteGroupRegistration(
   }
 
   await db.transaction(async (tx) => {
+    await acquireGroupAndUserLocks(tx, { organizationIds: [organizationId] });
+
     if (metadata.registrationType === "visiting") {
       const orgMembers = await tx
         .select({ userId: memberTable.userId, role: memberTable.role })
@@ -677,23 +667,8 @@ export async function deleteGroupRegistration(
         .map((m) => m.userId);
 
       if (studentUserIds.length > 0) {
-        await tx
-          .delete(registrationInfoTable)
-          .where(
-            and(
-              inArray(registrationInfoTable.userId, studentUserIds),
-              eq(registrationInfoTable.role, "visitor"),
-            ),
-          );
-        await tx
-          .update(userTable)
-          .set({ isRegistered: false, role: "hacker" })
-          .where(
-            and(
-              inArray(userTable.id, studentUserIds),
-              eq(userTable.role, "visitor"),
-            ),
-          );
+        await acquireGroupAndUserLocks(tx, { userIds: studentUserIds });
+        await resetVisitorRegistrationForUsers(tx, studentUserIds);
       }
     }
 
@@ -718,10 +693,10 @@ export async function deleteGroupRegistration(
     );
   });
 
-  revalidatePath("/admin/group-registrations");
-  revalidatePath("/group-registrations");
-  revalidatePath(`/register/group/${existingOrg.slug}`);
-  revalidatePath("/register");
+  revalidateGroupRegistrationPaths({
+    slug: existingOrg.slug,
+    includeRegister: true,
+  });
 
   return { success: true };
 }

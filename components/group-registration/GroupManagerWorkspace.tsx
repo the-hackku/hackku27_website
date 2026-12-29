@@ -257,6 +257,7 @@ export function GroupManagerWorkspace({
             headCount={activeGroup.metadata.headCount}
             members={activeGroup.members}
             pendingRequests={activeGroup.pendingRequests}
+            blockedUsers={activeGroup.blockedUsers}
             onMemberRemoved={handleRefresh}
             onRequestsChanged={handleRefresh}
           />

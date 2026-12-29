@@ -58,7 +58,7 @@ mock.module("next/cache", () => ({
 
 const { auth } = await import("@/lib/auth/auth");
 const turnstile = await import("@/lib/turnstile");
-const { registerUser, updateRegistration } = await import(
+const { deleteRegistration, registerUser, updateRegistration } = await import(
   "@/app/actions/register"
 );
 
@@ -103,7 +103,8 @@ function makeValidBaseData(
   return {
     firstName: "Ada",
     lastName: "Lovelace",
-    resumeUrl: "https://blob.example.com/ada-resume.pdf",
+    resumeUrl:
+      "https://store123.public.blob.vercel-storage.com/resumes/ada-resume.pdf",
     tShirtSize: "M",
     dietaryRestrictions: "Vegetarian",
     specialAccommodations: "None",
@@ -138,24 +139,41 @@ function makeValidHackerData(
 }
 
 interface MockTxSpies {
+  executeCalls: number;
   insertedTables: unknown[];
   insertedValues: Record<string, unknown>[];
   updatedTables: unknown[];
   updatedValues: Record<string, unknown>[];
+  deletedTables: unknown[];
   whereCalls: unknown[];
 }
 
 function setupTransactionMock(): MockTxSpies {
   const spies: MockTxSpies = {
+    executeCalls: 0,
     insertedTables: [],
     insertedValues: [],
     updatedTables: [],
     updatedValues: [],
+    deletedTables: [],
     whereCalls: [],
   };
 
   spyOn(db, "transaction").mockImplementation(async (callback) => {
     const fakeTx = {
+      execute: async () => {
+        spies.executeCalls++;
+      },
+      query: {
+        registrationInfo: {
+          findFirst: (...args: unknown[]) =>
+            (db.query.registrationInfo.findFirst as (...a: unknown[]) => unknown)(
+              ...args,
+            ),
+        },
+      },
+      select: (...args: unknown[]) =>
+        (db.select as (...a: unknown[]) => unknown)(...args),
       insert: (table: unknown) => {
         spies.insertedTables.push(table);
         return {
@@ -174,6 +192,14 @@ function setupTransactionMock(): MockTxSpies {
                 spies.whereCalls.push(cond);
               },
             };
+          },
+        };
+      },
+      delete: (table: unknown) => {
+        spies.deletedTables.push(table);
+        return {
+          where: async (cond: unknown) => {
+            spies.whereCalls.push(cond);
           },
         };
       },
@@ -293,7 +319,7 @@ describe("app/actions/register > registerUser", () => {
       spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue({
         id: "existing-reg-1",
       } as never);
-      const txSpy = spyOn(db, "transaction");
+      const txSpies = setupTransactionMock();
 
       const result = await registerUser(makeValidHackerData());
 
@@ -301,7 +327,55 @@ describe("app/actions/register > registerUser", () => {
         success: false,
         error: "User is already registered.",
       });
+      expect(txSpies.executeCalls).toBe(1);
+      expect(txSpies.insertedTables).toHaveLength(0);
+    });
+
+    it("rejects non-hacker/non-visitor staff roles attempting visitor registration", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({
+          role: "admin",
+          twoFactorEnabled: true,
+          isRegistered: false,
+        }),
+      );
+      const txSpy = spyOn(db, "transaction");
+
+      const result = await registerUser(
+        {
+          firstName: "Grace",
+          lastName: "Hopper",
+          agreeHackKUCode: true,
+          agreeMLHCode: true,
+          photoWaiver: true,
+        },
+        undefined,
+        "visitor",
+      );
+
+      expect(result).toEqual({
+        success: false,
+        error:
+          'Accounts with role "admin" are not eligible for visitor registration.',
+      });
       expect(txSpy).not.toHaveBeenCalled();
+    });
+
+    it("handles Postgres 23505 unique constraint errors cleanly as already registered", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({ role: "hacker", isRegistered: false }),
+      );
+      const pgUniqueError = Object.assign(new Error("duplicate key"), {
+        code: "23505",
+      });
+      spyOn(db, "transaction").mockRejectedValue(pgUniqueError);
+
+      const result = await registerUser(makeValidHackerData());
+      expect(result).toEqual({
+        success: false,
+        error: "User is already registered.",
+      });
+      expect(mockRevalidatePath).not.toHaveBeenCalled();
     });
   });
 
@@ -313,12 +387,14 @@ describe("app/actions/register > registerUser", () => {
       spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue(
         undefined,
       );
-      const txSpy = spyOn(db, "transaction");
+      const txSpies = setupTransactionMock();
 
       const result = await registerUser(
         makeValidHackerData({
           firstName: "A",
           phoneNumber: "not-a-phone",
+          currentSchool: "KU",
+          previousHackathons: -1,
           agreeHackKUCode: false,
         }),
       );
@@ -328,9 +404,11 @@ describe("app/actions/register > registerUser", () => {
         expect(result.error).toBe("First name must be at least 2 characters.");
         expect(result.fieldErrors?.firstName).toBeDefined();
         expect(result.fieldErrors?.phoneNumber).toBeDefined();
+        expect(result.fieldErrors?.currentSchool).toBeDefined();
+        expect(result.fieldErrors?.previousHackathons).toBeDefined();
         expect(result.fieldErrors?.agreeHackKUCode).toBeDefined();
       }
-      expect(txSpy).not.toHaveBeenCalled();
+      expect(txSpies.insertedTables).toHaveLength(0);
     });
 
     it("enforces high school chaperone superRefine validation", async () => {
@@ -340,6 +418,7 @@ describe("app/actions/register > registerUser", () => {
       spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue(
         undefined,
       );
+      setupTransactionMock();
 
       const result = await registerUser(
         makeValidHackerData({ levelOfStudy: "High School" }),
@@ -361,6 +440,7 @@ describe("app/actions/register > registerUser", () => {
       spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue(
         undefined,
       );
+      setupTransactionMock();
 
       const result = await registerUser(
         makeValidHackerData({ currentSchool: "Other", otherSchool: "   " }),
@@ -374,22 +454,31 @@ describe("app/actions/register > registerUser", () => {
       }
     });
 
-    it("rejects an invalid resumeUrl passed via parameter", async () => {
+    it("rejects an invalid or untrusted resumeUrl passed via parameter", async () => {
       spyOn(auth.api, "getSession").mockResolvedValue(
         makeFakeSession({ role: "hacker", isRegistered: false }),
       );
       spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue(
         undefined,
       );
+      setupTransactionMock();
 
-      const result = await registerUser(
+      const invalidResult = await registerUser(
         makeValidHackerData({ resumeUrl: undefined }),
         "not-a-valid-url",
       );
+      expect(invalidResult.success).toBe(false);
+      if (!invalidResult.success) {
+        expect(invalidResult.fieldErrors?.resumeUrl).toBeDefined();
+      }
 
-      expect(result.success).toBe(false);
-      if (!result.success) {
-        expect(result.fieldErrors?.resumeUrl).toBeDefined();
+      const untrustedHostResult = await registerUser(
+        makeValidHackerData({ resumeUrl: undefined }),
+        "https://evil.example.com/resume.pdf",
+      );
+      expect(untrustedHostResult.success).toBe(false);
+      if (!untrustedHostResult.success) {
+        expect(untrustedHostResult.fieldErrors?.resumeUrl).toBeDefined();
       }
     });
 
@@ -400,6 +489,7 @@ describe("app/actions/register > registerUser", () => {
       spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue(
         undefined,
       );
+      setupTransactionMock();
 
       const result = await registerUser(
         makeValidBaseData({ photoWaiver: false }),
@@ -442,7 +532,8 @@ describe("app/actions/register > registerUser", () => {
         role: "hacker",
         firstName: "Ada",
         lastName: "Lovelace",
-        resumeUrl: "https://blob.example.com/ada-resume.pdf",
+        resumeUrl:
+          "https://store123.public.blob.vercel-storage.com/resumes/ada-resume.pdf",
         tShirtSize: "M",
         dietaryRestrictions: "Vegetarian",
         specialAccommodations: "None",
@@ -518,16 +609,18 @@ describe("app/actions/register > registerUser", () => {
 
       const result = await registerUser(
         makeValidHackerData({
-          resumeUrl: "https://old.example.com/resume.pdf",
+          resumeUrl:
+            "https://store123.public.blob.vercel-storage.com/resumes/old.pdf",
           dietaryRestrictions: undefined,
           specialAccommodations: undefined,
         }),
-        "https://new.example.com/resume.pdf",
+        "https://store123.public.blob.vercel-storage.com/resumes/new.pdf",
       );
 
       expect(result).toEqual({ success: true });
       expect(txSpies.insertedValues[0]).toMatchObject({
-        resumeUrl: "https://new.example.com/resume.pdf",
+        resumeUrl:
+          "https://store123.public.blob.vercel-storage.com/resumes/new.pdf",
         dietaryRestrictions: null,
         specialAccommodations: null,
       });
@@ -699,6 +792,7 @@ describe("app/actions/register > registerUser", () => {
       spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue(
         undefined,
       );
+      setupTransactionMock();
 
       const result = await registerUser(
         {
@@ -716,6 +810,59 @@ describe("app/actions/register > registerUser", () => {
       if (!result.success) {
         expect(result.error).toContain("visiting group");
       }
+    });
+
+    it("resolves locked currentSchool='Other' with otherSchool and applies High School chaperone defaults", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({ userId: "group-hs-1", role: "hacker" }),
+      );
+      spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue(
+        undefined,
+      );
+      spyOn(db, "select").mockReturnValue({
+        from: () => ({
+          innerJoin: () => ({
+            where: async () => [
+              {
+                memberId: "mem-hs",
+                memberRole: "org_member",
+                organizationId: "org-hs",
+                name: "Lawrence High School",
+                slug: "lhs-abc123",
+                metadata: {
+                  type: "group_registration",
+                  registrationType: "participating",
+                  prefilledQuestions: {
+                    currentSchool: "Other",
+                    otherSchool: "Lawrence Free State High School",
+                    levelOfStudy: "High School",
+                  },
+                },
+              },
+            ],
+          }),
+        }),
+      } as never);
+      const txSpies = setupTransactionMock();
+
+      const result = await registerUser(
+        makeValidHackerData({
+          currentSchool: "Tampered",
+          levelOfStudy: "Undergraduate",
+        }),
+      );
+
+      expect(result).toEqual({ success: true });
+      expect(txSpies.insertedValues[0]).toMatchObject({
+        roleInfo: expect.objectContaining({
+          currentSchool: "Lawrence Free State High School",
+          levelOfStudy: "High School",
+          chaperoneFirstName: "Lawrence High School",
+          chaperoneLastName: "Group Chaperone",
+          chaperonePhoneNumber: "+10000000000",
+          chaperoneEmail: "chaperone@group.hackku.org",
+        }),
+      });
     });
 
     it("enforces locked prefilledQuestions server-side for participating group members", async () => {
@@ -781,6 +928,7 @@ describe("app/actions/register > registerUser", () => {
       spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue(
         undefined,
       );
+      setupTransactionMock();
 
       const result = await updateRegistration(makeValidHackerData());
       expect(result).toEqual({
@@ -789,7 +937,26 @@ describe("app/actions/register > registerUser", () => {
       });
     });
 
-    it("updates unlocked fields while enforcing locked prefilledQuestions server-side", async () => {
+    it("rejects when session role does not match existing registration role", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({ userId: "user-1", role: "judge", isRegistered: true }),
+      );
+      spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue({
+        id: "reg-1",
+        role: "hacker",
+        resumeUrl: null,
+      } as never);
+      setupTransactionMock();
+
+      const result = await updateRegistration(makeValidHackerData());
+      expect(result).toEqual({
+        success: false,
+        error:
+          "Your account role does not match your existing registration role.",
+      });
+    });
+
+    it("updates unlocked fields while enforcing locked prefilledQuestions and allows clearing resumeUrl", async () => {
       spyOn(auth.api, "getSession").mockResolvedValue(
         makeFakeSession({
           userId: "group-hacker-1",
@@ -800,7 +967,8 @@ describe("app/actions/register > registerUser", () => {
       spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue({
         id: "reg-1",
         role: "hacker",
-        resumeUrl: "https://blob.example.com/old.pdf",
+        resumeUrl:
+          "https://store123.public.blob.vercel-storage.com/resumes/old.pdf",
       } as never);
       spyOn(db, "select").mockReturnValue({
         from: () => ({
@@ -825,28 +993,22 @@ describe("app/actions/register > registerUser", () => {
           }),
         }),
       } as never);
-
-      let updatedPayload: Record<string, unknown> | undefined;
-      spyOn(db, "update").mockReturnValue({
-        set: (vals: Record<string, unknown>) => {
-          updatedPayload = vals;
-          return {
-            where: async () => {},
-          };
-        },
-      } as never);
+      const txSpies = setupTransactionMock();
 
       const result = await updateRegistration(
         makeValidHackerData({
           dietaryRestrictions: "Gluten-free",
           currentSchool: "Tampered School",
           levelOfStudy: "Graduate",
+          resumeUrl: undefined,
         }),
+        null,
       );
 
       expect(result).toEqual({ success: true });
-      expect(updatedPayload).toMatchObject({
+      expect(txSpies.updatedValues[0]).toMatchObject({
         dietaryRestrictions: "Gluten-free",
+        resumeUrl: null,
         roleInfo: expect.objectContaining({
           currentSchool: "University of Kansas",
           levelOfStudy: "Undergraduate",
@@ -854,6 +1016,96 @@ describe("app/actions/register > registerUser", () => {
       });
       expect(mockRevalidatePath).toHaveBeenCalledWith("/register");
       expect(mockRevalidatePath).toHaveBeenCalledWith("/profile");
+    });
+  });
+
+  describe("deleteRegistration", () => {
+    it("deletes hacker registration and resets isRegistered to false", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({
+          userId: "hacker-1",
+          role: "hacker",
+          isRegistered: true,
+        }),
+      );
+      spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue({
+        id: "reg-1",
+        role: "hacker",
+      } as never);
+      const txSpies = setupTransactionMock();
+
+      const result = await deleteRegistration();
+      expect(result).toEqual({ success: true });
+      expect(txSpies.executeCalls).toBe(1);
+      expect(txSpies.deletedTables).toEqual([registrationInfoTable]);
+      expect(txSpies.updatedTables).toEqual([userTable]);
+      expect(txSpies.updatedValues).toEqual([{ isRegistered: false }]);
+      expect(mockRevalidatePath).toHaveBeenCalledWith("/register");
+      expect(mockRevalidatePath).toHaveBeenCalledWith("/profile");
+    });
+
+    it("deletes visitor registration, resets role to hacker, and removes visiting group membership", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({
+          userId: "visitor-1",
+          role: "visitor",
+          isRegistered: true,
+        }),
+      );
+      spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue({
+        id: "reg-v1",
+        role: "visitor",
+      } as never);
+      spyOn(db, "select").mockReturnValue({
+        from: () => ({
+          innerJoin: () => ({
+            where: async () => [
+              {
+                memberId: "mem-v1",
+                memberRole: "org_member",
+                organizationId: "org-visit",
+                name: "KU Visiting",
+                slug: "ku-visit-123456",
+                metadata: {
+                  type: "group_registration",
+                  registrationType: "visiting",
+                },
+              },
+            ],
+          }),
+        }),
+      } as never);
+      const txSpies = setupTransactionMock();
+
+      const result = await deleteRegistration();
+      expect(result).toEqual({ success: true });
+      expect(txSpies.deletedTables).toHaveLength(2);
+      expect(txSpies.updatedValues).toEqual([
+        { isRegistered: false, role: "hacker" },
+      ]);
+    });
+
+    it("rejects deleteRegistration when session role mismatches registration role", async () => {
+      spyOn(auth.api, "getSession").mockResolvedValue(
+        makeFakeSession({
+          userId: "user-1",
+          role: "mentor",
+          isRegistered: true,
+        }),
+      );
+      spyOn(db.query.registrationInfo, "findFirst").mockResolvedValue({
+        id: "reg-1",
+        role: "hacker",
+      } as never);
+      const txSpies = setupTransactionMock();
+
+      const result = await deleteRegistration();
+      expect(result).toEqual({
+        success: false,
+        error:
+          "Your account role does not match your existing registration role.",
+      });
+      expect(txSpies.deletedTables).toHaveLength(0);
     });
   });
 

@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { authClient, useSession } from "@/lib/auth/auth-client";
 import { isSeedEmail } from "@/lib/auth/dev-seed-login-client";
+import { writeClientCookie } from "@/lib/clientCookies";
 import {
   GROUP_COOKIE_MAX_AGE_SECONDS,
   GROUP_JOIN_CODE_COOKIE,
@@ -99,11 +100,14 @@ function getPostSignInPath(
 }
 
 function setGroupJoinCodeCookie(joinCode: string | null) {
-  if (!joinCode || typeof document === "undefined") {
+  if (!joinCode) {
     return;
   }
-  // biome-ignore lint/suspicious/noDocumentCookie: Custom short-lived cookie for Email OTP / OAuth new-account detection during group sign-in
-  document.cookie = `${GROUP_JOIN_CODE_COOKIE}=${encodeURIComponent(joinCode)}; path=/; max-age=${GROUP_COOKIE_MAX_AGE_SECONDS}; samesite=lax`;
+  writeClientCookie(
+    GROUP_JOIN_CODE_COOKIE,
+    joinCode,
+    GROUP_COOKIE_MAX_AGE_SECONDS,
+  );
 }
 
 function SignInContent() {

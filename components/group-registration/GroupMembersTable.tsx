@@ -1,6 +1,14 @@
 "use client";
 
-import { Check, Download, Trash2, Users, X } from "lucide-react";
+import {
+  Ban,
+  Check,
+  Download,
+  RotateCcw,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
 import { useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import {
@@ -10,6 +18,7 @@ import {
   bulkRemoveGroupMembers,
   rejectGroupJoinRequest,
   removeGroupMember,
+  unblockGroupUser,
 } from "@/app/actions/groupRegistration/members";
 import { GroupProgressTracker } from "@/components/group-registration/GroupProgressTracker";
 import {
@@ -50,6 +59,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  type BlockedGroupUser,
   GROUP_PROGRESS_STAGE_LABELS,
   type GroupMemberSummary,
   type GroupProgressStage,
@@ -112,6 +122,7 @@ interface GroupMembersTableProps {
   headCount?: number;
   members: GroupMemberSummary[];
   pendingRequests?: PendingApprovalRequest[];
+  blockedUsers?: BlockedGroupUser[];
   onMemberRemoved?(memberId?: string): void;
   onRequestsChanged?(): void;
 }
@@ -124,6 +135,7 @@ export function GroupMembersTable({
   headCount,
   members,
   pendingRequests = [],
+  blockedUsers = [],
   onMemberRemoved,
   onRequestsChanged,
 }: GroupMembersTableProps) {
@@ -247,24 +259,54 @@ export function GroupMembersTable({
     });
   };
 
-  const runReject = (invitationIds: string[], actionKey: string) => {
+  const runReject = (
+    invitationIds: string[],
+    actionKey: string,
+    block = false,
+  ) => {
     setActiveActionKey(actionKey);
     startTransition(async () => {
       const result =
         invitationIds.length === 1
-          ? await rejectGroupJoinRequest(organizationId, invitationIds[0])
-          : await bulkRejectGroupJoinRequests(organizationId, invitationIds);
+          ? await rejectGroupJoinRequest(organizationId, invitationIds[0], {
+              block,
+            })
+          : await bulkRejectGroupJoinRequests(organizationId, invitationIds, {
+              block,
+            });
       setActiveActionKey(null);
       if (!result.success) {
         toast.error(result.error);
         return;
       }
-      toast.success(
-        invitationIds.length === 1
-          ? "Join request declined."
-          : `Declined ${invitationIds.length} join requests.`,
-      );
+      if (block) {
+        toast.success(
+          invitationIds.length === 1
+            ? "Join request declined and user blocked."
+            : `Declined and blocked ${invitationIds.length} users.`,
+        );
+      } else {
+        toast.success(
+          invitationIds.length === 1
+            ? "Join request declined."
+            : `Declined ${invitationIds.length} join requests.`,
+        );
+      }
       clearSelection();
+      onRequestsChanged?.();
+    });
+  };
+
+  const runUnblock = (invitationId: string, email: string) => {
+    setActiveActionKey(`unblock:${invitationId}`);
+    startTransition(async () => {
+      const result = await unblockGroupUser(organizationId, invitationId);
+      setActiveActionKey(null);
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(`Unblocked ${email}.`);
       onRequestsChanged?.();
     });
   };
@@ -393,7 +435,7 @@ export function GroupMembersTable({
                     size="sm"
                     disabled={isPending}
                     onClick={() =>
-                      runReject(selectedInvitationIds, "bulk-reject")
+                      runReject(selectedInvitationIds, "bulk-reject", false)
                     }>
                     {isPending && activeActionKey === "bulk-reject" ? (
                       <Spinner data-icon="inline-start" />
@@ -401,6 +443,21 @@ export function GroupMembersTable({
                       <X data-icon="inline-start" />
                     )}
                     Decline ({selectedInvitationIds.length})
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    disabled={isPending}
+                    onClick={() =>
+                      runReject(selectedInvitationIds, "bulk-block", true)
+                    }>
+                    {isPending && activeActionKey === "bulk-block" ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : (
+                      <Ban data-icon="inline-start" />
+                    )}
+                    Reject & Block ({selectedInvitationIds.length})
                   </Button>
                 </>
               ) : null}
@@ -557,12 +614,28 @@ export function GroupMembersTable({
                               size="sm"
                               disabled={isPending}
                               onClick={() =>
-                                runReject(targetInvitationIds, row.rowId)
+                                runReject(targetInvitationIds, row.rowId, false)
                               }>
                               <X data-icon="inline-start" />
                               {isMultiTarget
                                 ? `Decline (${targetInvitationIds.length})`
                                 : "Decline"}
+                            </Button>
+                            <Button
+                              variant="destructive"
+                              size="sm"
+                              disabled={isPending}
+                              onClick={() =>
+                                runReject(
+                                  targetInvitationIds,
+                                  `block:${row.rowId}`,
+                                  true,
+                                )
+                              }>
+                              <Ban data-icon="inline-start" />
+                              {isMultiTarget
+                                ? `Block (${targetInvitationIds.length})`
+                                : "Reject & Block"}
                             </Button>
                           </div>
                         </TableCell>
@@ -668,6 +741,63 @@ export function GroupMembersTable({
             </Table>
           </div>
         )}
+        {blockedUsers.length > 0 ? (
+          <div className="mt-4 flex flex-col gap-2">
+            <div className="flex items-center gap-2">
+              <h4 className="text-sm font-semibold">Blocked Users</h4>
+              <Badge variant="destructive">{blockedUsers.length}</Badge>
+            </div>
+            <div className="overflow-x-auto rounded-md border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>User</TableHead>
+                    <TableHead>Blocked On</TableHead>
+                    <TableHead className="text-right">Action</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {blockedUsers.map((blocked) => (
+                    <TableRow key={blocked.invitationId}>
+                      <TableCell>
+                        <div className="flex flex-col">
+                          <span className="font-medium">
+                            {blocked.name || "—"}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {blocked.email}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {new Date(blocked.blockedAt).toLocaleDateString()}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={isPending}
+                          onClick={() =>
+                            runUnblock(blocked.invitationId, blocked.email)
+                          }>
+                          {isPending &&
+                          activeActionKey ===
+                            `unblock:${blocked.invitationId}` ? (
+                            <Spinner data-icon="inline-start" />
+                          ) : (
+                            <RotateCcw data-icon="inline-start" />
+                          )}
+                          Unblock
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </div>
+        ) : null}
       </CardContent>
     </Card>
   );
