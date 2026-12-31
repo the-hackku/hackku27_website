@@ -1,6 +1,21 @@
 "use client";
 import * as React from "react";
 import type { ScheduleDay, ScheduleEvent } from "@/components/schedule/types";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 type ScheduleViewProps = {
@@ -27,6 +42,15 @@ function formatDayTab(input: string | Date): string {
     weekday: "short",
     month: "short",
     day: "numeric",
+    timeZone: "America/Chicago",
+  }).format(date);
+}
+
+function formatTime(input: string | Date): string {
+  const date = input instanceof Date ? input : new Date(input);
+  return new Intl.DateTimeFormat("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
     timeZone: "America/Chicago",
   }).format(date);
 }
@@ -85,25 +109,22 @@ export function ScheduleView({ days, events }: ScheduleViewProps) {
       <Tabs
         value={selectedDayId}
         onValueChange={setSelectedDayId}
-        className="flex flex-col gap-4">
-        <TabsList className="flex w-full flex-wrap justify-start overflow-visible group-data-horizontal/tabs:h-auto">
+        className="flex flex-col gap-4 group-data-horizontal/tabs:h-auto w-column">
+        <TabsList
+          variant="line"
+          className="flex w-full flex-wrap justify-start overflow-visible group-data-horizontal/tabs:h-auto">
           {days.map((day) => {
-            const isToday = toDayKey(day.date) === todayKey;
-
             return (
-              <TabsTrigger
-                key={day.id}
-                value={day.id}
-                className={
-                  isToday
-                    ? "font-semibold ring-3 ring-primary/40 box-shadow-2xl/50"
-                    : undefined
-                }>
+              <TabsTrigger key={day.id} value={day.id}>
                 {formatDayTab(day.date)}
               </TabsTrigger>
             );
           })}
         </TabsList>
+
+        {/* the padding at the top that shows the top border of the table thing 
+        IGNORE FOR NOW*/}
+        <div className="padding-top-10 padding-bottom-0 background-color-red height-10px" />
 
         {days.map((day) => {
           const dayKey = toDayKey(day.date);
@@ -127,18 +148,48 @@ export function ScheduleView({ days, events }: ScheduleViewProps) {
               ) : (
                 <ul className="space-y-2">
                   {dayEvents.map((event) => (
-                    <li
-                      key={event.id}
-                      className="rounded-lg border p-3 transition hover:bg-accent/50">
-                      <div className="font-medium">{event.name}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {new Date(event.startDate).toLocaleTimeString([], {
-                          hour: "numeric",
-                          minute: "2-digit",
-                          timeZone: "America/Chicago",
-                        })}
-                      </div>
-                    </li>
+                    //Events on each day
+                    <Card size="sm" key={event.id}>
+                      <Dialog>
+                        <DialogTrigger
+                          render={
+                            <Button>
+                              <CardHeader>
+                                {/*Event Title*/}
+                                <CardTitle>{event.name}</CardTitle>
+                                {/*Date*/}
+                                <CardDescription>
+                                  {formatTime(event.startDate)} -{" "}
+                                  {formatTime(event.endDate)}
+                                </CardDescription>
+                                {/*Location*/}
+                                <CardDescription>
+                                  {event.location}
+                                </CardDescription>
+                              </CardHeader>
+                            </Button>
+                          }
+                        />
+
+                        {/*What appears when an event is clicked on*/}
+                        <DialogContent>
+                          <DialogTitle>{event.name}</DialogTitle>
+                          <DialogHeader>
+                            Time: {formatTime(event.startDate)} -{" "}
+                            {formatTime(event.startDate)}
+                          </DialogHeader>
+                          <DialogDescription>
+                            Location: {event.location}
+                          </DialogDescription>
+                          <DialogDescription>
+                            Type: {event.type}
+                          </DialogDescription>
+                          <DialogDescription>
+                            Description: {event.description}
+                          </DialogDescription>
+                        </DialogContent>
+                      </Dialog>
+                    </Card>
                   ))}
                 </ul>
               )}
