@@ -9,6 +9,8 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@custom-variant dark (&:is(.dark *));
+
 body {
   background-color: hsl(var(--background));
   background-image: radial-gradient(circle, #c8c8c8 1.5px, transparent 1.5px);

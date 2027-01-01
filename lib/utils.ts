@@ -1,6 +1,6 @@
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
-import constants from "@/constants";
+import { event } from "@/constants";
 
 const NON_ALPHANUMERIC_REGEX = /[^a-z0-9]+/g;
 const LEADING_TRAILING_UNDERSCORE_REGEX = /^_+|_+$/g;
@@ -113,7 +113,7 @@ export function buildSiteJsonLd(): JsonLdDocument {
       {
         "@type": "WebSite",
         "@id": websiteId,
-        name: constants.hackathonName,
+        name: event.hackathonName,
         url: baseUrl,
         publisher: {
           "@id": orgId,
