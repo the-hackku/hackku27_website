@@ -1,30 +1,38 @@
-import { headers } from "next/headers";
-import { forbidden, unauthorized } from "next/navigation";
+import { forbidden } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { BlogListTable } from "@/components/admin/blog/BlogListTable";
 import { Skeleton } from "@/components/ui/skeleton";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import {
+  getAuthorizedAdminSessionNoThrow,
+  getAuthorizedSession,
+} from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import type { AdminBlogRow } from "@/types/schemas/blog";
 
 async function AdminBlogContent() {
   await connection();
 
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
+  await getAuthorizedSession({ skipCache: true });
 
-  if (!session) {
-    unauthorized();
-  }
-
-  const [canCreate, canManage, canDelete] = await Promise.all([
-    hasPermissions(session, { blog_posts: ["create"] }, false),
-    hasPermissions(session, { blog_posts: ["manage"] }, false),
-    hasPermissions(session, { blog_posts: ["delete"] }, false),
+  const [createSession, manageSession, deleteSession] = await Promise.all([
+    getAuthorizedAdminSessionNoThrow(
+      { skipCache: true },
+      { blog_posts: ["create"] },
+    ),
+    getAuthorizedAdminSessionNoThrow(
+      { skipCache: true },
+      { blog_posts: ["manage"] },
+    ),
+    getAuthorizedAdminSessionNoThrow(
+      { skipCache: true },
+      { blog_posts: ["delete"] },
+    ),
   ]);
+
+  const canCreate = Boolean(createSession);
+  const canManage = Boolean(manageSession);
+  const canDelete = Boolean(deleteSession);
 
   if (!(canCreate || canManage || canDelete)) {
     forbidden();

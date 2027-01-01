@@ -1,12 +1,11 @@
-'use client';
+"use client";
 
-import { DndProvider } from 'react-dnd';
-import { HTML5Backend } from 'react-dnd-html5-backend';
+import { DndPlugin } from "@platejs/dnd";
+import { PlaceholderPlugin } from "@platejs/media/react";
+import { DndProvider } from "react-dnd";
+import { HTML5Backend } from "react-dnd-html5-backend";
 
-import { DndPlugin } from '@platejs/dnd';
-import { PlaceholderPlugin } from '@platejs/media/react';
-
-import { BlockDraggable } from '@/components/ui/block-draggable';
+import { BlockDraggable } from "@/components/ui/block-draggable";
 
 export const DndKit = [
   DndPlugin.configure({
@@ -15,7 +14,7 @@ export const DndKit = [
       onDropFiles: ({ dragItem, editor, target }) => {
         const allowedFiles = Array.from(dragItem.files).filter(
           (file) =>
-            file.type.startsWith('image/') || file.type.startsWith('audio/')
+            file.type.startsWith("image/") || file.type.startsWith("audio/"),
         );
         if (allowedFiles.length === 0) return;
 

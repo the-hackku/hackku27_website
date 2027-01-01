@@ -79,7 +79,7 @@ describe("lib/utils", () => {
 
     afterEach(() => {
       if (originalAuthUrl === undefined) {
-        delete process.env.BETTER_AUTH_URL;
+        Reflect.deleteProperty(process.env, "BETTER_AUTH_URL");
       } else {
         process.env.BETTER_AUTH_URL = originalAuthUrl;
       }
@@ -89,7 +89,7 @@ describe("lib/utils", () => {
       process.env.BETTER_AUTH_URL = "https://hackku.org///";
       expect(getSiteBaseUrl()).toBe("https://hackku.org");
 
-      delete process.env.BETTER_AUTH_URL;
+      Reflect.deleteProperty(process.env, "BETTER_AUTH_URL");
       expect(getSiteBaseUrl()).toBe("http://localhost:3000");
     });
 
@@ -202,7 +202,12 @@ describe("lib/utils", () => {
         { name: "  My Post  ", path: "/blog/my_post" },
       ]) as {
         "@type": string;
-        itemListElement: { position: number; name: string; item: string }[];
+        itemListElement: {
+          "@type": string;
+          position: number;
+          name: string;
+          item: string;
+        }[];
       };
 
       expect(breadcrumbs["@type"]).toBe("BreadcrumbList");

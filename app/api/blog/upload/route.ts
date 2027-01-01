@@ -1,6 +1,5 @@
-import { headers } from "next/headers";
 import { NextResponse } from "next/server";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import { getAuthorizedAdminSessionNoThrow } from "@/lib/auth/auth";
 import { put } from "@/lib/storage";
 
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB
@@ -83,18 +82,24 @@ async function readStreamWithLimit(
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
+  const session = await getAuthorizedAdminSessionNoThrow(
+    { skipCache: true },
+    {},
+  );
 
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   const [canCreate, canManage] = await Promise.all([
-    hasPermissions(session, { blog_posts: ["create"] }, false),
-    hasPermissions(session, { blog_posts: ["manage"] }, false),
+    getAuthorizedAdminSessionNoThrow(
+      { skipCache: true },
+      { blog_posts: ["create"] },
+    ),
+    getAuthorizedAdminSessionNoThrow(
+      { skipCache: true },
+      { blog_posts: ["manage"] },
+    ),
   ]);
   if (!(canCreate || canManage)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });

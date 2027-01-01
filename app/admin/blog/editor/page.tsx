@@ -1,10 +1,9 @@
-import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { BlogEditorWorkspace } from "@/components/admin/blog/BlogEditorWorkspace";
 import { Skeleton } from "@/components/ui/skeleton";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import type { InitialBlogEditorData } from "@/types/schemas/blog";
 
@@ -17,16 +16,10 @@ async function AdminBlogEditorContent({
 }: AdminBlogEditorPageProps) {
   await connection();
 
-  const [{ id }, session] = await Promise.all([
-    searchParams,
-    auth.api.getSession({
-      headers: await headers(),
-      query: { disableCookieCache: true },
-    }),
-  ]);
+  const { id } = await searchParams;
 
   if (id) {
-    await hasPermissions(session, { blog_posts: ["manage"] });
+    await getAuthorizedSession({ skipCache: true }, { blog_posts: ["manage"] });
 
     const post = await db.query.blogs.findFirst({
       where: { id },
@@ -72,14 +65,15 @@ async function AdminBlogEditorContent({
     );
   }
 
-  await hasPermissions(session, { blog_posts: ["create"] });
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { blog_posts: ["create"] },
+  );
 
-  const currentUser = session
-    ? await db.query.user.findFirst({
-        where: { id: session.session.userId },
-        columns: { name: true },
-      })
-    : null;
+  const currentUser = await db.query.user.findFirst({
+    where: { id: session.session.userId },
+    columns: { name: true },
+  });
 
   return (
     <BlogEditorWorkspace

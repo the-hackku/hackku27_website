@@ -1,6 +1,6 @@
 "use client";
 
-import { countries } from "country-data-list";
+import { type Country, countries } from "country-data-list";
 import { Globe } from "lucide-react";
 import { useMemo } from "react";
 import { CircleFlag } from "react-circle-flags";
@@ -14,17 +14,7 @@ import {
 } from "@/components/ui/combobox";
 import { cn } from "@/lib/utils";
 
-export interface Country {
-  alpha2: string;
-  alpha3: string;
-  countryCallingCodes: string[];
-  currencies: string[];
-  emoji?: string;
-  ioc: string;
-  languages: string[];
-  name: string;
-  status: string;
-}
+export type { Country };
 
 const defaultCountries = countries.all.filter(
   (country: Country) =>

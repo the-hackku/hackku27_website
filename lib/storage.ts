@@ -67,7 +67,7 @@ async function bodyToBytes(
     const reader = body.getReader();
     const chunks: Uint8Array[] = [];
 
-    for (;;) {
+    while (true) {
       const { done, value } = await reader.read();
       if (done) {
         break;

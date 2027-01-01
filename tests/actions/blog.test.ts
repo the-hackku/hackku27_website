@@ -1,15 +1,16 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { saveBlogPostSchema } from "@/types/schemas/blog";
 
-const mockHeaders = mock(async () => new Headers());
 const mockRevalidatePath = mock(() => {});
 const mockUpdateTag = mock(() => {});
-const mockGetSession = mock(
-  async (): Promise<{ session: { userId: string } } | null> => ({
+const mockGetAuthorizedSession = mock(
+  async (
+    _options?: { skipCache?: boolean },
+    _resources?: Record<string, string[]>,
+  ) => ({
     session: { userId: "user-1" },
   }),
 );
-const mockHasPermissions = mock(async () => true);
 const mockDel = mock(async (_url: string) => {});
 
 const mockFindFirst = mock(async (): Promise<Record<string, unknown> | null> => null);
@@ -30,22 +31,13 @@ const mockUpdate = mock(() => ({ set: mockUpdateSet }));
 const mockDeleteWhere = mock(async () => []);
 const mockDelete = mock(() => ({ where: mockDeleteWhere }));
 
-mock.module("next/headers", () => ({
-  headers: mockHeaders,
-}));
-
 mock.module("next/cache", () => ({
   revalidatePath: mockRevalidatePath,
   updateTag: mockUpdateTag,
 }));
 
 mock.module("@/lib/auth/auth", () => ({
-  auth: {
-    api: {
-      getSession: mockGetSession,
-    },
-  },
-  hasPermissions: mockHasPermissions,
+  getAuthorizedSession: mockGetAuthorizedSession,
 }));
 
 mock.module("@/lib/storage", () => ({
@@ -120,12 +112,10 @@ describe("app/actions/blog", () => {
   beforeEach(() => {
     mockRevalidatePath.mockClear();
     mockUpdateTag.mockClear();
-    mockGetSession.mockReset();
-    mockGetSession.mockImplementation(async () => ({
+    mockGetAuthorizedSession.mockReset();
+    mockGetAuthorizedSession.mockImplementation(async () => ({
       session: { userId: "user-1" },
     }));
-    mockHasPermissions.mockReset();
-    mockHasPermissions.mockImplementation(async () => true);
     mockDel.mockClear();
     mockFindFirst.mockReset();
     mockFindFirst.mockImplementation(async () => null);
@@ -180,8 +170,8 @@ describe("app/actions/blog", () => {
         success: true,
         data: { id: "blog-2", slug: "hello_world_2", published: false },
       });
-      expect(mockHasPermissions).toHaveBeenCalledWith(
-        { session: { userId: "user-1" } },
+      expect(mockGetAuthorizedSession).toHaveBeenCalledWith(
+        { skipCache: true },
         { blog_posts: ["create"] },
       );
       expect(mockInsertValues).toHaveBeenCalledWith(
@@ -246,8 +236,8 @@ describe("app/actions/blog", () => {
         success: true,
         data: { id: "blog-1", slug: "new_title", published: true },
       });
-      expect(mockHasPermissions).toHaveBeenCalledWith(
-        { session: { userId: "user-1" } },
+      expect(mockGetAuthorizedSession).toHaveBeenCalledWith(
+        { skipCache: true },
         { blog_posts: ["manage"] },
       );
       expect(mockUpdateSet).toHaveBeenCalledWith(

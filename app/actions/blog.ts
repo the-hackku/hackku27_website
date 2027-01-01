@@ -2,9 +2,8 @@
 
 import { eq, like } from "drizzle-orm";
 import { revalidatePath, updateTag } from "next/cache";
-import { headers } from "next/headers";
 import { blogs } from "@/db/schema";
-import { auth, hasPermissions } from "@/lib/auth/auth";
+import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 import { del } from "@/lib/storage";
 import { slugifyTitle } from "@/lib/utils";
@@ -21,15 +20,7 @@ import {
 } from "@/types/schemas/blog";
 
 type ActionResult<T = undefined> =
-  | { success: true; data: T }
-  | { success: false; error: string };
-
-async function getUncachedSession() {
-  return await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
-}
+  { success: true; data: T } | { success: false; error: string };
 
 const LIKE_ESCAPE_REGEX = /[%_\\]/g;
 const MAX_SLUG_RETRY_ATTEMPTS = 5;
@@ -110,16 +101,11 @@ function invalidateBlogCaches(slugs: string[]) {
 export async function saveBlogPost(
   input: SaveBlogPostInput,
 ): Promise<ActionResult<{ id: string; slug: string; published: boolean }>> {
-  const session = await getUncachedSession();
   const isUpdate = Boolean(input?.id);
-
-  await hasPermissions(session, {
-    blog_posts: [isUpdate ? "manage" : "create"],
-  });
-
-  if (!session) {
-    return { success: false, error: "Unauthorized." };
-  }
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { blog_posts: [isUpdate ? "manage" : "create"] },
+  );
 
   const parsed = saveBlogPostSchema.safeParse(input);
   if (!parsed.success) {
@@ -246,12 +232,10 @@ export async function saveBlogPost(
 export async function updateBlogMetadata(
   input: UpdateBlogMetadataInput,
 ): Promise<ActionResult<{ id: string; slug: string }>> {
-  const session = await getUncachedSession();
-  await hasPermissions(session, { blog_posts: ["manage"] });
-
-  if (!session) {
-    return { success: false, error: "Unauthorized." };
-  }
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { blog_posts: ["manage"] },
+  );
 
   const parsed = updateBlogMetadataSchema.safeParse(input);
   if (!parsed.success) {
@@ -325,12 +309,10 @@ export async function updateBlogMetadata(
 export async function toggleBlogPublished(
   input: ToggleBlogPublishedInput,
 ): Promise<ActionResult<{ id: string; slug: string; published: boolean }>> {
-  const session = await getUncachedSession();
-  await hasPermissions(session, { blog_posts: ["manage"] });
-
-  if (!session) {
-    return { success: false, error: "Unauthorized." };
-  }
+  const session = await getAuthorizedSession(
+    { skipCache: true },
+    { blog_posts: ["manage"] },
+  );
 
   const parsed = toggleBlogPublishedSchema.safeParse(input);
   if (!parsed.success) {
@@ -375,8 +357,7 @@ export async function toggleBlogPublished(
 export async function deleteBlogPost(
   input: DeleteBlogPostInput,
 ): Promise<ActionResult<{ id: string }>> {
-  const session = await getUncachedSession();
-  await hasPermissions(session, { blog_posts: ["delete"] });
+  await getAuthorizedSession({ skipCache: true }, { blog_posts: ["delete"] });
 
   const parsed = deleteBlogPostSchema.safeParse(input);
   if (!parsed.success) {
