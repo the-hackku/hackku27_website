@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { forbidden } from "next/navigation";
+import { forbidden, unauthorized } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { BlogListTable } from "@/components/admin/blog/BlogListTable";
@@ -15,6 +15,10 @@ async function AdminBlogContent() {
     headers: await headers(),
     query: { disableCookieCache: true },
   });
+
+  if (!session) {
+    unauthorized();
+  }
 
   const [canCreate, canManage, canDelete] = await Promise.all([
     hasPermissions(session, { blog_posts: ["create"] }, false),

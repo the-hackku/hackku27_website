@@ -1,6 +1,34 @@
 import { z } from "zod";
 
 const MAX_BLOG_CONTENT_BYTES = 1_000_000; // 1 MB
+const MAX_SLATE_DEPTH = 32;
+
+function isValidSlateNode(node: unknown, depth = 0): boolean {
+  if (depth > MAX_SLATE_DEPTH || !node || typeof node !== "object") {
+    return false;
+  }
+  const record = node as Record<string, unknown>;
+  if (typeof record.text === "string") {
+    return true;
+  }
+  if (
+    typeof record.type === "string" &&
+    Array.isArray(record.children) &&
+    record.children.length > 0
+  ) {
+    return record.children.every((child) => isValidSlateNode(child, depth + 1));
+  }
+  return false;
+}
+
+function isValidSlateElement(node: Record<string, unknown>): boolean {
+  return (
+    typeof node.type === "string" &&
+    Array.isArray(node.children) &&
+    node.children.length > 0 &&
+    node.children.every((child) => isValidSlateNode(child, 1))
+  );
+}
 
 function checkAllowedStorageUrl(value: string): boolean {
   if (
@@ -56,6 +84,9 @@ export const saveBlogPostSchema = z.object({
   content: z
     .array(z.record(z.string(), z.unknown()))
     .min(1, "Blog content cannot be empty")
+    .refine((val) => val.every((node) => isValidSlateElement(node)), {
+      message: "Blog content contains malformed editor nodes",
+    })
     .refine(
       (val) =>
         new TextEncoder().encode(JSON.stringify(val)).byteLength <=

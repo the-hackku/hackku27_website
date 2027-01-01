@@ -92,12 +92,11 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const allowed = await hasPermissions(
-    session,
-    { blog_posts: ["manage"] },
-    false,
-  );
-  if (!allowed) {
+  const [canCreate, canManage] = await Promise.all([
+    hasPermissions(session, { blog_posts: ["create"] }, false),
+    hasPermissions(session, { blog_posts: ["manage"] }, false),
+  ]);
+  if (!(canCreate || canManage)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

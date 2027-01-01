@@ -67,7 +67,9 @@ async function AdminBlogEditorContent({
       updatedAt: post.updatedAt.toISOString(),
     };
 
-    return <BlogEditorWorkspace initialBlog={initialBlog} canSave />;
+    return (
+      <BlogEditorWorkspace key={post.id} initialBlog={initialBlog} canSave />
+    );
   }
 
   await hasPermissions(session, { blog_posts: ["create"] });
@@ -81,6 +83,7 @@ async function AdminBlogEditorContent({
 
   return (
     <BlogEditorWorkspace
+      key={`new-${crypto.randomUUID()}`}
       initialBlog={null}
       currentAuthorName={currentUser?.name ?? "HackKU Organizing Team"}
       canSave
