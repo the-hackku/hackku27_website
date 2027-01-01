@@ -1,9 +1,15 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+
+@plugin "tailwind-scrollbar-hide";
 @config "../tailwind.config.ts";
 
 @custom-variant data-horizontal (&[data-orientation="horizontal"]);
 @custom-variant data-vertical (&[data-orientation="vertical"]);
+
+@custom-variant dark (&:is(.dark *));
+
+@custom-variant dark (&:is(.dark *));
 
 body {
   background-color: hsl(var(--background));
@@ -136,4 +142,19 @@ body {
     border-top-left-radius: 60% clamp(0.75rem, 2.7vw, 3.5rem);
     border-top-right-radius: 60% clamp(0.5rem, 2.7vw, 3.5rem);
   }
+}
+
+:root {
+  --brand: oklch(0.623 0.214 259.815);
+  --highlight: oklch(0.852 0.199 91.936);
+}
+
+.dark {
+  --brand: oklch(0.707 0.165 254.624);
+  --highlight: oklch(0.852 0.199 91.936);
+}
+
+@theme inline {
+  --color-brand: var(--brand);
+  --color-highlight: var(--highlight);
 }
