@@ -1,61 +1,32 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test";
+import { auth } from "@/lib/auth/auth";
+import { db } from "@/lib/db";
 import { saveBlogPostSchema } from "@/types/schemas/blog";
 
+const mockHeaders = mock(async () => new Headers());
 const mockRevalidatePath = mock(() => {});
 const mockUpdateTag = mock(() => {});
-const mockGetAuthorizedSession = mock(
-  async (
-    _options?: { skipCache?: boolean },
-    _resources?: Record<string, string[]>,
-  ) => ({
-    session: { userId: "user-1" },
-  }),
-);
 const mockDel = mock(async (_url: string) => {});
 
-const mockFindFirst = mock(async (): Promise<Record<string, unknown> | null> => null);
-const mockSelectWhere = mock(async (): Promise<{ id: string; slug: string }[]> => []);
-const mockSelectFrom = mock(() => ({ where: mockSelectWhere }));
-const mockSelect = mock(() => ({ from: mockSelectFrom }));
-
-const mockInsertReturning = mock(async () => [
-  { id: "blog-1", slug: "hello_world", published: false },
-]);
-const mockInsertValues = mock(() => ({ returning: mockInsertReturning }));
-const mockInsert = mock(() => ({ values: mockInsertValues }));
-
-const mockUpdateWhere = mock(async () => []);
-const mockUpdateSet = mock(() => ({ where: mockUpdateWhere }));
-const mockUpdate = mock(() => ({ set: mockUpdateSet }));
-
-const mockDeleteWhere = mock(async () => []);
-const mockDelete = mock(() => ({ where: mockDeleteWhere }));
+mock.module("next/headers", () => ({
+  headers: mockHeaders,
+}));
 
 mock.module("next/cache", () => ({
   revalidatePath: mockRevalidatePath,
   updateTag: mockUpdateTag,
 }));
 
-mock.module("@/lib/auth/auth", () => ({
-  getAuthorizedSession: mockGetAuthorizedSession,
-}));
-
 mock.module("@/lib/storage", () => ({
   del: mockDel,
-}));
-
-mock.module("@/lib/db", () => ({
-  db: {
-    query: {
-      blogs: {
-        findFirst: mockFindFirst,
-      },
-    },
-    select: mockSelect,
-    insert: mockInsert,
-    update: mockUpdate,
-    delete: mockDelete,
-  },
 }));
 
 const {
@@ -64,6 +35,10 @@ const {
   toggleBlogPublished,
   updateBlogMetadata,
 } = await import("@/app/actions/blog");
+
+type SessionReturn = NonNullable<
+  Awaited<ReturnType<typeof auth.api.getSession>>
+>;
 
 const VALID_CONTENT = [{ type: "p", children: [{ text: "Hello world" }] }];
 const BLOB_URL =
@@ -109,28 +84,69 @@ describe("blog schemas", () => {
 });
 
 describe("app/actions/blog", () => {
+  let getSessionSpy: ReturnType<typeof spyOn>;
+  let userHasPermissionSpy: ReturnType<typeof spyOn>;
+  let findFirstSpy: ReturnType<typeof spyOn>;
+  let selectWhereMock: ReturnType<typeof mock>;
+  let insertReturningMock: ReturnType<typeof mock>;
+  let insertValuesMock: ReturnType<typeof mock>;
+  let updateWhereMock: ReturnType<typeof mock>;
+  let updateSetMock: ReturnType<typeof mock>;
+  let deleteWhereMock: ReturnType<typeof mock>;
+
   beforeEach(() => {
     mockRevalidatePath.mockClear();
     mockUpdateTag.mockClear();
-    mockGetAuthorizedSession.mockReset();
-    mockGetAuthorizedSession.mockImplementation(async () => ({
-      session: { userId: "user-1" },
-    }));
     mockDel.mockClear();
-    mockFindFirst.mockReset();
-    mockFindFirst.mockImplementation(async () => null);
-    mockSelectWhere.mockReset();
-    mockSelectWhere.mockImplementation(async () => []);
-    mockInsertReturning.mockReset();
-    mockInsertReturning.mockImplementation(async () => [
+
+    getSessionSpy = spyOn(auth.api, "getSession").mockResolvedValue({
+      session: {
+        userId: "user-1",
+        role: "writer",
+        twoFactorEnabled: false,
+        isRegistered: true,
+      },
+    } as unknown as SessionReturn);
+
+    userHasPermissionSpy = spyOn(
+      auth.api,
+      "userHasPermission",
+    ).mockResolvedValue({
+      success: true,
+      error: null,
+    } as Awaited<ReturnType<typeof auth.api.userHasPermission>>);
+
+    findFirstSpy = spyOn(db.query.blogs, "findFirst").mockResolvedValue(
+      undefined,
+    );
+
+    selectWhereMock = mock(async () => []);
+    spyOn(db, "select").mockReturnValue({
+      from: () => ({ where: selectWhereMock }),
+    } as unknown as ReturnType<typeof db.select>);
+
+    insertReturningMock = mock(async () => [
       { id: "blog-1", slug: "hello_world", published: false },
     ]);
-    mockInsertValues.mockClear();
-    mockUpdateWhere.mockReset();
-    mockUpdateWhere.mockImplementation(async () => []);
-    mockUpdateSet.mockClear();
-    mockDeleteWhere.mockReset();
-    mockDeleteWhere.mockImplementation(async () => []);
+    insertValuesMock = mock(() => ({ returning: insertReturningMock }));
+    spyOn(db, "insert").mockReturnValue({
+      values: insertValuesMock,
+    } as unknown as ReturnType<typeof db.insert>);
+
+    updateWhereMock = mock(async () => []);
+    updateSetMock = mock(() => ({ where: updateWhereMock }));
+    spyOn(db, "update").mockReturnValue({
+      set: updateSetMock,
+    } as unknown as ReturnType<typeof db.update>);
+
+    deleteWhereMock = mock(async () => []);
+    spyOn(db, "delete").mockReturnValue({
+      where: deleteWhereMock,
+    } as unknown as ReturnType<typeof db.delete>);
+  });
+
+  afterEach(() => {
+    mock.restore();
   });
 
   describe("saveBlogPost", () => {
@@ -147,14 +163,14 @@ describe("app/actions/blog", () => {
         success: false,
         error: "Please save the post as a draft before publishing.",
       });
-      expect(mockInsertValues).not.toHaveBeenCalled();
+      expect(insertValuesMock).not.toHaveBeenCalled();
     });
 
     test("creates a new draft post with unique slug suffix on collision and invalidates caches", async () => {
-      mockSelectWhere.mockImplementation(async () => [
+      selectWhereMock.mockResolvedValue([
         { id: "other-blog", slug: "hello_world" },
       ]);
-      mockInsertReturning.mockImplementation(async () => [
+      insertReturningMock.mockResolvedValue([
         { id: "blog-2", slug: "hello_world_2", published: false },
       ]);
 
@@ -170,11 +186,16 @@ describe("app/actions/blog", () => {
         success: true,
         data: { id: "blog-2", slug: "hello_world_2", published: false },
       });
-      expect(mockGetAuthorizedSession).toHaveBeenCalledWith(
-        { skipCache: true },
-        { blog_posts: ["create"] },
+      expect(getSessionSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ query: { disableCookieCache: true } }),
       );
-      expect(mockInsertValues).toHaveBeenCalledWith(
+      expect(userHasPermissionSpy).toHaveBeenCalledWith({
+        body: {
+          userId: "user-1",
+          permissions: { blog_posts: ["create"] },
+        },
+      });
+      expect(insertValuesMock).toHaveBeenCalledWith(
         expect.objectContaining({
           title: "Hello World",
           slug: "hello_world_2",
@@ -191,7 +212,7 @@ describe("app/actions/blog", () => {
 
     test("retries insert on Postgres 23505 unique slug violation", async () => {
       let attempts = 0;
-      mockInsertReturning.mockImplementation(async () => {
+      insertReturningMock.mockImplementation(async () => {
         attempts += 1;
         if (attempts === 1) {
           throw { code: "23505" };
@@ -215,13 +236,13 @@ describe("app/actions/blog", () => {
     });
 
     test("updates an existing post, tracks lastEditorId for different editor, and invalidates old + new slugs", async () => {
-      mockFindFirst.mockImplementation(async () => ({
+      findFirstSpy.mockResolvedValue({
         id: "blog-1",
         slug: "old_title",
         title: "Old Title",
         authorId: "author-original",
         lastEditorId: null,
-      }));
+      });
 
       const result = await saveBlogPost({
         id: "blog-1",
@@ -236,11 +257,13 @@ describe("app/actions/blog", () => {
         success: true,
         data: { id: "blog-1", slug: "new_title", published: true },
       });
-      expect(mockGetAuthorizedSession).toHaveBeenCalledWith(
-        { skipCache: true },
-        { blog_posts: ["manage"] },
-      );
-      expect(mockUpdateSet).toHaveBeenCalledWith(
+      expect(userHasPermissionSpy).toHaveBeenCalledWith({
+        body: {
+          userId: "user-1",
+          permissions: { blog_posts: ["manage"] },
+        },
+      });
+      expect(updateSetMock).toHaveBeenCalledWith(
         expect.objectContaining({
           title: "New Title",
           slug: "new_title",
@@ -271,13 +294,13 @@ describe("app/actions/blog", () => {
 
   describe("updateBlogMetadata", () => {
     test("updates metadata and revalidates old and new slugs", async () => {
-      mockFindFirst.mockImplementation(async () => ({
+      findFirstSpy.mockResolvedValue({
         id: "blog-1",
         slug: "initial_slug",
         title: "Initial Slug",
         authorId: "user-1",
         lastEditorId: null,
-      }));
+      });
 
       const result = await updateBlogMetadata({
         id: "blog-1",
@@ -297,12 +320,12 @@ describe("app/actions/blog", () => {
 
   describe("toggleBlogPublished", () => {
     test("toggles published status and invalidates post cache", async () => {
-      mockFindFirst.mockImplementation(async () => ({
+      findFirstSpy.mockResolvedValue({
         id: "blog-1",
         slug: "my_post",
         authorId: "author-1",
         lastEditorId: null,
-      }));
+      });
 
       const result = await toggleBlogPublished({
         id: "blog-1",
@@ -313,7 +336,7 @@ describe("app/actions/blog", () => {
         success: true,
         data: { id: "blog-1", slug: "my_post", published: true },
       });
-      expect(mockUpdateSet).toHaveBeenCalledWith(
+      expect(updateSetMock).toHaveBeenCalledWith(
         expect.objectContaining({
           published: true,
           lastEditorId: "user-1",
@@ -327,7 +350,7 @@ describe("app/actions/blog", () => {
     test("deletes post and removes thumbnail and embedded storage URLs", async () => {
       const embeddedBlob =
         "https://abc123.public.blob.vercel-storage.com/blog/inline-1.png";
-      mockFindFirst.mockImplementation(async () => ({
+      findFirstSpy.mockResolvedValue({
         id: "blog-1",
         slug: "to_delete",
         thumbnail: BLOB_URL,
@@ -343,7 +366,7 @@ describe("app/actions/blog", () => {
             children: [{ text: "" }],
           },
         ],
-      }));
+      });
 
       const result = await deleteBlogPost({ id: "blog-1" });
 
