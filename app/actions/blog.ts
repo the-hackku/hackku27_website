@@ -132,6 +132,13 @@ export async function saveBlogPost(
   const { id, title, description, thumbnail, content, published } = parsed.data;
   const currentUserId = session.session.userId;
 
+  if (!id && published) {
+    return {
+      success: false,
+      error: "Please save the post as a draft before publishing.",
+    };
+  }
+
   if (id) {
     const existing = await db.query.blogs.findFirst({
       where: { id },

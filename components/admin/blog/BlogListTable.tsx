@@ -9,14 +9,13 @@ import {
   Share2Icon,
   Trash2Icon,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { deleteBlogPost, toggleBlogPublished } from "@/app/actions/blog";
-import { BlogMetadataDialog } from "@/components/admin/blog/BlogMetadataDialog";
 import { BlogPagination } from "@/components/blog/BlogPagination";
-import { ShareBlogDialog } from "@/components/blog/ShareBlogDialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -65,6 +64,18 @@ interface BlogListTableProps {
   blogs: AdminBlogRow[];
   capabilities: BlogCapabilities;
 }
+
+const BlogMetadataDialog = dynamic(() =>
+  import("@/components/admin/blog/BlogMetadataDialog").then(
+    (mod) => mod.BlogMetadataDialog,
+  ),
+);
+
+const ShareBlogDialog = dynamic(() =>
+  import("@/components/blog/ShareBlogDialog").then(
+    (mod) => mod.ShareBlogDialog,
+  ),
+);
 
 const ADMIN_POSTS_PER_PAGE = 10;
 
@@ -148,7 +159,7 @@ export function BlogListTable({ blogs, capabilities }: BlogListTableProps) {
         {capabilities.canCreate ? (
           <Button
             nativeButton={false}
-            render={<Link href="/admin/blog/editor" />}>
+            render={<Link href="/admin/blog/editor" prefetch={false} />}>
             <PlusIcon data-icon="inline-start" />
             New Post
           </Button>
@@ -176,7 +187,7 @@ export function BlogListTable({ blogs, capabilities }: BlogListTableProps) {
             <EmptyContent>
               <Button
                 nativeButton={false}
-                render={<Link href="/admin/blog/editor" />}>
+                render={<Link href="/admin/blog/editor" prefetch={false} />}>
                 <PlusIcon data-icon="inline-start" />
                 Create your first post
               </Button>
@@ -332,15 +343,17 @@ export function BlogListTable({ blogs, capabilities }: BlogListTableProps) {
         </div>
       ) : null}
 
-      <BlogMetadataDialog
-        blog={editingBlog}
-        open={Boolean(editingBlog)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setEditingBlog(null);
-          }
-        }}
-      />
+      {editingBlog ? (
+        <BlogMetadataDialog
+          blog={editingBlog}
+          open={Boolean(editingBlog)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setEditingBlog(null);
+            }
+          }}
+        />
+      ) : null}
 
       {sharingBlog ? (
         <ShareBlogDialog

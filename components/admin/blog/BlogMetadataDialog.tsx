@@ -42,17 +42,16 @@ function BlogMetadataForm({
   const router = useRouter();
   const titleId = useId();
   const descriptionId = useId();
+  const [title, setTitle] = useState(blog.title);
+  const [description, setDescription] = useState(blog.description);
   const [thumbnail, setThumbnail] = useState<string | null>(blog.thumbnail);
 
   const [state, formAction, isPending] = useActionState(
-    async (_prev: { error: string | null }, formData: FormData) => {
-      const title = String(formData.get("title") ?? "").trim();
-      const description = String(formData.get("description") ?? "").trim();
-
+    async (_prev: { error: string | null }) => {
       const result = await updateBlogMetadata({
         id: blog.id,
-        title,
-        description,
+        title: title.trim(),
+        description: description.trim(),
         thumbnail,
       });
 
@@ -77,7 +76,8 @@ function BlogMetadataForm({
           <Input
             id={titleId}
             name="title"
-            defaultValue={blog.title}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
             required
             maxLength={200}
             disabled={isPending}
@@ -95,7 +95,8 @@ function BlogMetadataForm({
           <Textarea
             id={descriptionId}
             name="description"
-            defaultValue={blog.description}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
             rows={3}
             maxLength={1000}
             disabled={isPending}

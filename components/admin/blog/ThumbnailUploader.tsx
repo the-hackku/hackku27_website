@@ -46,9 +46,12 @@ export function ThumbnailUploader({
       return;
     }
 
-    await uploadFile(file);
-    if (inputRef.current) {
-      inputRef.current.value = "";
+    try {
+      await uploadFile(file);
+    } finally {
+      if (inputRef.current) {
+        inputRef.current.value = "";
+      }
     }
   }
 
