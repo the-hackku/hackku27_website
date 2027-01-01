@@ -79,7 +79,7 @@ export function slugifyTitle(title: string): string {
     .replace(NON_ALPHANUMERIC_REGEX, "_")
     .replace(LEADING_TRAILING_UNDERSCORE_REGEX, "");
 
-  return slug.length > 0 ? slug.slice(0, 120) : "untitled_post";
+  return slug.length > 0 ? slug.slice(0, 60) : "untitled_post";
 }
 
 export function getSiteBaseUrl(): string {
