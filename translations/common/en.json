@@ -1,0 +1,16 @@
+{
+  "errors": {
+    "unauthorized": "You must be signed in to perform this action.",
+    "forbidden": "You do not have permission to perform this action."
+  },
+  "validation": {
+    "invalidType": "Invalid value type.",
+    "invalidFormat": "Invalid format.",
+    "tooSmallString": "Must be at least {minimum, number, integer} {minimum, plural, one {character} other {characters}}.",
+    "tooBigString": "Must be at most {maximum, number, integer} {maximum, plural, one {character} other {characters}}.",
+    "tooSmallNumber": "Must be at least {minimum, number, decimal}.",
+    "tooBigNumber": "Must be at most {maximum, number, decimal}.",
+    "tooSmallArray": "Must contain at least {minimum, number, integer} {minimum, plural, one {item} other {items}}.",
+    "tooBigArray": "Must contain at most {maximum, number, integer} {maximum, plural, one {item} other {items}}."
+  }
+}

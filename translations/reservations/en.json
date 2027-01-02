@@ -1,0 +1,7 @@
+{
+  "errors": {
+    "createFailed": "Failed to create reservation request.",
+    "slotTaken": "That theme and time slot is already taken.",
+    "userNotFound": "User not found."
+  }
+}

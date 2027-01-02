@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
+import { getTranslations } from "next-intl/server";
 import { getAuthorizedAdminSessionNoThrow } from "@/lib/auth/auth";
 import { put } from "@/lib/storage";
 
-const MAX_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB
+const MAX_UPLOAD_MB = 15;
+const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024; // 15 MB
 const UNSAFE_FILENAME_REGEX = /[^a-zA-Z0-9._-]/g;
 
 const ALLOWED_IMAGE_TYPES = new Set([
@@ -82,13 +84,21 @@ async function readStreamWithLimit(
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
+  const [t, tCommon] = await Promise.all([
+    getTranslations("uploads"),
+    getTranslations("common"),
+  ]);
+
   const session = await getAuthorizedAdminSessionNoThrow(
     { skipCache: true },
     {},
   );
 
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return NextResponse.json(
+      { error: tCommon("errors.unauthorized") },
+      { status: 401 },
+    );
   }
 
   const [canCreate, canManage] = await Promise.all([
@@ -102,7 +112,10 @@ export async function POST(request: Request): Promise<NextResponse> {
     ),
   ]);
   if (!(canCreate || canManage)) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    return NextResponse.json(
+      { error: tCommon("errors.forbidden") },
+      { status: 403 },
+    );
   }
 
   const { searchParams } = new URL(request.url);
@@ -110,14 +123,14 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   if (!rawFilename) {
     return NextResponse.json(
-      { error: "Filename is required" },
+      { error: t("errors.filenameRequired") },
       { status: 400 },
     );
   }
 
   if (!request.body) {
     return NextResponse.json(
-      { error: "File data is required" },
+      { error: t("errors.fileDataRequired") },
       { status: 400 },
     );
   }
@@ -127,7 +140,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     const contentLength = Number(contentLengthHeader);
     if (!Number.isNaN(contentLength) && contentLength > MAX_UPLOAD_BYTES) {
       return NextResponse.json(
-        { error: "File exceeds the 15MB upload limit" },
+        { error: t("errors.fileTooLarge", { maxSizeMb: MAX_UPLOAD_MB }) },
         { status: 413 },
       );
     }
@@ -145,8 +158,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   ) {
     return NextResponse.json(
       {
-        error:
-          "Unsupported file type. Only standard image and audio formats are allowed.",
+        error: t("errors.unsupportedFileType"),
       },
       { status: 415 },
     );
@@ -159,7 +171,7 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   if (!fileBytes) {
     return NextResponse.json(
-      { error: "File exceeds the 15MB upload limit" },
+      { error: t("errors.fileTooLarge", { maxSizeMb: MAX_UPLOAD_MB }) },
       { status: 413 },
     );
   }
@@ -186,6 +198,9 @@ export async function POST(request: Request): Promise<NextResponse> {
     });
   } catch (error) {
     console.error("Blog media upload failed:", error);
-    return NextResponse.json({ error: "File upload failed" }, { status: 500 });
+    return NextResponse.json(
+      { error: t("errors.uploadFailed") },
+      { status: 500 },
+    );
   }
 }

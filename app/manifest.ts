@@ -1,11 +1,17 @@
 import type { MetadataRoute } from "next";
+import { getTranslations } from "next-intl/server";
+import { i18n } from "@/constants";
 
-export default function manifest(): MetadataRoute.Manifest {
+export default async function manifest(): Promise<MetadataRoute.Manifest> {
+  const t = await getTranslations({
+    locale: i18n.defaultLocale,
+    namespace: "manifest",
+  });
+
   return {
-    name: "HackKU Dashboard",
-    short_name: "HackKU",
-    description:
-      "The official HackKU dashboard for hackers and volunteers to manage their HackKU experience.",
+    name: t("name"),
+    short_name: t("shortName"),
+    description: t("description"),
     start_url: "/profile",
     display: "standalone",
     background_color: "#fff",

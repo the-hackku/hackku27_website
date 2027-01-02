@@ -3,6 +3,8 @@ import { Roboto_Mono } from "next/font/google";
 import "./globals.css";
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/next";
+import { NextIntlClientProvider } from "next-intl";
+import { Suspense } from "react";
 import DoodleBackground from "@/components/DoodleBackground";
 import Footer from "@/components/Footer";
 import HeaderWrapper from "@/components/HeaderWrapper";
@@ -40,21 +42,25 @@ export default async function RootLayout({
         <JsonLd data={buildSiteJsonLd()} />
       </head>
       <body className="antialiased min-h-screen flex flex-col">
-        <Providers>
-          <div className="flex flex-col min-h-screen">
-            <DoodleBackground images={doodleImages} />
-            <HeaderWrapper />
-            <main
-              className="flex-grow relative z-10"
-              style={{ paddingTop: "clamp(160px, 10vw, 230px)" }}>
-              {children}
-            </main>
-            <Footer />
-            <Toaster />
-            <Analytics />
-            <SpeedInsights />
-          </div>
-        </Providers>
+        <Suspense>
+          <NextIntlClientProvider messages={null}>
+            <Providers>
+              <div className="flex flex-col min-h-screen">
+                <DoodleBackground images={doodleImages} />
+                <HeaderWrapper />
+                <main
+                  className="flex-grow relative z-10"
+                  style={{ paddingTop: "clamp(160px, 10vw, 230px)" }}>
+                  {children}
+                </main>
+                <Footer />
+                <Toaster />
+                <Analytics />
+                <SpeedInsights />
+              </div>
+            </Providers>
+          </NextIntlClientProvider>
+        </Suspense>
       </body>
     </html>
   );

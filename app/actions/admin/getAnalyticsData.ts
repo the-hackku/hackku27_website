@@ -7,6 +7,7 @@ import {
   startOfDay,
   startOfHour,
 } from "date-fns";
+import { getFormatter } from "next-intl/server";
 import { db } from "@/lib/db";
 
 export async function getAnalyticsData(
@@ -29,14 +30,19 @@ export async function getAnalyticsData(
   });
 
   if (aggregation === "hourly") {
+    const formatter = await getFormatter();
     const hourlyCounts: Record<
       string,
-      { registrations: number; checkins: number }
+      { label: string; registrations: number; checkins: number }
     > = {};
 
     for (const hour of eachHourOfInterval({ start: startDate, end: endDate })) {
       const hourStr = format(hour, "yyyy-MM-dd HH:00");
-      hourlyCounts[hourStr] = { registrations: 0, checkins: 0 };
+      hourlyCounts[hourStr] = {
+        label: formatter.dateTime(hour, "dateTimeShort"),
+        registrations: 0,
+        checkins: 0,
+      };
     }
 
     for (const user of users) {
@@ -63,15 +69,19 @@ export async function getAnalyticsData(
   }
 
   // Fallback to daily aggregation if not hourly
-
+  const formatter = await getFormatter();
   const dailyCounts: Record<
     string,
-    { registrations: number; checkins: number }
+    { label: string; registrations: number; checkins: number }
   > = {};
 
   for (let d = new Date(startDate); d <= endDate; d.setDate(d.getDate() + 1)) {
     const dateStr = format(d, "yyyy-MM-dd");
-    dailyCounts[dateStr] = { registrations: 0, checkins: 0 };
+    dailyCounts[dateStr] = {
+      label: formatter.dateTime(d, "short"),
+      registrations: 0,
+      checkins: 0,
+    };
   }
 
   for (const user of users) {

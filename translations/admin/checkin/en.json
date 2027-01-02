@@ -1,0 +1,18 @@
+{
+  "admin": {
+    "checkin": {
+      "adminNotFound": "Admin not found.",
+      "adminOrVolunteerNotFound": "Admin/Volunteer not found.",
+      "invalidQrCode": "Invalid QR code. No matching user found.",
+      "userNotFoundForId": "No matching user found for the given userId.",
+      "alreadyCheckedIn": "User has already checked in.",
+      "alreadyCheckedInForEvent": "User has already been checked in for this event.",
+      "checkedInSuccess": "User successfully checked in.",
+      "checkedInSuccessWithName": "Successfully checked in {fullName}.",
+      "participantFallback": "Participant",
+      "unknownUser": "Unknown User",
+      "unnamedEvent": "Unnamed Event",
+      "notAvailable": "N/A"
+    }
+  }
+}

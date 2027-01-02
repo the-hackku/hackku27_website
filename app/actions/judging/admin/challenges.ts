@@ -3,6 +3,7 @@
 import { createId } from "@paralleldrive/cuid2";
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { getTranslations } from "next-intl/server";
 import { getJudgingAuditLogType } from "@/app/actions/judging/admin/adminJudging";
 import { getErrorMessage } from "@/app/actions/judging/judging";
 import {
@@ -13,6 +14,7 @@ import {
 import { logAuditEvent } from "@/lib/auditLog";
 import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
+import { getValidationErrorMap } from "@/lib/i18n-validation";
 import type { AdminActionResult } from "@/types/actions";
 import {
   type CreateChallengeInput,
@@ -28,17 +30,21 @@ import {
 export async function createJudgingChallenge(
   input: CreateChallengeInput,
 ): Promise<AdminActionResult<{ challenge: ChallengeSelect }>> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
   try {
-    const parsed = createChallengeInputSchema.safeParse(input);
+    const parsed = createChallengeInputSchema.safeParse(input, {
+      error: validationErrorMap,
+    });
     if (!parsed.success) {
       return {
         success: false,
-        error: parsed.error.issues[0]?.message ?? "Invalid challenge details",
+        error:
+          parsed.error.issues[0]?.message ?? t("challenges.invalidDetails"),
       };
     }
 
@@ -67,7 +73,7 @@ export async function createJudgingChallenge(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to create challenge"),
+      error: getErrorMessage(error, t("challenges.createFailed")),
     };
   }
 }
@@ -75,17 +81,21 @@ export async function createJudgingChallenge(
 export async function updateJudgingChallenge(
   input: UpdateChallengeInput,
 ): Promise<AdminActionResult<{ challenge: ChallengeSelect }>> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
   try {
-    const parsed = updateChallengeInputSchema.safeParse(input);
+    const parsed = updateChallengeInputSchema.safeParse(input, {
+      error: validationErrorMap,
+    });
     if (!parsed.success) {
       return {
         success: false,
-        error: parsed.error.issues[0]?.message ?? "Invalid challenge details",
+        error:
+          parsed.error.issues[0]?.message ?? t("challenges.invalidDetails"),
       };
     }
 
@@ -101,7 +111,7 @@ export async function updateJudgingChallenge(
       .returning();
 
     if (!updated) {
-      return { success: false, error: "Challenge not found" };
+      return { success: false, error: t("challenges.notFound") };
     }
 
     await logAuditEvent({
@@ -118,7 +128,7 @@ export async function updateJudgingChallenge(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to update challenge"),
+      error: getErrorMessage(error, t("challenges.updateFailed")),
     };
   }
 }
@@ -126,17 +136,20 @@ export async function updateJudgingChallenge(
 export async function deleteJudgingChallenge(
   input: DeleteChallengeInput,
 ): Promise<AdminActionResult<{ deletedId: string }>> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
   try {
-    const parsed = deleteChallengeInputSchema.safeParse(input);
+    const parsed = deleteChallengeInputSchema.safeParse(input, {
+      error: validationErrorMap,
+    });
     if (!parsed.success) {
       return {
         success: false,
-        error: parsed.error.issues[0]?.message ?? "Invalid challenge ID",
+        error: parsed.error.issues[0]?.message ?? t("challenges.invalidId"),
       };
     }
 
@@ -146,7 +159,7 @@ export async function deleteJudgingChallenge(
       .returning({ id: challengeTable.id });
 
     if (!deleted) {
-      return { success: false, error: "Challenge not found" };
+      return { success: false, error: t("challenges.notFound") };
     }
 
     await logAuditEvent({
@@ -163,7 +176,7 @@ export async function deleteJudgingChallenge(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to delete challenge"),
+      error: getErrorMessage(error, t("challenges.deleteFailed")),
     };
   }
 }
@@ -171,16 +184,19 @@ export async function deleteJudgingChallenge(
 export async function removeProjectFromChallenge(
   input: RemoveProjectFromChallengeInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
-  const parsed = removeProjectFromChallengeInputSchema.safeParse(input);
+  const parsed = removeProjectFromChallengeInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid input",
+      error: parsed.error.issues[0]?.message ?? t("common.invalidInput"),
     };
   }
 
@@ -194,7 +210,7 @@ export async function removeProjectFromChallenge(
       },
     });
     if (!project) {
-      return { success: false, error: "Project not found" };
+      return { success: false, error: t("common.projectNotFound") };
     }
 
     const nextChallengeIds = (project.challengeIds ?? []).filter(
@@ -225,10 +241,7 @@ export async function removeProjectFromChallenge(
   } catch (err) {
     return {
       success: false,
-      error:
-        err instanceof Error
-          ? err.message
-          : "Failed to remove project from challenge",
+      error: getErrorMessage(err, t("challenges.removeProjectFailed")),
     };
   }
 }

@@ -1,6 +1,7 @@
 "use server";
 
 import { eq } from "drizzle-orm";
+import { getTranslations } from "next-intl/server";
 import {
   participantInfo as participantInfoTable,
   user as userTable,
@@ -14,7 +15,8 @@ export async function registerUser(data: RegistrationData, resumeUrl?: string) {
   const session = await getAuthorizedSession({ skipCache: true });
 
   if (session.session.isRegistered) {
-    throw new Error("User is already registered");
+    const t = await getTranslations("register");
+    throw new Error(t("errors.alreadyRegistered"));
   }
 
   await db.transaction(async (tx) => {

@@ -1,18 +1,32 @@
 import { event } from "@/constants";
 
+export interface MagicLinkStrings {
+  header: string;
+  heading: string;
+  intro: string;
+  button: string;
+  pinIntro: string;
+  expiry: string;
+  generatedAt: string;
+  ignoreNotice: string;
+  copyright: string;
+}
+
 export default function MagicLink({
   email,
   otp,
+  strings,
 }: {
   email: string;
   otp: string;
+  strings: MagicLinkStrings;
 }) {
   return (
     <div className="container">
-      <div className="header">Welcome to HackKU!</div>
+      <div className="header">{strings.header}</div>
       <div className="content">
-        <h1>Sign in to HackKU</h1>
-        <p>Access your HackKU account with the button below:</p>
+        <h1>{strings.heading}</h1>
+        <p>{strings.intro}</p>
         <a
           href={`${process.env.BETTER_AUTH_URL}/signin/verify?email=${encodeURIComponent(email)}&otp=${otp}`}
           className="button"
@@ -28,20 +42,15 @@ export default function MagicLink({
             borderRadius: "5px",
             boxShadow: "0 2px 4px rgba(0, 0, 0, 0.1)",
           }}>
-          Sign in
+          {strings.button}
         </a>
         <p>
-          If you wish to log in on a different device, you can use the following
-          PIN code: <strong>{otp}</strong>
+          {strings.pinIntro} <strong>{otp}</strong>
         </p>
+        <p>{strings.expiry}</p>
+        <p>{strings.generatedAt}</p>
         <p>
-          This PIN code is valid for 10 minutes. If it expires, please request a
-          new sign-in code.
-        </p>
-        <p>This request was generated at {new Date().toLocaleString()}.</p>
-        <p>
-          If you didn't request this, please ignore this email or reach out to
-          us at
+          {strings.ignoreNotice}{" "}
           <a
             href={`mailto:${event.supportEmail}`}
             style={{ color: "#1a73e8", textDecoration: "none" }}>
@@ -50,7 +59,7 @@ export default function MagicLink({
         </p>
       </div>
       <div className="footer">
-        <p>© {new Date().getFullYear()} HackKU. All rights reserved.</p>
+        <p>{strings.copyright}</p>
       </div>
     </div>
   );

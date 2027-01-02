@@ -3,6 +3,7 @@
 import { and, desc, eq, isNull, lte, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
+import { getTranslations } from "next-intl/server";
 import {
   getAuthenticatedJudgingUser,
   getErrorMessage,
@@ -16,6 +17,7 @@ import {
 } from "@/db/schema";
 import { logAuditEvent } from "@/lib/auditLog";
 import { db } from "@/lib/db";
+import { getValidationErrorMap } from "@/lib/i18n-validation";
 import {
   type ChallengeRubricInput,
   challengeRubricSchema,
@@ -32,14 +34,16 @@ import {
 export async function checkInJudge(): Promise<
   { success: true; isPresent: true } | { success: false; error: string }
 > {
-  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
+  const [{ judgeInfo, config }, t] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+  ]);
 
   try {
     if (config.phase === "NOT_STARTED") {
       return {
         success: false,
-        error:
-          "Check-in has not opened yet. Please wait for organizers to start Check-In.",
+        error: t("checkIn.notOpen"),
       };
     }
 
@@ -54,22 +58,20 @@ export async function checkInJudge(): Promise<
       if (isOutsideEventCountry) {
         return {
           success: false,
-          error:
-            "Self check-in is only available in the United States. Please speak with an organizer to be manually checked in.",
+          error: t("checkIn.outsideCountry"),
         };
       }
     }
     if (config.phase === "ENDED") {
       return {
         success: false,
-        error: "Judging has already ended.",
+        error: t("checkIn.alreadyEnded"),
       };
     }
     if (config.phase !== "CHECK_IN") {
       return {
         success: false,
-        error:
-          "Judging has already begun, so self check-in is closed. Please speak with an organizer to get checked in.",
+        error: t("checkIn.closed"),
       };
     }
 
@@ -84,7 +86,7 @@ export async function checkInJudge(): Promise<
   } catch (err) {
     return {
       success: false,
-      error: getErrorMessage(err, "Failed to check in."),
+      error: getErrorMessage(err, t("checkIn.failed")),
     };
   }
 }
@@ -92,19 +94,25 @@ export async function checkInJudge(): Promise<
 export async function completeSponsorVisit(
   input: ProjectIdInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
-  const parsed = projectIdInputSchema.safeParse(input);
+  const [{ judgeInfo, config }, t, validationErrorMap] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+    getValidationErrorMap(),
+  ]);
+  const parsed = projectIdInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid project ID",
+      error: parsed.error.issues[0]?.message ?? t("common.invalidProjectId"),
     };
   }
 
   if (!judgeInfo.sponsorAssignmentId) {
     return {
       success: false,
-      error: "Judge does not have a sponsor challenge assigned.",
+      error: t("visits.noSponsorChallenge"),
     };
   }
 
@@ -112,7 +120,7 @@ export async function completeSponsorVisit(
     if (config.isPaused) {
       return {
         success: false,
-        error: "Judging is currently paused.",
+        error: t("common.judgingPaused"),
       };
     }
 
@@ -131,7 +139,7 @@ export async function completeSponsorVisit(
         .returning({ id: projectVisitTable.id });
 
       if (!completedVisit) {
-        throw new Error("Active sponsor visit not found for this project");
+        throw new Error(t("visits.activeSponsorVisitNotFound"));
       }
 
       await tx
@@ -153,10 +161,7 @@ export async function completeSponsorVisit(
   } catch (err) {
     return {
       success: false,
-      error:
-        err instanceof Error
-          ? err.message
-          : "Failed to complete sponsor visit.",
+      error: getErrorMessage(err, t("visits.completeSponsorVisitFailed")),
     };
   }
 }
@@ -167,25 +172,30 @@ export async function renewProjectLock(
   | { success: true; judgeLockExpiresAt: Date | null }
   | { success: false; error: string }
 > {
-  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
-  const parsed = projectIdInputSchema.safeParse(input);
+  const [{ judgeInfo, config }, t, validationErrorMap] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+    getValidationErrorMap(),
+  ]);
+  const parsed = projectIdInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid project ID",
+      error: parsed.error.issues[0]?.message ?? t("common.invalidProjectId"),
     };
   }
   const { projectId } = parsed.data;
 
   try {
     if (config.isPaused) {
-      return { success: false, error: "Judging is currently paused" };
+      return { success: false, error: t("common.judgingPaused") };
     }
     if (config.phase !== "MAIN_EXPO") {
       return {
         success: false,
-        error:
-          "Judging is not currently in the main expo phase, please contact a volunteer if you believe this is a mistake",
+        error: t("common.notInMainExpo"),
       };
     }
 
@@ -198,7 +208,7 @@ export async function renewProjectLock(
         },
       });
       if (!activeVisit) {
-        throw new Error("Active project visit not found");
+        throw new Error(t("visits.activeVisitNotFound"));
       }
 
       const now = new Date();
@@ -224,9 +234,7 @@ export async function renewProjectLock(
         .returning({ judgeLockExpiresAt: projectTable.judgeLockExpiresAt });
 
       if (!renewed) {
-        throw new Error(
-          "Could not extend lock: another judge has already been assigned to this table or the project is unavailable.",
-        );
+        throw new Error(t("visits.extendLockFailed"));
       }
       return renewed.judgeLockExpiresAt;
     });
@@ -235,7 +243,7 @@ export async function renewProjectLock(
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : "Failed to renew lock.",
+      error: getErrorMessage(err, t("visits.renewLockFailed")),
     };
   }
 }
@@ -243,12 +251,20 @@ export async function renewProjectLock(
 export async function handleExpiredLockVisit(
   input: HandleExpiredLockVisitInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
-  const parsed = handleExpiredLockVisitInputSchema.safeParse(input);
+  const [{ judgeInfo, config }, t, validationErrorMap] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+    getValidationErrorMap(),
+  ]);
+  const parsed = handleExpiredLockVisitInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid expired visit payload",
+      error:
+        parsed.error.issues[0]?.message ??
+        t("visits.invalidExpiredVisitPayload"),
     };
   }
   const { projectId, challengeRatings } = parsed.data;
@@ -382,10 +398,7 @@ export async function handleExpiredLockVisit(
   } catch (err) {
     return {
       success: false,
-      error:
-        err instanceof Error
-          ? err.message
-          : "Failed to finalize expired visit.",
+      error: getErrorMessage(err, t("visits.finalizeExpiredVisitFailed")),
     };
   }
 }
@@ -395,25 +408,30 @@ export async function markProjectAbsent(
 ): Promise<
   { success: true; isAbsent: boolean } | { success: false; error: string }
 > {
-  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
-  const parsed = projectIdInputSchema.safeParse(input);
+  const [{ judgeInfo, config }, t, validationErrorMap] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+    getValidationErrorMap(),
+  ]);
+  const parsed = projectIdInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid project ID",
+      error: parsed.error.issues[0]?.message ?? t("common.invalidProjectId"),
     };
   }
   const { projectId } = parsed.data;
 
   try {
     if (config.isPaused) {
-      return { success: false, error: "Judging is currently paused" };
+      return { success: false, error: t("common.judgingPaused") };
     }
     if (config.phase !== "MAIN_EXPO") {
       return {
         success: false,
-        error:
-          "Judging is not currently in the main expo phase, please contact a volunteer if you believe this is a mistake",
+        error: t("common.notInMainExpo"),
       };
     }
 
@@ -433,7 +451,7 @@ export async function markProjectAbsent(
         .returning({ id: projectVisitTable.id });
 
       if (!updatedVisit) {
-        throw new Error("Active project visit not found");
+        throw new Error(t("visits.activeVisitNotFound"));
       }
 
       // Two-strike rule: pause routing only after 2 distinct judges report the table absent.
@@ -481,8 +499,7 @@ export async function markProjectAbsent(
   } catch (err) {
     return {
       success: false,
-      error:
-        err instanceof Error ? err.message : "Failed to mark project absent.",
+      error: getErrorMessage(err, t("visits.markAbsentFailed")),
     };
   }
 }
@@ -492,12 +509,19 @@ export async function flagProject(
 ): Promise<
   { success: true; skipped: boolean } | { success: false; error: string }
 > {
-  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
-  const parsed = flagProjectInputSchema.safeParse(input);
+  const [{ judgeInfo, config }, t, validationErrorMap] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+    getValidationErrorMap(),
+  ]);
+  const parsed = flagProjectInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid flag submission",
+      error:
+        parsed.error.issues[0]?.message ?? t("visits.invalidFlagSubmission"),
     };
   }
   const { projectId, type, reason } = parsed.data;
@@ -506,13 +530,12 @@ export async function flagProject(
 
   try {
     if (config.isPaused) {
-      return { success: false, error: "Judging is currently paused" };
+      return { success: false, error: t("common.judgingPaused") };
     }
     if (config.phase !== "MAIN_EXPO") {
       return {
         success: false,
-        error:
-          "Judging is not currently in the main expo phase, please contact a volunteer if you believe this is a mistake",
+        error: t("common.notInMainExpo"),
       };
     }
 
@@ -526,7 +549,7 @@ export async function flagProject(
         columns: { id: true },
       });
       if (!activeVisit) {
-        throw new Error("Active project visit not found");
+        throw new Error(t("visits.activeVisitNotFound"));
       }
 
       const trimmedReason = reason?.trim();
@@ -589,7 +612,7 @@ export async function flagProject(
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : "Failed to flag project.",
+      error: getErrorMessage(err, t("visits.flagFailed")),
     };
   }
 }
@@ -600,32 +623,38 @@ export async function judgeProject(
   | { success: true; previousProjectId: string | null }
   | { success: false; error: string }
 > {
-  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
-  const parsed = judgeProjectInputSchema.safeParse(input);
+  const [{ judgeInfo, config }, t, validationErrorMap] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+    getValidationErrorMap(),
+  ]);
+  const parsed = judgeProjectInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid evaluation payload",
+      error:
+        parsed.error.issues[0]?.message ?? t("visits.invalidEvaluationPayload"),
     };
   }
   const { currentProjectId, rating, comment, challengeRatings } = parsed.data;
 
   try {
     if (config.isPaused) {
-      return { success: false, error: "Judging is currently paused" };
+      return { success: false, error: t("common.judgingPaused") };
     }
     if (config.phase !== "MAIN_EXPO") {
       return {
         success: false,
-        error:
-          "Judging is not currently in the main expo phase, please contact a volunteer if you believe this is a mistake",
+        error: t("common.notInMainExpo"),
       };
     }
 
     if (judgeInfo.track === null) {
       return {
         success: false,
-        error: "Judge does not have a track assigned",
+        error: t("visits.noTrackAssigned"),
       };
     }
 
@@ -636,19 +665,17 @@ export async function judgeProject(
         },
       });
       if (!currentProject) {
-        throw new Error("Current project not found");
+        throw new Error(t("visits.currentProjectNotFound"));
       }
       if (currentProject.track !== judgeInfo.track) {
-        throw new Error("Judge is not assigned to the current project's track");
+        throw new Error(t("visits.wrongTrack"));
       }
 
       if (challengeRatings) {
         const validChallengeIds = new Set(currentProject.challengeIds ?? []);
         for (const challengeId of Object.keys(challengeRatings)) {
           if (!validChallengeIds.has(challengeId)) {
-            throw new Error(
-              `Project is not entered in challenge "${challengeId}"`,
-            );
+            throw new Error(t("visits.projectNotInChallenge", { challengeId }));
           }
         }
       }
@@ -662,7 +689,7 @@ export async function judgeProject(
         },
       });
       if (!activeVisit) {
-        throw new Error("Active track visit not found for this project");
+        throw new Error(t("visits.activeTrackVisitNotFound"));
       }
 
       /*
@@ -682,12 +709,10 @@ export async function judgeProject(
       const derivedPreviousProjectId = previousVisit?.currentProjectId ?? null;
 
       if (derivedPreviousProjectId === null && rating !== null) {
-        throw new Error("First judged project cannot have a comparison rating");
+        throw new Error(t("visits.firstProjectNoRating"));
       }
       if (derivedPreviousProjectId !== null && rating === null) {
-        throw new Error(
-          "Comparison rating is required after the first judged project",
-        );
+        throw new Error(t("visits.ratingRequired"));
       }
 
       await tx
@@ -729,8 +754,7 @@ export async function judgeProject(
   } catch (err) {
     return {
       success: false,
-      error:
-        err instanceof Error ? err.message : "Failed to submit evaluation.",
+      error: getErrorMessage(err, t("visits.submitEvaluationFailed")),
     };
   }
 }

@@ -9,6 +9,7 @@ import {
 } from "bun:test";
 import { auth } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
+import { getStandaloneFormatter, getStandaloneTranslator } from "@/lib/i18n";
 import { saveBlogPostSchema } from "@/types/schemas/blog";
 
 const mockHeaders = mock(async () => new Headers());
@@ -18,6 +19,22 @@ const mockDel = mock(async (_url: string) => {});
 
 mock.module("next/headers", () => ({
   headers: mockHeaders,
+}));
+
+mock.module("next-intl/server", () => ({
+  getTranslations: (
+    namespaceOrOpts?: string | { locale?: string; namespace?: string },
+  ) => {
+    if (typeof namespaceOrOpts === "string") {
+      return getStandaloneTranslator(namespaceOrOpts as never);
+    }
+    return getStandaloneTranslator(
+      namespaceOrOpts?.namespace as never,
+      namespaceOrOpts?.locale,
+    );
+  },
+  getFormatter: (opts?: { locale?: string }) =>
+    getStandaloneFormatter(opts?.locale),
 }));
 
 mock.module("next/cache", () => ({

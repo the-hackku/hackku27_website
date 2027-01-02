@@ -2,12 +2,14 @@
 
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { getTranslations } from "next-intl/server";
 import {
   judgeInfo as judgeInfoTable,
   judgePodium as judgePodiumTable,
   projectVisit as projectVisitTable,
 } from "@/db/schema";
 import { db } from "@/lib/db";
+import { getValidationErrorMap } from "@/lib/i18n-validation";
 import { fitTrackRanking, type TrackComparison } from "@/lib/judging";
 import {
   isComparisonRating,
@@ -99,6 +101,7 @@ async function computeAndSeedJudgePodium(judgeId: string) {
     .slice(0, Math.min(4, rankedIndices.length))
     .map((index) => projects[index]);
 
+  const t = await getTranslations("judging");
   const inserted = await db.transaction(async (tx) => {
     // Re-check lock status inside the transaction to prevent racing with submitJudgePodium.
     const currentJudge = await tx.query.judgeInfo.findFirst({
@@ -106,7 +109,7 @@ async function computeAndSeedJudgePodium(judgeId: string) {
       columns: { isPodiumLocked: true },
     });
     if (currentJudge?.isPodiumLocked) {
-      throw new Error("Podium is already locked and cannot be regenerated");
+      throw new Error(t("podium.lockedCannotRegenerate"));
     }
 
     await tx
@@ -134,14 +137,16 @@ async function computeAndSeedJudgePodium(judgeId: string) {
 }
 
 export async function getJudgePodium() {
-  const { userId, config } = await getAuthenticatedJudgingUser();
+  const [{ userId, config }, t] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+  ]);
 
   try {
     if (config.phase !== "PODIUM") {
       return {
         success: false as const,
-        error:
-          "Judging is not currently in the podium phase, please contact a volunteer if you believe this is a mistake",
+        error: t("common.notInPodium"),
       };
     }
 
@@ -167,13 +172,13 @@ export async function getJudgePodium() {
       },
     });
     if (!judgeInfo) {
-      return { success: false as const, error: "Judge info not found" };
+      return { success: false as const, error: t("podium.judgeInfoNotFound") };
     }
     return { success: true as const, podium: judgeInfo.judgePodiums };
   } catch (err) {
     return {
       success: false as const,
-      error: getErrorMessage(err, "Failed to load podium."),
+      error: getErrorMessage(err, t("podium.loadFailed")),
     };
   }
 }
@@ -200,13 +205,16 @@ export type JudgePodiumWorkspaceData =
     };
 
 export async function getJudgePodiumWorkspaceData(): Promise<JudgePodiumWorkspaceData> {
-  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
+  const [{ judgeInfo, config }, t] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+  ]);
 
   try {
     if (config.phase !== "PODIUM") {
       return {
         success: false,
-        error: "Judging is not currently in the podium phase.",
+        error: t("common.notInPodiumShort"),
       };
     }
 
@@ -285,39 +293,38 @@ export async function getJudgePodiumWorkspaceData(): Promise<JudgePodiumWorkspac
   } catch (err) {
     return {
       success: false,
-      error:
-        err instanceof Error
-          ? err.message
-          : "Failed to load podium workspace data.",
+      error: getErrorMessage(err, t("podium.loadWorkspaceFailed")),
     };
   }
 }
 
 export async function generateJudgePodium() {
-  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
+  const [{ judgeInfo, config }, t] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+  ]);
 
   try {
     if (config.isPaused) {
-      return { success: false as const, error: "Judging is currently paused" };
+      return { success: false as const, error: t("common.judgingPaused") };
     }
     if (config.phase !== "PODIUM") {
       return {
         success: false as const,
-        error:
-          "Judging is not currently in the podium phase, please contact a volunteer if you believe this is a mistake",
+        error: t("common.notInPodium"),
       };
     }
 
     if (judgeInfo.track === null) {
       return {
         success: false as const,
-        error: "Only track judges have a Phase 2 podium",
+        error: t("podium.trackJudgesOnly"),
       };
     }
     if (judgeInfo.isPodiumLocked) {
       return {
         success: false as const,
-        error: "Podium is already locked and cannot be regenerated",
+        error: t("podium.lockedCannotRegenerate"),
       };
     }
 
@@ -326,7 +333,7 @@ export async function generateJudgePodium() {
   } catch (err) {
     return {
       success: false as const,
-      error: getErrorMessage(err, "Failed to generate podium."),
+      error: getErrorMessage(err, t("podium.generateFailed")),
     };
   }
 }
@@ -337,38 +344,43 @@ export async function updateJudgePodium(
   | { success: true; podium: (typeof judgePodiumTable.$inferSelect)[] }
   | { success: false; error: string }
 > {
-  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
-  const parsed = updateJudgePodiumInputSchema.safeParse(input);
+  const [{ judgeInfo, config }, t, validationErrorMap] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+    getValidationErrorMap(),
+  ]);
+  const parsed = updateJudgePodiumInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid podium selection",
+      error: parsed.error.issues[0]?.message ?? t("podium.invalidSelection"),
     };
   }
   const { projectIds } = parsed.data;
 
   try {
     if (config.isPaused) {
-      return { success: false, error: "Judging is currently paused" };
+      return { success: false, error: t("common.judgingPaused") };
     }
     if (config.phase !== "PODIUM") {
       return {
         success: false,
-        error:
-          "Judging is not currently in the podium phase, please contact a volunteer if you believe this is a mistake",
+        error: t("common.notInPodium"),
       };
     }
 
     if (judgeInfo.track === null) {
       return {
         success: false,
-        error: "Only track judges have a Phase 2 podium",
+        error: t("podium.trackJudgesOnly"),
       };
     }
     if (judgeInfo.isPodiumLocked) {
       return {
         success: false,
-        error: "Podium is already locked and cannot be modified",
+        error: t("podium.lockedCannotModify"),
       };
     }
 
@@ -392,20 +404,20 @@ export async function updateJudgePodium(
     if (expectedPodiumSize === 0) {
       return {
         success: false,
-        error: "You have no completed project visits to rank",
+        error: t("podium.noCompletedVisitsToRank"),
       };
     }
     if (projectIds.length !== expectedPodiumSize) {
       return {
         success: false,
-        error: `Podium must contain exactly ${expectedPodiumSize} project${expectedPodiumSize === 1 ? "" : "s"}`,
+        error: t("podium.exactProjectCount", { count: expectedPodiumSize }),
       };
     }
     for (const projectId of projectIds) {
       if (!visitedProjectIds.has(projectId)) {
         return {
           success: false,
-          error: "Podium can only include projects you have completed judging",
+          error: t("podium.onlyCompletedProjects"),
         };
       }
     }
@@ -416,7 +428,7 @@ export async function updateJudgePodium(
         columns: { isPodiumLocked: true },
       });
       if (currentJudge?.isPodiumLocked) {
-        throw new Error("Podium is already locked and cannot be modified");
+        throw new Error(t("podium.lockedCannotModify"));
       }
 
       await tx
@@ -440,7 +452,7 @@ export async function updateJudgePodium(
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : "Failed to update podium.",
+      error: getErrorMessage(err, t("podium.updateFailed")),
     };
   }
 }
@@ -450,15 +462,21 @@ export async function submitJudgePodium(
 ): Promise<
   { success: true; isPodiumLocked: true } | { success: false; error: string }
 > {
-  const { judgeInfo, config } = await getAuthenticatedJudgingUser();
+  const [{ judgeInfo, config }, t, validationErrorMap] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+    getValidationErrorMap(),
+  ]);
 
   let providedProjectIds: string[] | null = null;
   if (input !== undefined) {
-    const parsed = updateJudgePodiumInputSchema.safeParse(input);
+    const parsed = updateJudgePodiumInputSchema.safeParse(input, {
+      error: validationErrorMap,
+    });
     if (!parsed.success) {
       return {
         success: false,
-        error: parsed.error.issues[0]?.message ?? "Invalid podium rankings",
+        error: parsed.error.issues[0]?.message ?? t("podium.invalidRankings"),
       };
     }
     providedProjectIds = parsed.data.projectIds;
@@ -466,24 +484,23 @@ export async function submitJudgePodium(
 
   try {
     if (config.isPaused) {
-      return { success: false, error: "Judging is currently paused" };
+      return { success: false, error: t("common.judgingPaused") };
     }
     if (config.phase !== "PODIUM") {
       return {
         success: false,
-        error:
-          "Judging is not currently in the podium phase, please contact a volunteer if you believe this is a mistake",
+        error: t("common.notInPodium"),
       };
     }
 
     if (judgeInfo.track === null) {
       return {
         success: false,
-        error: "Only track judges have a Phase 2 podium",
+        error: t("podium.trackJudgesOnly"),
       };
     }
     if (judgeInfo.isPodiumLocked) {
-      return { success: false, error: "Podium is already locked" };
+      return { success: false, error: t("podium.alreadyLocked") };
     }
 
     await db.transaction(async (tx) => {
@@ -504,20 +521,20 @@ export async function submitJudgePodium(
       const expectedPodiumSize = Math.min(4, visitedProjectIds.size);
 
       if (expectedPodiumSize === 0) {
-        throw new Error("You have no completed project visits to submit");
+        throw new Error(t("podium.noCompletedVisitsToSubmit"));
       }
 
       if (providedProjectIds !== null) {
         if (providedProjectIds.length !== expectedPodiumSize) {
           throw new Error(
-            `Podium must have exactly ${expectedPodiumSize} ranked project${expectedPodiumSize === 1 ? "" : "s"} before submitting`,
+            t("podium.exactRankedCountBeforeSubmit", {
+              count: expectedPodiumSize,
+            }),
           );
         }
         for (const projectId of providedProjectIds) {
           if (!visitedProjectIds.has(projectId)) {
-            throw new Error(
-              "Podium contains a project you have not completed judging",
-            );
+            throw new Error(t("podium.containsUncompletedProject"));
           }
         }
 
@@ -542,14 +559,14 @@ export async function submitJudgePodium(
 
         if (currentPodium.length !== expectedPodiumSize) {
           throw new Error(
-            `Podium must have exactly ${expectedPodiumSize} ranked project${expectedPodiumSize === 1 ? "" : "s"} before submitting`,
+            t("podium.exactRankedCountBeforeSubmit", {
+              count: expectedPodiumSize,
+            }),
           );
         }
         for (const entry of currentPodium) {
           if (!visitedProjectIds.has(entry.projectId)) {
-            throw new Error(
-              "Podium contains a project you have not completed judging",
-            );
+            throw new Error(t("podium.containsUncompletedProject"));
           }
         }
       }
@@ -567,7 +584,7 @@ export async function submitJudgePodium(
         .returning({ id: judgeInfoTable.id });
 
       if (!locked) {
-        throw new Error("Podium is already locked");
+        throw new Error(t("podium.alreadyLocked"));
       }
     });
 
@@ -576,7 +593,7 @@ export async function submitJudgePodium(
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : "Failed to submit podium.",
+      error: getErrorMessage(err, t("podium.submitFailed")),
     };
   }
 }

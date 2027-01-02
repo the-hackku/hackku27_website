@@ -25,6 +25,9 @@ env.local
 out/
 next-env.d.ts
 
+# next-intl generated message declarations
+translations/**/*.d.json.ts
+
 # production
 build/
 

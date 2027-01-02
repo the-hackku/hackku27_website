@@ -1,6 +1,6 @@
 "use server";
 
-import { headers } from "next/headers";
+import { getTranslations } from "next-intl/server";
 import {
   type RoomTheme,
   reservationRequest as reservationRequestTable,
@@ -8,7 +8,7 @@ import {
   themedRoomReservation as themedRoomReservationTable,
   type UserSelect,
 } from "@/db/schema";
-import { auth, getAuthorizedSession } from "@/lib/auth/auth";
+import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
 
 // import {
@@ -42,14 +42,14 @@ export async function createReservationRequest(input: {
 
     return reservation;
   } catch (error: unknown) {
+    const t = await getTranslations("reservations");
     if (error instanceof Error) {
       // e.g., user already has a reservation (unique constraint), or other DB error
-      throw new Error(
-        error.message || "Failed to create reservation request.",
-        { cause: error },
-      );
+      throw new Error(error.message || t("errors.createFailed"), {
+        cause: error,
+      });
     }
-    throw new Error("Failed to create reservation request.", { cause: error });
+    throw new Error(t("errors.createFailed"), { cause: error });
   }
 }
 
@@ -71,14 +71,16 @@ export async function createThemedRoomReservation(data: {
     },
   });
 
+  const t = await getTranslations("reservations");
+
   if (existing) {
-    throw new Error("That theme and time slot is already taken.");
+    throw new Error(t("errors.slotTaken"));
   }
   const user = await db.query.user.findFirst({
     where: { id: session.session.userId },
   });
   if (!user) {
-    throw new Error("User not found.");
+    throw new Error(t("errors.userNotFound"));
   }
   const aggEmails = `${user.email}, ${data.memberEmails}`;
   const reservation = await db.insert(themedRoomReservationTable).values({

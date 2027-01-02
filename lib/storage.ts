@@ -3,6 +3,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { PutBlobResult } from "@vercel/blob";
 import { del as vercelDel, put as vercelPut } from "@vercel/blob";
+import { getStandaloneTranslator } from "@/lib/i18n";
 
 const LOCAL_UPLOADS_ROOT = path.join(process.cwd(), "public", "uploads");
 const LEADING_SLASHES_REGEX = /^\/+/;
@@ -34,12 +35,15 @@ function appendRandomSuffix(relativePathname: string): string {
   return parsed.dir ? `${parsed.dir}/${suffixedBase}` : suffixedBase;
 }
 
-function resolveInsideUploadsRoot(relativePathname: string): string {
+async function resolveInsideUploadsRoot(
+  relativePathname: string,
+): Promise<string> {
   const fullPath = path.resolve(LOCAL_UPLOADS_ROOT, relativePathname);
   const rootWithSep = `${LOCAL_UPLOADS_ROOT}${path.sep}`;
 
   if (fullPath !== LOCAL_UPLOADS_ROOT && !fullPath.startsWith(rootWithSep)) {
-    throw new Error("Invalid upload path.");
+    const t = await getStandaloneTranslator("uploads");
+    throw new Error(t("errors.invalidPath"));
   }
 
   return fullPath;
@@ -120,7 +124,8 @@ export async function put(
 
   const normalized = normalizeRelativePathname(pathname);
   if (!normalized) {
-    throw new Error("Upload pathname cannot be empty.");
+    const t = await getStandaloneTranslator("uploads");
+    throw new Error(t("errors.emptyPathname"));
   }
 
   const shouldAddSuffix = options.addRandomSuffix !== false;
@@ -128,7 +133,7 @@ export async function put(
     ? appendRandomSuffix(normalized)
     : normalized;
 
-  const destination = resolveInsideUploadsRoot(finalPathname);
+  const destination = await resolveInsideUploadsRoot(finalPathname);
   await mkdir(path.dirname(destination), { recursive: true });
 
   const bytes = await bodyToBytes(body);
@@ -166,7 +171,7 @@ export async function del(
       if (!normalized) {
         return;
       }
-      const fullPath = resolveInsideUploadsRoot(normalized);
+      const fullPath = await resolveInsideUploadsRoot(normalized);
       await rm(fullPath, { force: true });
     }),
   );

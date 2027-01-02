@@ -2,9 +2,11 @@
 
 import { eq, like } from "drizzle-orm";
 import { revalidatePath, updateTag } from "next/cache";
+import { getTranslations } from "next-intl/server";
 import { blogs } from "@/db/schema";
 import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
+import { getValidationErrorMap } from "@/lib/i18n-validation";
 import { del } from "@/lib/storage";
 import { slugifyTitle } from "@/lib/utils";
 import {
@@ -107,11 +109,18 @@ export async function saveBlogPost(
     { blog_posts: [isUpdate ? "manage" : "create"] },
   );
 
-  const parsed = saveBlogPostSchema.safeParse(input);
+  const [t, validationErrorMap] = await Promise.all([
+    getTranslations("blog"),
+    getValidationErrorMap(),
+  ]);
+
+  const parsed = saveBlogPostSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid blog post data.",
+      error: parsed.error.issues[0]?.message ?? t("errors.invalidPostData"),
     };
   }
 
@@ -121,7 +130,7 @@ export async function saveBlogPost(
   if (!id && published) {
     return {
       success: false,
-      error: "Please save the post as a draft before publishing.",
+      error: t("errors.saveDraftBeforePublishing"),
     };
   }
 
@@ -138,7 +147,7 @@ export async function saveBlogPost(
     });
 
     if (!existing) {
-      return { success: false, error: "Blog post not found." };
+      return { success: false, error: t("errors.postNotFound") };
     }
 
     const nextLastEditorId =
@@ -226,7 +235,7 @@ export async function saveBlogPost(
     }
   }
 
-  return { success: false, error: "Could not allocate a unique blog slug." };
+  return { success: false, error: t("errors.slugAllocationFailed") };
 }
 
 export async function updateBlogMetadata(
@@ -236,12 +245,18 @@ export async function updateBlogMetadata(
     { skipCache: true },
     { blog_posts: ["manage"] },
   );
+  const [t, validationErrorMap] = await Promise.all([
+    getTranslations("blog"),
+    getValidationErrorMap(),
+  ]);
 
-  const parsed = updateBlogMetadataSchema.safeParse(input);
+  const parsed = updateBlogMetadataSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid metadata.",
+      error: parsed.error.issues[0]?.message ?? t("errors.invalidMetadata"),
     };
   }
 
@@ -260,7 +275,7 @@ export async function updateBlogMetadata(
   });
 
   if (!existing) {
-    return { success: false, error: "Blog post not found." };
+    return { success: false, error: t("errors.postNotFound") };
   }
 
   const nextLastEditorId =
@@ -314,11 +329,18 @@ export async function toggleBlogPublished(
     { blog_posts: ["manage"] },
   );
 
-  const parsed = toggleBlogPublishedSchema.safeParse(input);
+  const [t, validationErrorMap] = await Promise.all([
+    getTranslations("blog"),
+    getValidationErrorMap(),
+  ]);
+
+  const parsed = toggleBlogPublishedSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid request.",
+      error: parsed.error.issues[0]?.message ?? t("errors.invalidRequest"),
     };
   }
 
@@ -331,7 +353,7 @@ export async function toggleBlogPublished(
   });
 
   if (!existing) {
-    return { success: false, error: "Blog post not found." };
+    return { success: false, error: t("errors.postNotFound") };
   }
 
   const nextLastEditorId =
@@ -359,11 +381,18 @@ export async function deleteBlogPost(
 ): Promise<ActionResult<{ id: string }>> {
   await getAuthorizedSession({ skipCache: true }, { blog_posts: ["delete"] });
 
-  const parsed = deleteBlogPostSchema.safeParse(input);
+  const [t, validationErrorMap] = await Promise.all([
+    getTranslations("blog"),
+    getValidationErrorMap(),
+  ]);
+
+  const parsed = deleteBlogPostSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid request.",
+      error: parsed.error.issues[0]?.message ?? t("errors.invalidRequest"),
     };
   }
 
@@ -375,7 +404,7 @@ export async function deleteBlogPost(
   });
 
   if (!existing) {
-    return { success: false, error: "Blog post not found." };
+    return { success: false, error: t("errors.postNotFound") };
   }
 
   const urlsToDelete = new Set<string>();

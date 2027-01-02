@@ -1,5 +1,6 @@
 import { and, eq, isNull, lte, or } from "drizzle-orm";
 import { forbidden } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 import type { RoomAndChallengeAnalysis } from "@/app/actions/judging/admin/analysis";
 import { judging } from "@/constants";
 import {
@@ -191,6 +192,7 @@ export async function advanceFinalsPanelToNextProject(params: {
     }
   | { success: false; error: string }
 > {
+  const t = await getTranslations("judging");
   const { panelId, actorId, config, analysis, challengeNameById, auditAction } =
     params;
 
@@ -203,7 +205,7 @@ export async function advanceFinalsPanelToNextProject(params: {
 
   const targetPanel = allPanels.find((p) => p.id === panelId);
   if (!targetPanel) {
-    return { success: false, error: "Finals panel not found" };
+    return { success: false, error: t("finals.panelNotFound") };
   }
 
   const targetTracks = getPanelTracks(targetPanel);
@@ -291,7 +293,7 @@ export async function advanceFinalsPanelToNextProject(params: {
       success: true,
       nextProject: null,
       completedAll: false,
-      message: "No finalists are assigned to this panel yet.",
+      message: t("finals.noFinalistsAssigned"),
     };
   }
 
@@ -314,8 +316,7 @@ export async function advanceFinalsPanelToNextProject(params: {
       success: true,
       nextProject: null,
       completedAll: true,
-      message:
-        "All finalists for this panel have been visited! You can now select winners.",
+      message: t("finals.allFinalistsVisited"),
     };
   }
 
@@ -372,8 +373,7 @@ export async function advanceFinalsPanelToNextProject(params: {
       success: true,
       nextProject: null,
       completedAll: false,
-      message:
-        "All remaining finalists are currently being visited by other panels. Check ready again once a table opens up.",
+      message: t("finals.allRemainingBusy"),
     };
   }
 
@@ -449,7 +449,10 @@ export async function advanceFinalsPanelToNextProject(params: {
         success: true,
         nextProject: toJudgingProjectDTO(acquired),
         completedAll: false,
-        message: `Moved to ${acquired.name} (Table ${acquired.location ?? "TBD"})`,
+        message: t("finals.movedToProject", {
+          projectName: acquired.name,
+          location: acquired.location ?? t("labels.tbd"),
+        }),
       };
     }
   }
@@ -458,7 +461,6 @@ export async function advanceFinalsPanelToNextProject(params: {
     success: true,
     nextProject: null,
     completedAll: false,
-    message:
-      "Another panel just claimed the available table. Please try advancing again.",
+    message: t("finals.tableJustClaimed"),
   };
 }

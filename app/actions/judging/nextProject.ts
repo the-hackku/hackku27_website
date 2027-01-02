@@ -2,6 +2,7 @@
 
 import { and, arrayContains, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { getTranslations } from "next-intl/server";
 import { getAuthenticatedJudgingUser } from "@/app/actions/judging/judging";
 import { judging } from "@/constants";
 import {
@@ -602,9 +603,8 @@ async function routeSponsorJudge(
   );
 
   if (eligible.length === 0) {
-    throw new Error(
-      "No eligible sponsor projects are currently available. Please try again soon.",
-    );
+    const t = await getTranslations("judging");
+    throw new Error(t("routing.noEligibleSponsorProjects"));
   }
 
   // Group by sponsor visit count ascending so unvisited entrants are seen first, shuffling ties.
@@ -634,9 +634,8 @@ async function routeSponsorJudge(
   });
 
   if (!locked) {
-    throw new Error(
-      "Could not lock an available sponsor project right now. Please try again soon.",
-    );
+    const t = await getTranslations("judging");
+    throw new Error(t("routing.lockSponsorProjectFailed"));
   }
   return locked;
 }
@@ -775,9 +774,8 @@ async function routeTrackJudge(
   );
 
   if (eligible.length === 0) {
-    throw new Error(
-      "No eligible projects are currently available in your track. Please try again soon.",
-    );
+    const t = await getTranslations("judging");
+    throw new Error(t("routing.noEligibleTrackProjects"));
   }
 
   const tier2Params: Tier2ScoreParams = {
@@ -852,9 +850,8 @@ async function routeTrackJudge(
   });
 
   if (!locked) {
-    throw new Error(
-      "Could not lock an available project right now. Please try again soon.",
-    );
+    const t = await getTranslations("judging");
+    throw new Error(t("routing.lockTrackProjectFailed"));
   }
   return locked;
 }
@@ -875,13 +872,15 @@ export type NextProjectResult =
     };
 
 export async function getNextProject(): Promise<NextProjectResult> {
-  const { judgeInfo, config: judgingConfig } =
-    await getAuthenticatedJudgingUser();
+  const [{ judgeInfo, config: judgingConfig }, t] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+  ]);
 
   if (!judgeInfo.isPresent) {
     return {
       success: false,
-      error: "You must check in before requesting a project.",
+      error: t("routing.mustCheckIn"),
     };
   }
 
@@ -889,8 +888,7 @@ export async function getNextProject(): Promise<NextProjectResult> {
     if (judgingConfig.isPaused) {
       return {
         success: false,
-        error:
-          "Judging is currently paused. Please wait for an organizer announcement.",
+        error: t("common.judgingPausedAnnouncement"),
       };
     }
     if (judgingConfig.phase === "PODIUM") {
@@ -902,15 +900,13 @@ export async function getNextProject(): Promise<NextProjectResult> {
     ) {
       return {
         success: false,
-        error:
-          "Main expo judging has not started yet. Please press this button once organizers announce that judging has begun.",
+        error: t("routing.mainExpoNotStarted"),
       };
     }
     if (judgingConfig.phase !== "MAIN_EXPO") {
       return {
         success: false,
-        error:
-          "Main expo judging has concluded. Please check with a volunteer for next steps.",
+        error: t("routing.mainExpoConcluded"),
       };
     }
 
@@ -959,7 +955,7 @@ export async function getNextProject(): Promise<NextProjectResult> {
       } else {
         return {
           success: false,
-          error: "Judge does not have a track or sponsor challenge assigned.",
+          error: t("routing.noTrackOrSponsor"),
         };
       }
     } else {
@@ -975,10 +971,7 @@ export async function getNextProject(): Promise<NextProjectResult> {
   } catch (err) {
     return {
       success: false,
-      error:
-        err instanceof Error
-          ? err.message
-          : "Could not assign a project right now. Please try again soon.",
+      error: err instanceof Error ? err.message : t("routing.assignFailed"),
     };
   }
 }

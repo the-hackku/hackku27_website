@@ -1,0 +1,102 @@
+{
+  "admin": {
+    "judging": {
+      "common": {
+        "invalidInput": "Invalid input.",
+        "invalidProjectId": "Invalid project ID.",
+        "projectNotFound": "Project not found.",
+        "userNotFound": "User not found.",
+        "invalidSponsorChallenge": "Invalid sponsor challenge.",
+        "generalTrack": "General Track",
+        "themeTrack": "Theme Track",
+        "thisChallenge": "This challenge"
+      },
+      "challenges": {
+        "invalidDetails": "Invalid challenge details.",
+        "invalidId": "Invalid challenge ID.",
+        "notFound": "Challenge not found.",
+        "createFailed": "Failed to create challenge.",
+        "updateFailed": "Failed to update challenge.",
+        "deleteFailed": "Failed to delete challenge.",
+        "removeProjectFailed": "Failed to remove project from challenge."
+      },
+      "judges": {
+        "invalidId": "Invalid judge ID.",
+        "profileNotFound": "Judge profile not found.",
+        "updatePresenceFailed": "Failed to update judge presence.",
+        "invalidSetupInput": "Invalid judge setup input.",
+        "profileAlreadyExists": "Judge profile already exists for this user.",
+        "sponsorChallengeNotFound": "Sponsor challenge not found.",
+        "notSponsorChallenge": "Selected challenge is not a sponsor challenge.",
+        "setupFailed": "Failed to set up judge profile.",
+        "batchPresenceFailed": "Failed to batch update judge presence.",
+        "invalidBatchSetupInput": "Invalid batch setup input.",
+        "allHaveProfiles": "All selected users already have judge profiles.",
+        "batchSetupFailed": "Failed to batch create judge profiles.",
+        "invalidAssignment": "Invalid assignment.",
+        "updateAssignmentFailed": "Failed to update judge assignment."
+      },
+      "lifecycle": {
+        "cannotPauseInPhase": "Cannot pause judging while in phase {phase}.",
+        "alreadyPaused": "Judging is already paused.",
+        "pauseFailed": "Failed to pause judging.",
+        "cannotResumeInPhase": "Cannot resume judging while in phase {phase}.",
+        "notPaused": "Judging is not paused.",
+        "resumeFailed": "Failed to resume judging.",
+        "invalidPhase": "Invalid judging phase.",
+        "alreadyInPhase": "Judging is already in phase {phase}.",
+        "endedOnlyReturnToFinals": "Judging has ended and can only return to Finals.",
+        "startBeforeLaterPhase": "Open Check-In or start Main Expo before moving to a later phase.",
+        "transitionFailed": "Failed to transition judging phase."
+      },
+      "panels": {
+        "invalidInput": "Invalid panel input.",
+        "invalidUpdate": "Invalid panel update.",
+        "invalidId": "Invalid panel ID.",
+        "notFound": "Panel not found.",
+        "membersMissing": "One or more selected panel members do not exist.",
+        "challengesMissing": "One or more selected challenges do not exist.",
+        "sponsorChallengeNotAllowed": "Sponsor challenge \"{challengeName}\" cannot be assigned to a finals panel.",
+        "trackAlreadyAssigned": "{trackLabel} is already assigned to another panel.",
+        "challengeAlreadyAssigned": "\"{challengeName}\" is already assigned to another panel.",
+        "createFailed": "Failed to create panel.",
+        "updateFailed": "Failed to update panel.",
+        "forceAdvanceOnlyFinals": "Force moving a panel to the next project is only available during the Finals phase.",
+        "forceAdvanceFailed": "Failed to advance panel to the next project."
+      },
+      "projects": {
+        "invalidDisqualificationInput": "Invalid disqualification input.",
+        "disqualifyFailed": "Failed to disqualify project.",
+        "requalifyFailed": "Failed to requalify project.",
+        "unlockFailed": "Failed to unlock project.",
+        "clearAbsentFailed": "Failed to clear absent flag.",
+        "invalidFlagId": "Invalid flag ID.",
+        "clearFlagFailed": "Failed to clear flag.",
+        "clearFlagsFailed": "Failed to clear flags.",
+        "invalidPriorityInput": "Invalid priority input.",
+        "updatePriorityFailed": "Failed to update project priority.",
+        "invalidTableLocation": "Invalid table location.",
+        "tableAlreadyAssigned": "Table \"{location}\" is already assigned to \"{projectName}\".",
+        "updateLocationFailed": "Failed to update table location.",
+        "autoAssignTablesFailed": "Failed to auto-assign table locations.",
+        "batchDisqualifyFailed": "Failed to batch disqualify projects."
+      },
+      "rehearsal": {
+        "invalidOptions": "Invalid rehearsal options.",
+        "alreadyActive": "Rehearsal mode is already active.",
+        "onlyBeforeMainExpo": "Rehearsal mode can only be started before Main Expo begins (Not Started or Check-In).",
+        "cannotStartAfterComparisons": "Rehearsal mode cannot be started after comparisons have already been made.",
+        "startFailed": "Failed to start rehearsal mode.",
+        "invalidJudgeInput": "Invalid rehearsal judge input.",
+        "judgesOnlyInRehearsal": "Rehearsal judges can only be added while in Rehearsal Mode.",
+        "userAlreadyHasJudgeProfile": "This user already has a judge profile.",
+        "addJudgeFailed": "Failed to add rehearsal judge.",
+        "simulationOnlyInRehearsal": "Visit simulation is only available in Rehearsal Mode.",
+        "noTrackJudgesToSimulate": "No track judges available to simulate visits. Add or check in at least one track judge first.",
+        "simulateFailed": "Failed to simulate rehearsal visits.",
+        "notActive": "Rehearsal mode is not active.",
+        "exitFailed": "Failed to exit rehearsal mode."
+      }
+    }
+  }
+}

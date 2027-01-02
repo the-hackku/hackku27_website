@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Guidance for agents when working in this repo (HackKU hackathon platform). Stack: **Next.js 16 App Router, React 19, TypeScript 6, Tailwind 4, shadcn/ui (+ Base UI), Drizzle ORM (v1 RC, relations v2) on PostgreSQL, Better Auth, Zod 4, react-hook-form, Biome**. Details on auth live in `docs/auth.md` — read it before touching auth/RBAC.
+Guidance for agents when working in this repo (HackKU hackathon platform). Stack: **Next.js 16 App Router, React 19, TypeScript 6, Tailwind 4, shadcn/ui (+ Base UI), Drizzle ORM (v1 RC, relations v2) on PostgreSQL, Better Auth, Zod 4, react-hook-form, next-intl, Biome**. Details on auth live in `docs/auth.md` and i18n in `docs/i18n.md` — read them before touching auth/RBAC or localization.
 
 ## Commands & Workflow
 
@@ -13,6 +13,7 @@ bun run build          # next build
 bun run start          # next start
 bun run fix            # biome check --write . (lint + format; there is no separate lint/format script)
 bun run fix:error      # same, errors only
+bun run i18n:lint      # eloqnt lint (static i18n analysis)
 bun run db:up          # docker compose up -d (local Postgres)
 bun run db:down        # docker compose down -v  (DESTROYS volumes/data)
 bun run db:dev         # drizzle-kit push (sync schema directly; local dev only)
@@ -41,7 +42,13 @@ bun run db:seed        # bun ./db/seed.ts
   - `email/` — React Email-style templates (`MagicLink.tsx`).
   - `hooks/` — client hooks (`use-mobile`).
   - Root-level shared components: `Header`, `Footer`, `ScheduleGrid`, `ScannerComponent`, `UserQRCode`, etc.
-- `lib/` — `db.ts` (Drizzle client w/ relations), `auth/` (`auth.ts` server, `auth-client.ts` client, `permissions.ts` RBAC), `resend.ts`, `utils.ts`.
+- `lib/` — `db.ts` (Drizzle client w/ relations), `i18n.ts` (`next-intl` request config, cookie locale, shared `formats`), `auth/` (`auth.ts` server, `auth-client.ts` client, `permissions.ts` RBAC), `resend.ts`, `utils.ts`.
+- `translations/` — `next-intl` JSON catalogs (no locale-based URL routing; locale is stored in the `locale` cookie, defaulting/falling back to `en`):
+  - `translations/<feature>/<locale>.json` — backend/shared feature strings (e.g., `translations/common/en.json`).
+  - `translations/admin/<feature>/<locale>.json` — admin-related strings, split by feature subpath.
+  - `translations/email/<email_name>/<locale>.json` — transactional email templates.
+  - `translations/pages/<path>/<locale>.json` — page-specific UI strings.
+- `.eloqnt/config.ts` — `@eloqnt/cli` configuration for local static linting (`bun run i18n:lint`).
 - `db/` — `schema.ts`, `relations.ts`, `seed.ts`. `types/` — shared types and Zod schemas (`types/schemas/participant.ts`, `types/form.ts`, `types/oauth/`). `constants.ts` — app constants (e.g. `supportEmail`). `scripts/` — one-off exports. `docs/` — reference docs.
 - Placement: a new feature = route in `app/<feature>/page.tsx` (server component, does auth) → UI in `components/pages/` or a feature folder → mutations in `app/actions/<feature>.ts` → Zod schema in `types/schemas/` → tables in `db/schema.ts`.
 
@@ -90,6 +97,24 @@ Drizzle on Postgres via `lib/db.ts` (`drizzle-orm/bun-sql`, `relations` from `db
 - Domain: `participantInfo` (1:1 registration data for a user), `event`, `checkin` (attendance per user/event), `scanAttempt` (QR scan log), `travelReimbursement` + `reimbursementInvite`, `organization`/`member`/`invitation` (teams), `project`, `themedRoom`/`reservationRequest`/`themedRoomReservation`, `ticket`, `infoPageContent`.
 - Conventions: every new table must be registered in the `schema` object **and** given relations in `db/relations.ts` (`defineRelations` with `r.one`/`r.many`), otherwise `db.query.<table>` won't work. Don't use `.references`-less FKs silently—mirror existing patterns when adding tables.
 - Auth-adjacent tables passed to the adapter in `lib/auth/auth.ts` must be added there if Better Auth needs them.
+
+## Internationalization (`next-intl`)
+
+Full reference in `docs/i18n.md`.
+
+- **No locale-based routing**: Locale is tracked via the `locale` cookie in `lib/i18n.ts` (`getRequestConfig`), with constants (`cookieName`, `supportedLocales`, `defaultLocale`, `defaultTimeZone`) in `constants.ts`. Treat all locales generically in tooling/config (do not special-case `en` in build scripts or `next.config.ts`).
+- **Translation layout**:
+  - Backend features: `translations/<feature>/<locale>.json`
+  - Admin features: `translations/admin/<feature>/<locale>.json`
+  - Emails: `translations/email/<email_name>/<locale>.json`
+  - Pages: `translations/pages/<path>/<locale>.json`
+- **Type safety**: `global.d.ts` augments `next-intl`'s `AppConfig` with `Locale`, `Messages`, and `Formats`. `next.config.ts` enables `experimental.createMessagesDeclaration` for all `translations/**/*.json` files (generating gitignored `*.d.json.ts` files with `allowArbitraryExtensions: true` in `tsconfig.json`) so ICU message arguments are strictly type-checked. When adding a new translation file, register it in `lib/i18n.ts` (`loadMessages`) and `global.d.ts` (`AppMessages`).
+- **Environment usage**:
+  - Async Server Components, Server Actions, Route Handlers, and Metadata: use `getTranslations`, `getFormatter`, `getLocale`, `getTimeZone` from `next-intl/server`. Use `hasLocale` from `next-intl` to validate explicit locale inputs.
+  - Non-request contexts (emails, scripts, background jobs, pure helpers/unit tests): use `createTranslator` / `createFormatter` (and `t.markup` for HTML strings) from `use-intl/core`.
+  - Numbers & date/times: use `formats` in `lib/i18n.ts` (via `getFormatter()` or ICU `{val, number, ...}` / `{date, date, ...}`); keep raw numbers and ISO timestamps for DB storage, API math/charts, and sorting.
+  - Zod validation: prefer keeping schemas locale-agnostic and passing a request-scoped `error` map to `safeParse(data, { error })`.
+- **Linting (`@eloqnt/cli`)**: Run `bun run i18n:lint` to statically check keys, arguments, and catalogs. **Never** use `@eloqnt/cli`'s AI or paid features (`eloqnt translate`, `eloqnt review`, `eloqnt login`).
 
 ## Integrations & Emails
 

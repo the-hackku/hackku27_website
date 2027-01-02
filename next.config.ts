@@ -1,4 +1,17 @@
 import type { NextConfig } from "next";
+import createNextIntlPlugin from "next-intl/plugin";
+
+const translationFiles = Array.from(
+  new Bun.Glob("translations/**/*.json").scanSync(),
+  (file) => `./${file}`,
+);
+
+const withNextIntl = createNextIntlPlugin({
+  requestConfig: "./lib/i18n.ts",
+  experimental: {
+    createMessagesDeclaration: translationFiles,
+  },
+});
 
 const nextConfig: NextConfig = {
   cacheComponents: true,
@@ -53,4 +66,4 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default withNextIntl(nextConfig);

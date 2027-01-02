@@ -2,9 +2,11 @@
 
 import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { getTranslations } from "next-intl/server";
 import { getJudgingAuditLogType } from "@/app/actions/judging/admin/adminJudging";
 import {
   formatPanelLabel,
+  getErrorMessage,
   getPanelChallengeIds,
   getPanelTracks,
 } from "@/app/actions/judging/judging";
@@ -17,6 +19,7 @@ import {
 import { logAuditEvent } from "@/lib/auditLog";
 import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
+import { getValidationErrorMap } from "@/lib/i18n-validation";
 import {
   type BatchSetJudgePresenceInput,
   type BatchSetupJudgeInfoInput,
@@ -34,13 +37,19 @@ import {
 } from "@/types/schemas/judging";
 
 export async function getJudgeJudgingDetails(input: JudgeInfoIdInput) {
-  await getAuthorizedSession({ skipCache: true }, { judging: ["view"] });
+  const [, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["view"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
-  const parsed = judgeInfoIdInputSchema.safeParse(input);
+  const parsed = judgeInfoIdInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false as const,
-      error: parsed.error.issues[0]?.message ?? "Invalid judge ID",
+      error: parsed.error.issues[0]?.message ?? t("judges.invalidId"),
     };
   }
 
@@ -175,16 +184,19 @@ export async function getJudgeJudgingDetails(input: JudgeInfoIdInput) {
 export async function adminSetJudgePresence(
   input: SetJudgePresenceInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
-  const parsed = setJudgePresenceInputSchema.safeParse(input);
+  const parsed = setJudgePresenceInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid input",
+      error: parsed.error.issues[0]?.message ?? t("common.invalidInput"),
     };
   }
 
@@ -195,7 +207,7 @@ export async function adminSetJudgePresence(
       columns: { id: true },
     });
     if (!judge) {
-      return { success: false, error: "Judge profile not found" };
+      return { success: false, error: t("judges.profileNotFound") };
     }
 
     await db.transaction(async (tx) => {
@@ -239,8 +251,7 @@ export async function adminSetJudgePresence(
   } catch (err) {
     return {
       success: false,
-      error:
-        err instanceof Error ? err.message : "Failed to update judge presence",
+      error: getErrorMessage(err, t("judges.updatePresenceFailed")),
     };
   }
 }
@@ -250,16 +261,19 @@ export async function adminSetupJudgeInfo(
 ): Promise<
   { success: true; judgeInfoId: string } | { success: false; error: string }
 > {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
-  const parsed = setupJudgeInfoInputSchema.safeParse(input);
+  const parsed = setupJudgeInfoInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid judge setup input",
+      error: parsed.error.issues[0]?.message ?? t("judges.invalidSetupInput"),
     };
   }
 
@@ -278,12 +292,12 @@ export async function adminSetupJudgeInfo(
     ]);
 
     if (!targetUser) {
-      return { success: false, error: "User not found" };
+      return { success: false, error: t("common.userNotFound") };
     }
     if (existingJudge) {
       return {
         success: false,
-        error: "Judge profile already exists for this user",
+        error: t("judges.profileAlreadyExists"),
       };
     }
 
@@ -293,12 +307,12 @@ export async function adminSetupJudgeInfo(
         columns: { id: true, isSponsor: true },
       });
       if (!challenge) {
-        return { success: false, error: "Sponsor challenge not found" };
+        return { success: false, error: t("judges.sponsorChallengeNotFound") };
       }
       if (!challenge.isSponsor) {
         return {
           success: false,
-          error: "Selected challenge is not a sponsor challenge",
+          error: t("judges.notSponsorChallenge"),
         };
       }
     }
@@ -336,8 +350,7 @@ export async function adminSetupJudgeInfo(
   } catch (err) {
     return {
       success: false,
-      error:
-        err instanceof Error ? err.message : "Failed to set up judge profile",
+      error: getErrorMessage(err, t("judges.setupFailed")),
     };
   }
 }
@@ -347,16 +360,19 @@ export async function batchSetJudgePresence(
 ): Promise<
   { success: true; count: number } | { success: false; error: string }
 > {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
-  const parsed = batchSetJudgePresenceInputSchema.safeParse(input);
+  const parsed = batchSetJudgePresenceInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid input",
+      error: parsed.error.issues[0]?.message ?? t("common.invalidInput"),
     };
   }
 
@@ -416,10 +432,7 @@ export async function batchSetJudgePresence(
   } catch (err) {
     return {
       success: false,
-      error:
-        err instanceof Error
-          ? err.message
-          : "Failed to batch update judge presence",
+      error: getErrorMessage(err, t("judges.batchPresenceFailed")),
     };
   }
 }
@@ -429,16 +442,20 @@ export async function batchSetupJudgeInfo(
 ): Promise<
   { success: true; count: number } | { success: false; error: string }
 > {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
-  const parsed = batchSetupJudgeInfoInputSchema.safeParse(input);
+  const parsed = batchSetupJudgeInfoInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid batch setup input",
+      error:
+        parsed.error.issues[0]?.message ?? t("judges.invalidBatchSetupInput"),
     };
   }
 
@@ -451,7 +468,7 @@ export async function batchSetupJudgeInfo(
         columns: { id: true, isSponsor: true },
       });
       if (!challenge?.isSponsor) {
-        return { success: false, error: "Invalid sponsor challenge" };
+        return { success: false, error: t("common.invalidSponsorChallenge") };
       }
     }
 
@@ -469,7 +486,7 @@ export async function batchSetupJudgeInfo(
     if (missingUserIds.length === 0) {
       return {
         success: false,
-        error: "All selected users already have judge profiles",
+        error: t("judges.allHaveProfiles"),
       };
     }
 
@@ -510,10 +527,7 @@ export async function batchSetupJudgeInfo(
   } catch (err) {
     return {
       success: false,
-      error:
-        err instanceof Error
-          ? err.message
-          : "Failed to batch create judge profiles",
+      error: getErrorMessage(err, t("judges.batchSetupFailed")),
     };
   }
 }
@@ -521,16 +535,19 @@ export async function batchSetupJudgeInfo(
 export async function adminUpdateJudgeAssignment(
   input: UpdateJudgeAssignmentInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
-  const parsed = updateJudgeAssignmentInputSchema.safeParse(input);
+  const parsed = updateJudgeAssignmentInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid assignment",
+      error: parsed.error.issues[0]?.message ?? t("judges.invalidAssignment"),
     };
   }
 
@@ -542,7 +559,7 @@ export async function adminUpdateJudgeAssignment(
         columns: { id: true, isSponsor: true },
       });
       if (!challenge?.isSponsor) {
-        return { success: false, error: "Invalid sponsor challenge" };
+        return { success: false, error: t("common.invalidSponsorChallenge") };
       }
     }
 
@@ -561,7 +578,7 @@ export async function adminUpdateJudgeAssignment(
       .returning({ id: judgeInfoTable.id });
 
     if (!updated) {
-      return { success: false, error: "Judge profile not found" };
+      return { success: false, error: t("judges.profileNotFound") };
     }
 
     await logAuditEvent({
@@ -581,10 +598,7 @@ export async function adminUpdateJudgeAssignment(
   } catch (err) {
     return {
       success: false,
-      error:
-        err instanceof Error
-          ? err.message
-          : "Failed to update judge assignment",
+      error: getErrorMessage(err, t("judges.updateAssignmentFailed")),
     };
   }
 }

@@ -2,6 +2,7 @@
 
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { getTranslations } from "next-intl/server";
 import { getJudgingAuditLogType } from "@/app/actions/judging/admin/adminJudging";
 import { computeRoomAndChallengeAnalysis } from "@/app/actions/judging/admin/analysis";
 import {
@@ -22,6 +23,7 @@ import {
 import { logAuditEvent } from "@/lib/auditLog";
 import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
+import { getValidationErrorMap } from "@/lib/i18n-validation";
 import type { AdminActionResult } from "@/types/actions";
 import type { JudgingProjectDTO } from "@/types/components/judging";
 import {
@@ -65,17 +67,20 @@ function buildLegacyPanelFields(
 export async function createJudgingPanel(
   input: CreatePanelInput,
 ): Promise<AdminActionResult<{ panel: JudgeInfoSelect }>> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
   try {
-    const parsed = createPanelInputSchema.safeParse(input);
+    const parsed = createPanelInputSchema.safeParse(input, {
+      error: validationErrorMap,
+    });
     if (!parsed.success) {
       return {
         success: false,
-        error: parsed.error.issues[0]?.message ?? "Invalid panel input",
+        error: parsed.error.issues[0]?.message ?? t("panels.invalidInput"),
       };
     }
     const config = await getOrCreateJudgingConfig();
@@ -107,17 +112,19 @@ export async function createJudgingPanel(
 
       if (existingUsers.length !== panelUserIds.length) {
         return {
-          error: "One or more selected panel members do not exist",
+          error: t("panels.membersMissing"),
         };
       }
 
       if (allChallenges.length !== challengeIds.length) {
-        return { error: "One or more selected challenges do not exist" };
+        return { error: t("panels.challengesMissing") };
       }
       const sponsorChallenge = allChallenges.find((c) => c.isSponsor);
       if (sponsorChallenge) {
         return {
-          error: `Sponsor challenge "${sponsorChallenge.name}" cannot be assigned to a finals panel`,
+          error: t("panels.sponsorChallengeNotAllowed", {
+            challengeName: sponsorChallenge.name,
+          }),
         };
       }
 
@@ -130,16 +137,24 @@ export async function createJudgingPanel(
         for (const track of tracks) {
           if (otherTracks.has(track)) {
             return {
-              error: `${track === "GENERAL" ? "General Track" : "Theme Track"} is already assigned to another panel`,
+              error: t("panels.trackAlreadyAssigned", {
+                trackLabel:
+                  track === "GENERAL"
+                    ? t("common.generalTrack")
+                    : t("common.themeTrack"),
+              }),
             };
           }
         }
         const otherChallengeIds = new Set(getPanelChallengeIds(other));
         for (const challengeId of challengeIds) {
           if (otherChallengeIds.has(challengeId)) {
-            const name = challengeNameById.get(challengeId) ?? "This challenge";
+            const name =
+              challengeNameById.get(challengeId) ?? t("common.thisChallenge");
             return {
-              error: `"${name}" is already assigned to another panel`,
+              error: t("panels.challengeAlreadyAssigned", {
+                challengeName: name,
+              }),
             };
           }
         }
@@ -173,7 +188,7 @@ export async function createJudgingPanel(
       return { success: false, error: result.error };
     }
     if (!("panel" in result && result.panel)) {
-      return { success: false, error: "Failed to create panel" };
+      return { success: false, error: t("panels.createFailed") };
     }
 
     await logAuditEvent({
@@ -191,7 +206,7 @@ export async function createJudgingPanel(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to create panel"),
+      error: getErrorMessage(error, t("panels.createFailed")),
     };
   }
 }
@@ -199,17 +214,20 @@ export async function createJudgingPanel(
 export async function updateJudgingPanel(
   input: UpdatePanelInput,
 ): Promise<AdminActionResult<{ panel: JudgeInfoSelect }>> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
   try {
-    const parsed = updatePanelInputSchema.safeParse(input);
+    const parsed = updatePanelInputSchema.safeParse(input, {
+      error: validationErrorMap,
+    });
     if (!parsed.success) {
       return {
         success: false,
-        error: parsed.error.issues[0]?.message ?? "Invalid panel update",
+        error: parsed.error.issues[0]?.message ?? t("panels.invalidUpdate"),
       };
     }
     const { panelId, panelUserIds, tracks, challengeIds } = parsed.data;
@@ -224,7 +242,7 @@ export async function updateJudgingPanel(
         .limit(1);
 
       if (!existingPanel) {
-        return { error: "Panel not found" };
+        return { error: t("panels.notFound") };
       }
 
       const [existingUsers, targetChallenges, otherPanels] = await Promise.all([
@@ -255,16 +273,18 @@ export async function updateJudgingPanel(
       ]);
 
       if (existingUsers.length !== panelUserIds.length) {
-        return { error: "One or more selected panel members do not exist" };
+        return { error: t("panels.membersMissing") };
       }
 
       if (targetChallenges.length !== challengeIds.length) {
-        return { error: "One or more selected challenges do not exist" };
+        return { error: t("panels.challengesMissing") };
       }
       const sponsorChallenge = targetChallenges.find((c) => c.isSponsor);
       if (sponsorChallenge) {
         return {
-          error: `Sponsor challenge "${sponsorChallenge.name}" cannot be assigned to a finals panel`,
+          error: t("panels.sponsorChallengeNotAllowed", {
+            challengeName: sponsorChallenge.name,
+          }),
         };
       }
 
@@ -277,16 +297,24 @@ export async function updateJudgingPanel(
         for (const track of tracks) {
           if (otherTracks.has(track)) {
             return {
-              error: `${track === "GENERAL" ? "General Track" : "Theme Track"} is already assigned to another panel`,
+              error: t("panels.trackAlreadyAssigned", {
+                trackLabel:
+                  track === "GENERAL"
+                    ? t("common.generalTrack")
+                    : t("common.themeTrack"),
+              }),
             };
           }
         }
         const otherChallengeIds = new Set(getPanelChallengeIds(other));
         for (const challengeId of challengeIds) {
           if (otherChallengeIds.has(challengeId)) {
-            const name = challengeNameById.get(challengeId) ?? "This challenge";
+            const name =
+              challengeNameById.get(challengeId) ?? t("common.thisChallenge");
             return {
-              error: `"${name}" is already assigned to another panel`,
+              error: t("panels.challengeAlreadyAssigned", {
+                challengeName: name,
+              }),
             };
           }
         }
@@ -324,7 +352,7 @@ export async function updateJudgingPanel(
       return { success: false, error: result.error };
     }
     if (!("panel" in result && result.panel)) {
-      return { success: false, error: "Failed to update panel" };
+      return { success: false, error: t("panels.updateFailed") };
     }
 
     await logAuditEvent({
@@ -343,7 +371,7 @@ export async function updateJudgingPanel(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to update panel"),
+      error: getErrorMessage(error, t("panels.updateFailed")),
     };
   }
 }
@@ -357,17 +385,20 @@ export async function forceAdvanceFinalsPanel(
     message: string;
   }>
 > {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
   try {
-    const parsed = finalsPanelIdInputSchema.safeParse(input);
+    const parsed = finalsPanelIdInputSchema.safeParse(input, {
+      error: validationErrorMap,
+    });
     if (!parsed.success) {
       return {
         success: false,
-        error: parsed.error.issues[0]?.message ?? "Invalid panel ID",
+        error: parsed.error.issues[0]?.message ?? t("panels.invalidId"),
       };
     }
 
@@ -375,8 +406,7 @@ export async function forceAdvanceFinalsPanel(
     if (config.phase !== "FINALS") {
       return {
         success: false,
-        error:
-          "Force moving a panel to the next project is only available during the Finals phase",
+        error: t("panels.forceAdvanceOnlyFinals"),
       };
     }
 
@@ -407,10 +437,7 @@ export async function forceAdvanceFinalsPanel(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(
-        error,
-        "Failed to advance panel to the next project",
-      ),
+      error: getErrorMessage(error, t("panels.forceAdvanceFailed")),
     };
   }
 }

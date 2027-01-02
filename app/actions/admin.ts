@@ -1,6 +1,7 @@
 "use server";
 
 import { eq, ilike, or, sql } from "drizzle-orm";
+import { getTranslations } from "next-intl/server";
 import {
   checkin as checkinTable,
   event as eventTable,
@@ -183,6 +184,7 @@ export async function validateQrCode(
     { skipCache: true },
     { checkins: ["perform"] },
   );
+  const t = await getTranslations("admin.checkin");
 
   const admin = await db.query.user.findFirst({
     where: { id: session?.session.userId },
@@ -192,7 +194,7 @@ export async function validateQrCode(
   if (!admin) {
     return {
       success: false,
-      message: "Admin not found.",
+      message: t("adminNotFound"),
     };
   }
 
@@ -218,7 +220,7 @@ export async function validateQrCode(
   if (!user) {
     return {
       success: false,
-      message: "Invalid QR code. No matching user found.",
+      message: t("invalidQrCode"),
     };
   }
 
@@ -237,7 +239,7 @@ export async function validateQrCode(
     });
     return {
       success: false,
-      message: "User has already checked in.",
+      message: t("alreadyCheckedIn"),
     };
   }
 
@@ -258,7 +260,7 @@ export async function validateQrCode(
 
   const fullName = user.participantInfo
     ? `${user.participantInfo.firstName} ${user.participantInfo.lastName}`
-    : "Participant";
+    : t("participantFallback");
 
   const isHighSchoolStudent = Boolean(
     user.participantInfo?.isHighSchoolStudent,
@@ -268,8 +270,10 @@ export async function validateQrCode(
         chaperoneName: `${user.participantInfo?.chaperoneFirstName || ""} ${
           user.participantInfo?.chaperoneLastName || ""
         }`.trim(),
-        chaperoneEmail: user.participantInfo?.chaperoneEmail || "N/A",
-        chaperonePhone: user.participantInfo?.chaperonePhoneNumber || "N/A",
+        chaperoneEmail:
+          user.participantInfo?.chaperoneEmail || t("notAvailable"),
+        chaperonePhone:
+          user.participantInfo?.chaperonePhoneNumber || t("notAvailable"),
       }
     : undefined;
 
@@ -277,7 +281,7 @@ export async function validateQrCode(
     success: true,
     id: user.id,
     name: fullName,
-    message: "User successfully checked in.",
+    message: t("checkedInSuccess"),
     isHighSchoolStudent,
     chaperoneInfo,
   };
@@ -301,6 +305,7 @@ export async function manualCheckIn(
     { skipCache: true },
     { checkins: ["perform"] },
   );
+  const t = await getTranslations("admin.checkin");
 
   const admin = await db.query.user.findFirst({
     where: { id: session?.session.userId },
@@ -310,7 +315,7 @@ export async function manualCheckIn(
   if (!admin) {
     return {
       success: false,
-      message: "Admin/Volunteer not found.",
+      message: t("adminOrVolunteerNotFound"),
     };
   }
 
@@ -338,7 +343,7 @@ export async function manualCheckIn(
   if (!user) {
     return {
       success: false,
-      message: "No matching user found for the given userId.",
+      message: t("userNotFoundForId"),
     };
   }
 
@@ -350,7 +355,7 @@ export async function manualCheckIn(
   if (existingCheckin) {
     return {
       success: false,
-      message: "User has already been checked in for this event.",
+      message: t("alreadyCheckedInForEvent"),
     };
   }
 
@@ -370,7 +375,7 @@ export async function manualCheckIn(
 
   const fullName = user.participantInfo
     ? `${user.participantInfo.firstName} ${user.participantInfo.lastName}`.trim()
-    : "Participant";
+    : t("participantFallback");
 
   const isHighSchoolStudent = Boolean(
     user.participantInfo?.isHighSchoolStudent,
@@ -388,14 +393,15 @@ export async function manualCheckIn(
       chaperoneName: `${user.participantInfo?.chaperoneFirstName ?? ""} ${
         user.participantInfo?.chaperoneLastName ?? ""
       }`.trim(),
-      chaperoneEmail: user.participantInfo?.chaperoneEmail ?? "N/A",
-      chaperonePhone: user.participantInfo?.chaperonePhoneNumber ?? "N/A",
+      chaperoneEmail: user.participantInfo?.chaperoneEmail ?? t("notAvailable"),
+      chaperonePhone:
+        user.participantInfo?.chaperonePhoneNumber ?? t("notAvailable"),
     };
   }
 
   return {
     success: true,
-    message: `Successfully checked in ${fullName}`,
+    message: t("checkedInSuccessWithName", { fullName }),
     name: fullName,
     isHighSchoolStudent,
     chaperoneInfo,
@@ -404,6 +410,7 @@ export async function manualCheckIn(
 
 export async function fetchScanHistory() {
   await getAuthorizedSession({ skipCache: true }, { checkins: ["view"] });
+  const t = await getTranslations("admin.checkin");
 
   const history = await db.query.scanAttempt.findMany({
     with: {
@@ -423,8 +430,8 @@ export async function fetchScanHistory() {
       scan.userUser?.participantInfo?.firstName &&
       scan.userUser?.participantInfo?.lastName
         ? `${scan.userUser.participantInfo.firstName} ${scan.userUser.participantInfo.lastName}`
-        : scan.userUser?.name || "Unknown User",
-    eventName: scan.event?.name || "Unnamed Event",
+        : scan.userUser?.name || t("unknownUser"),
+    eventName: scan.event?.name || t("unnamedEvent"),
     successful: scan.successful,
     timestamp: scan.createdAt.toISOString(),
   }));

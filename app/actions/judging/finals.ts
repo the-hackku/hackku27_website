@@ -2,6 +2,7 @@
 
 import { and, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { getTranslations } from "next-intl/server";
 import { computeRoomAndChallengeAnalysis } from "@/app/actions/judging/admin/analysis";
 import {
   advanceFinalsPanelToNextProject,
@@ -25,6 +26,7 @@ import {
 } from "@/db/schema";
 import { logAuditEvent } from "@/lib/auditLog";
 import { db } from "@/lib/db";
+import { getValidationErrorMap } from "@/lib/i18n-validation";
 import {
   type FinalsPanelAssignmentDTO,
   type FinalsPanelStateDTO,
@@ -79,6 +81,7 @@ export async function buildJudgeFinalsPanelStates(
     memberUsers,
     scopedProjects,
     allChallenges,
+    t,
   ] = await Promise.all([
     computeRoomAndChallengeAnalysis(phase),
     db
@@ -113,6 +116,7 @@ export async function buildJudgeFinalsPanelStates(
     db
       .select({ id: challengeTable.id, name: challengeTable.name })
       .from(challengeTable),
+    getTranslations("judging"),
   ]);
 
   const userNameById = new Map(
@@ -134,7 +138,8 @@ export async function buildJudgeFinalsPanelStates(
     const assignments: FinalsPanelAssignmentDTO[] = [];
 
     for (const track of tracks) {
-      const label = track === "GENERAL" ? "General Track" : "Theme Track";
+      const label =
+        track === "GENERAL" ? t("labels.generalTrack") : t("labels.themeTrack");
       const trackFinalistIds = analysis.tracks[track].shortlist
         .map((p) => p.projectId)
         .filter((id) => projectById.has(id));
@@ -153,7 +158,7 @@ export async function buildJudgeFinalsPanelStates(
           return {
             rank: r.rank,
             projectId: r.projectId,
-            projectName: proj?.name ?? "Unknown Project",
+            projectName: proj?.name ?? t("labels.unknownProject"),
             location: proj?.location ?? null,
           };
         });
@@ -175,7 +180,8 @@ export async function buildJudgeFinalsPanelStates(
     }
 
     for (const challengeId of challengeIds) {
-      const challengeName = challengeNameById.get(challengeId) ?? "Challenge";
+      const challengeName =
+        challengeNameById.get(challengeId) ?? t("labels.challenge");
       const challengeAnalysis = analysis.challenges.find(
         (c) => c.challengeId === challengeId,
       );
@@ -202,7 +208,7 @@ export async function buildJudgeFinalsPanelStates(
           return {
             rank: r.rank,
             projectId: r.projectId,
-            projectName: proj?.name ?? "Unknown Project",
+            projectName: proj?.name ?? t("labels.unknownProject"),
             location: proj?.location ?? null,
           };
         });
@@ -279,7 +285,7 @@ export async function buildJudgeFinalsPanelStates(
     const readySet = new Set(panel.panelReadyUserIds);
     const members = panel.panelUserIds.map((id) => ({
       id,
-      name: userNameById.get(id) ?? "Judge",
+      name: userNameById.get(id) ?? t("labels.judge"),
       isReady: readySet.has(id),
     }));
     const readyCount = members.filter((m) => m.isReady).length;
@@ -309,7 +315,10 @@ export async function getJudgeFinalsState(): Promise<
     }
   | { success: false; error: string }
 > {
-  const { userId, config } = await getAuthenticatedJudgingUser();
+  const [{ userId, config }, t] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+  ]);
   try {
     const panels = await buildJudgeFinalsPanelStates(
       userId,
@@ -325,7 +334,7 @@ export async function getJudgeFinalsState(): Promise<
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to load finals panel state"),
+      error: getErrorMessage(error, t("finals.loadStateFailed")),
     };
   }
 }
@@ -344,23 +353,28 @@ export async function toggleFinalsPanelReady(
     }
   | { success: false; error: string }
 > {
-  const { userId, config } = await getAuthenticatedJudgingUser();
-  const parsed = toggleFinalsPanelReadyInputSchema.safeParse(input);
+  const [{ userId, config }, t, validationErrorMap] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+    getValidationErrorMap(),
+  ]);
+  const parsed = toggleFinalsPanelReadyInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid ready status input",
+      error: parsed.error.issues[0]?.message ?? t("finals.invalidReadyInput"),
     };
   }
 
   if (config.isPaused) {
-    return { success: false, error: "Judging is currently paused" };
+    return { success: false, error: t("common.judgingPaused") };
   }
   if (config.phase !== "FINALS") {
     return {
       success: false,
-      error:
-        "Panel ready check-offs are only available during the Finals phase",
+      error: t("finals.readyOnlyInFinals"),
     };
   }
 
@@ -382,10 +396,10 @@ export async function toggleFinalsPanelReady(
         .for("update");
 
       if (!panel) {
-        return { error: "Finals panel not found" as const };
+        return { error: t("finals.panelNotFound") };
       }
       if (!panel.panelUserIds.includes(userId)) {
-        return { error: "You are not a member of this finals panel" as const };
+        return { error: t("finals.notPanelMember") };
       }
 
       const memberSet = new Set(panel.panelUserIds);
@@ -415,7 +429,7 @@ export async function toggleFinalsPanelReady(
       };
     });
 
-    if ("error" in updateResult && updateResult.error) {
+    if ("error" in updateResult && updateResult.error !== undefined) {
       return { success: false, error: updateResult.error };
     }
 
@@ -466,13 +480,16 @@ export async function toggleFinalsPanelReady(
       readyCount: updateResult.readyCount,
       totalMembers: updateResult.totalMembers,
       message: ready
-        ? `Marked ready (${updateResult.readyCount}/${updateResult.totalMembers} panel members ready).`
-        : "Unmarked ready.",
+        ? t("finals.markedReady", {
+            readyCount: updateResult.readyCount,
+            totalMembers: updateResult.totalMembers,
+          })
+        : t("finals.unmarkedReady"),
     };
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to update ready status"),
+      error: getErrorMessage(error, t("finals.updateReadyFailed")),
     };
   }
 }
@@ -480,22 +497,28 @@ export async function toggleFinalsPanelReady(
 export async function completeFinalsVisit(
   input: CompleteFinalsVisitInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const { userId, config } = await getAuthenticatedJudgingUser();
-  const parsed = completeFinalsVisitInputSchema.safeParse(input);
+  const [{ userId, config }, t, validationErrorMap] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+    getValidationErrorMap(),
+  ]);
+  const parsed = completeFinalsVisitInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid finals visit input",
+      error: parsed.error.issues[0]?.message ?? t("finals.invalidVisitInput"),
     };
   }
 
   if (config.isPaused) {
-    return { success: false, error: "Judging is currently paused" };
+    return { success: false, error: t("common.judgingPaused") };
   }
   if (config.phase !== "FINALS") {
     return {
       success: false,
-      error: "Finals visits can only be updated during the Finals phase",
+      error: t("finals.visitsOnlyInFinals"),
     };
   }
 
@@ -516,12 +539,12 @@ export async function completeFinalsVisit(
     ]);
 
     if (!panel) {
-      return { success: false, error: "Finals panel not found" };
+      return { success: false, error: t("finals.panelNotFound") };
     }
     if (!panel.panelUserIds.includes(userId)) {
       return {
         success: false,
-        error: "You are not a member of this finals panel",
+        error: t("finals.notPanelMember"),
       };
     }
 
@@ -544,7 +567,7 @@ export async function completeFinalsVisit(
       });
 
       if (!activeVisit) {
-        throw new Error("Active finals visit not found for this project");
+        throw new Error(t("finals.activeFinalsVisitNotFound"));
       }
 
       await tx
@@ -593,7 +616,7 @@ export async function completeFinalsVisit(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to update finals visit"),
+      error: getErrorMessage(error, t("finals.updateVisitFailed")),
     };
   }
 }
@@ -605,9 +628,12 @@ export async function renewFinalsProjectLock(input: {
   | { success: true; judgeLockExpiresAt: string }
   | { success: false; error: string }
 > {
-  const { userId, config } = await getAuthenticatedJudgingUser();
+  const [{ userId, config }, t] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+  ]);
   if (config.phase !== "FINALS" || config.isPaused) {
-    return { success: false, error: "Finals not active" };
+    return { success: false, error: t("finals.notActive") };
   }
 
   try {
@@ -620,7 +646,7 @@ export async function renewFinalsProjectLock(input: {
       columns: { id: true, panelUserIds: true },
     });
     if (!panel?.panelUserIds.includes(userId)) {
-      return { success: false, error: "Not a member of this panel" };
+      return { success: false, error: t("finals.notPanelMemberShort") };
     }
 
     const now = new Date();
@@ -647,8 +673,7 @@ export async function renewFinalsProjectLock(input: {
     if (!renewed?.judgeLockExpiresAt) {
       return {
         success: false,
-        error:
-          "Could not extend lock: another panel has already claimed this table.",
+        error: t("finals.extendLockClaimed"),
       };
     }
 
@@ -657,7 +682,7 @@ export async function renewFinalsProjectLock(input: {
       judgeLockExpiresAt: renewed.judgeLockExpiresAt.toISOString(),
     };
   } catch {
-    return { success: false, error: "Failed to extend lock" };
+    return { success: false, error: t("finals.extendLockFailed") };
   }
 }
 
@@ -665,7 +690,10 @@ export async function abandonExpiredFinalsVisit(input: {
   panelId: string;
   projectId: string;
 }): Promise<{ success: true } | { success: false; error: string }> {
-  const { userId, config } = await getAuthenticatedJudgingUser();
+  const [{ userId, config }, t] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+  ]);
   try {
     const panel = await db.query.judgeInfo.findFirst({
       where: {
@@ -676,7 +704,7 @@ export async function abandonExpiredFinalsVisit(input: {
       columns: { id: true, panelUserIds: true },
     });
     if (!panel?.panelUserIds.includes(userId)) {
-      return { success: false, error: "Not a member of this panel" };
+      return { success: false, error: t("finals.notPanelMemberShort") };
     }
 
     await db.transaction(async (tx) => {
@@ -713,7 +741,7 @@ export async function abandonExpiredFinalsVisit(input: {
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to release expired finals visit"),
+      error: getErrorMessage(error, t("finals.releaseExpiredVisitFailed")),
     };
   }
 }
@@ -721,22 +749,29 @@ export async function abandonExpiredFinalsVisit(input: {
 export async function submitFinalsWinners(
   input: SubmitFinalsWinnersInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const { userId, config } = await getAuthenticatedJudgingUser();
-  const parsed = submitFinalsWinnersInputSchema.safeParse(input);
+  const [{ userId, config }, t, validationErrorMap] = await Promise.all([
+    getAuthenticatedJudgingUser(),
+    getTranslations("judging"),
+    getValidationErrorMap(),
+  ]);
+  const parsed = submitFinalsWinnersInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid winner submission",
+      error:
+        parsed.error.issues[0]?.message ?? t("finals.invalidWinnerSubmission"),
     };
   }
 
   if (config.isPaused) {
-    return { success: false, error: "Judging is currently paused" };
+    return { success: false, error: t("common.judgingPaused") };
   }
   if (config.phase !== "FINALS") {
     return {
       success: false,
-      error: "Finals winners can only be submitted during the Finals phase",
+      error: t("finals.winnersOnlyInFinals"),
     };
   }
 
@@ -757,12 +792,12 @@ export async function submitFinalsWinners(
     ]);
 
     if (!panel) {
-      return { success: false, error: "Finals panel not found" };
+      return { success: false, error: t("finals.panelNotFound") };
     }
     if (!panel.panelUserIds.includes(userId)) {
       return {
         success: false,
-        error: "You are not a member of this finals panel",
+        error: t("finals.notPanelMember"),
       };
     }
 
@@ -772,13 +807,13 @@ export async function submitFinalsWinners(
     if (track && !panelTracks.includes(track)) {
       return {
         success: false,
-        error: "This panel is not assigned to that track",
+        error: t("finals.panelNotAssignedTrack"),
       };
     }
     if (challengeId && !panelChallengeIds.includes(challengeId)) {
       return {
         success: false,
-        error: "This panel is not assigned to that challenge",
+        error: t("finals.panelNotAssignedChallenge"),
       };
     }
 
@@ -803,7 +838,7 @@ export async function submitFinalsWinners(
     if (finalistIds.length === 0) {
       return {
         success: false,
-        error: "No finalists found for this assignment",
+        error: t("finals.noFinalistsForAssignment"),
       };
     }
 
@@ -818,7 +853,9 @@ export async function submitFinalsWinners(
     if (unvisitedCount > 0) {
       return {
         success: false,
-        error: `Visit all finalists for this category before selecting winners (${unvisitedCount} remaining).`,
+        error: t("finals.visitAllFinalistsFirst", {
+          remaining: unvisitedCount,
+        }),
       };
     }
 
@@ -827,7 +864,7 @@ export async function submitFinalsWinners(
       if (!finalistSet.has(pid)) {
         return {
           success: false,
-          error: "Every selected winner must be a finalist for this category",
+          error: t("finals.mustBeCategoryFinalist"),
         };
       }
     }
@@ -838,8 +875,8 @@ export async function submitFinalsWinners(
       return {
         success: false,
         error: isChallenge
-          ? "Select exactly 1 first-place winner for this challenge"
-          : `Select ${expectedCount} winner${expectedCount === 1 ? "" : "s"} for this track`,
+          ? t("finals.selectChallengeWinner")
+          : t("finals.selectTrackWinners", { count: expectedCount }),
       };
     }
 
@@ -916,7 +953,7 @@ export async function submitFinalsWinners(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to submit finals winners"),
+      error: getErrorMessage(error, t("finals.submitWinnersFailed")),
     };
   }
 }
@@ -924,36 +961,43 @@ export async function submitFinalsWinners(
 export async function setSponsorWinner(
   input: SetSponsorWinnerInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const { userId, judgeInfo, config } = await getAuthenticatedJudgingUser();
-  const parsed = setSponsorWinnerInputSchema.safeParse(input);
+  const [{ userId, judgeInfo, config }, t, validationErrorMap] =
+    await Promise.all([
+      getAuthenticatedJudgingUser(),
+      getTranslations("judging"),
+      getValidationErrorMap(),
+    ]);
+  const parsed = setSponsorWinnerInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid project selection",
+      error:
+        parsed.error.issues[0]?.message ?? t("finals.invalidProjectSelection"),
     };
   }
 
   if (config.isPaused) {
-    return { success: false, error: "Judging is currently paused" };
+    return { success: false, error: t("common.judgingPaused") };
   }
   if (config.phase !== "PODIUM" && config.phase !== "FINALS") {
     return {
       success: false,
-      error:
-        "Sponsor winners can only be set during the Podium or Finals phases",
+      error: t("finals.sponsorWinnersPhase"),
     };
   }
 
   if (!judgeInfo?.sponsorAssignmentId) {
     return {
       success: false,
-      error: "You are not assigned to a sponsor challenge",
+      error: t("finals.notAssignedSponsorChallenge"),
     };
   }
 
   const challengeId = judgeInfo.sponsorAssignmentId;
   const challengeName =
-    judgeInfo.sponsorAssignment?.name ?? "Sponsor Challenge";
+    judgeInfo.sponsorAssignment?.name ?? t("labels.sponsorChallenge");
 
   try {
     const project = await db.query.project.findFirst({
@@ -970,12 +1014,12 @@ export async function setSponsorWinner(
     });
 
     if (!project) {
-      return { success: false, error: "Selected project not found" };
+      return { success: false, error: t("finals.selectedProjectNotFound") };
     }
     if (!project.challengeIds?.includes(challengeId)) {
       return {
         success: false,
-        error: "Selected project is not entered in your sponsor challenge",
+        error: t("finals.projectNotInSponsorChallenge"),
       };
     }
 
@@ -1020,7 +1064,7 @@ export async function setSponsorWinner(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to save sponsor winner"),
+      error: getErrorMessage(error, t("finals.saveSponsorWinnerFailed")),
     };
   }
 }

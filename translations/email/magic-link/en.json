@@ -1,0 +1,16 @@
+{
+  "email": {
+    "magicLink": {
+      "subject": "Your HackKU Sign-In Link",
+      "header": "Welcome to HackKU!",
+      "heading": "Sign in to HackKU",
+      "intro": "Access your HackKU account with the button below:",
+      "button": "Sign in",
+      "pinIntro": "If you wish to log in on a different device, you can use the following PIN code:",
+      "expiry": "This PIN code is valid for {minutes, number, integer} {minutes, plural, one {minute} other {minutes}}. If it expires, please request a new sign-in code.",
+      "generatedAt": "This request was generated at {timestamp}.",
+      "ignoreNotice": "If you didn't request this, please ignore this email or reach out to us at",
+      "copyright": "© {year} HackKU. All rights reserved."
+    }
+  }
+}

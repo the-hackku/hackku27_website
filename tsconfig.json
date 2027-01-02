@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
     "lib": ["dom", "dom.iterable", "esnext"],
+    "allowArbitraryExtensions": true,
     "allowJs": false,
     "skipLibCheck": true,
     "strict": true,
@@ -26,12 +27,10 @@
   },
   "include": [
     "next-env.d.ts",
+    ".eloqnt/**/*.ts",
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",
-    "scripts/fromsheets.js",
-    "app/reimbursement",
-    "scripts/zipResumes.js",
     ".next/dev/types/**/*.ts"
   ],
   "exclude": ["node_modules", ".next"]

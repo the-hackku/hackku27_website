@@ -54,3 +54,13 @@ export const judging = {
     ],
   },
 } as const;
+
+export const i18n = {
+  cookieName: "locale",
+  supportedLocales: ["en"] as const,
+  defaultLocale: "en",
+  defaultTimeZone: "America/Chicago",
+  cookieMaxAgeSeconds: 60 * 60 * 24 * 365,
+} as const;
+
+export type AppLocale = (typeof i18n.supportedLocales)[number];

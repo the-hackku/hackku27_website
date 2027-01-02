@@ -2,6 +2,7 @@
 
 import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { getTranslations } from "next-intl/server";
 import { getJudgingAuditLogType } from "@/app/actions/judging/admin/adminJudging";
 import {
   getErrorMessage,
@@ -16,6 +17,7 @@ import {
 import { logAuditEvent } from "@/lib/auditLog";
 import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
+import { getValidationErrorMap } from "@/lib/i18n-validation";
 import type { AdminActionResult } from "@/types/actions";
 import {
   type BatchDisqualifyProjectsInput,
@@ -37,18 +39,22 @@ import {
 export async function disqualifyProject(
   input: DisqualifyProjectInput,
 ): Promise<AdminActionResult<{ project: ProjectSelect }>> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { projects: ["disqualify"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { projects: ["disqualify"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
   try {
-    const parsed = disqualifyProjectInputSchema.safeParse(input);
+    const parsed = disqualifyProjectInputSchema.safeParse(input, {
+      error: validationErrorMap,
+    });
     if (!parsed.success) {
       return {
         success: false,
         error:
-          parsed.error.issues[0]?.message ?? "Invalid disqualification input",
+          parsed.error.issues[0]?.message ??
+          t("projects.invalidDisqualificationInput"),
       };
     }
     const { projectId, reason } = parsed.data;
@@ -83,7 +89,7 @@ export async function disqualifyProject(
     });
 
     if (!updated) {
-      return { success: false, error: "Project not found" };
+      return { success: false, error: t("common.projectNotFound") };
     }
 
     await logAuditEvent({
@@ -101,7 +107,7 @@ export async function disqualifyProject(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to disqualify project"),
+      error: getErrorMessage(error, t("projects.disqualifyFailed")),
     };
   }
 }
@@ -109,17 +115,20 @@ export async function disqualifyProject(
 export async function requalifyProject(
   input: ProjectIdInput,
 ): Promise<AdminActionResult<{ project: ProjectSelect }>> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { projects: ["disqualify"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { projects: ["disqualify"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
   try {
-    const parsed = projectIdInputSchema.safeParse(input);
+    const parsed = projectIdInputSchema.safeParse(input, {
+      error: validationErrorMap,
+    });
     if (!parsed.success) {
       return {
         success: false,
-        error: parsed.error.issues[0]?.message ?? "Invalid project ID",
+        error: parsed.error.issues[0]?.message ?? t("common.invalidProjectId"),
       };
     }
     const { projectId } = parsed.data;
@@ -134,7 +143,7 @@ export async function requalifyProject(
       .returning();
 
     if (!updated) {
-      return { success: false, error: "Project not found" };
+      return { success: false, error: t("common.projectNotFound") };
     }
 
     await logAuditEvent({
@@ -152,7 +161,7 @@ export async function requalifyProject(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to requalify project"),
+      error: getErrorMessage(error, t("projects.requalifyFailed")),
     };
   }
 }
@@ -163,17 +172,20 @@ export async function adminUnlockProject(input: ProjectIdInput): Promise<
     unlockedJudgeId: string | null;
   }>
 > {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
   try {
-    const parsed = projectIdInputSchema.safeParse(input);
+    const parsed = projectIdInputSchema.safeParse(input, {
+      error: validationErrorMap,
+    });
     if (!parsed.success) {
       return {
         success: false,
-        error: parsed.error.issues[0]?.message ?? "Invalid project ID",
+        error: parsed.error.issues[0]?.message ?? t("common.invalidProjectId"),
       };
     }
     const { projectId } = parsed.data;
@@ -213,7 +225,7 @@ export async function adminUnlockProject(input: ProjectIdInput): Promise<
     });
 
     if (!result) {
-      return { success: false, error: "Project not found" };
+      return { success: false, error: t("common.projectNotFound") };
     }
 
     await logAuditEvent({
@@ -231,7 +243,7 @@ export async function adminUnlockProject(input: ProjectIdInput): Promise<
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to unlock project"),
+      error: getErrorMessage(error, t("projects.unlockFailed")),
     };
   }
 }
@@ -240,17 +252,20 @@ export async function adminUnlockProject(input: ProjectIdInput): Promise<
 export async function clearProjectAbsent(
   input: ProjectIdInput,
 ): Promise<AdminActionResult<{ project: ProjectSelect }>> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
   try {
-    const parsed = projectIdInputSchema.safeParse(input);
+    const parsed = projectIdInputSchema.safeParse(input, {
+      error: validationErrorMap,
+    });
     if (!parsed.success) {
       return {
         success: false,
-        error: parsed.error.issues[0]?.message ?? "Invalid project ID",
+        error: parsed.error.issues[0]?.message ?? t("common.invalidProjectId"),
       };
     }
     const { projectId } = parsed.data;
@@ -262,7 +277,7 @@ export async function clearProjectAbsent(
       .returning();
 
     if (!updated) {
-      return { success: false, error: "Project not found" };
+      return { success: false, error: t("common.projectNotFound") };
     }
 
     await logAuditEvent({
@@ -280,7 +295,7 @@ export async function clearProjectAbsent(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to clear absent flag"),
+      error: getErrorMessage(error, t("projects.clearAbsentFailed")),
     };
   }
 }
@@ -288,16 +303,19 @@ export async function clearProjectAbsent(
 export async function clearProjectFlag(
   input: ClearProjectFlagInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
-  const parsed = clearProjectFlagInputSchema.safeParse(input);
+  const parsed = clearProjectFlagInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid flag ID",
+      error: parsed.error.issues[0]?.message ?? t("projects.invalidFlagId"),
     };
   }
 
@@ -320,7 +338,7 @@ export async function clearProjectFlag(
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : "Failed to clear flag",
+      error: getErrorMessage(err, t("projects.clearFlagFailed")),
     };
   }
 }
@@ -328,16 +346,19 @@ export async function clearProjectFlag(
 export async function clearAllProjectFlags(
   input: ProjectIdInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
-  const parsed = projectIdInputSchema.safeParse(input);
+  const parsed = projectIdInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid project ID",
+      error: parsed.error.issues[0]?.message ?? t("common.invalidProjectId"),
     };
   }
 
@@ -360,7 +381,7 @@ export async function clearAllProjectFlags(
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : "Failed to clear flags",
+      error: getErrorMessage(err, t("projects.clearFlagsFailed")),
     };
   }
 }
@@ -368,17 +389,21 @@ export async function clearAllProjectFlags(
 export async function setProjectPriority(
   input: SetProjectPriorityInput,
 ): Promise<AdminActionResult<{ project: ProjectSelect }>> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
   try {
-    const parsed = setProjectPriorityInputSchema.safeParse(input);
+    const parsed = setProjectPriorityInputSchema.safeParse(input, {
+      error: validationErrorMap,
+    });
     if (!parsed.success) {
       return {
         success: false,
-        error: parsed.error.issues[0]?.message ?? "Invalid priority input",
+        error:
+          parsed.error.issues[0]?.message ?? t("projects.invalidPriorityInput"),
       };
     }
     const { projectId, mode, visitLimit } = parsed.data;
@@ -397,7 +422,7 @@ export async function setProjectPriority(
       .returning();
 
     if (!updated) {
-      return { success: false, error: "Project not found" };
+      return { success: false, error: t("common.projectNotFound") };
     }
 
     await logAuditEvent({
@@ -420,7 +445,7 @@ export async function setProjectPriority(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to update project priority"),
+      error: getErrorMessage(error, t("projects.updatePriorityFailed")),
     };
   }
 }
@@ -428,17 +453,21 @@ export async function setProjectPriority(
 export async function updateProjectLocation(
   input: UpdateProjectLocationInput,
 ): Promise<AdminActionResult<{ project: ProjectSelect }>> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
   try {
-    const parsed = updateProjectLocationInputSchema.safeParse(input);
+    const parsed = updateProjectLocationInputSchema.safeParse(input, {
+      error: validationErrorMap,
+    });
     if (!parsed.success) {
       return {
         success: false,
-        error: parsed.error.issues[0]?.message ?? "Invalid table location",
+        error:
+          parsed.error.issues[0]?.message ?? t("projects.invalidTableLocation"),
       };
     }
     const { projectId } = parsed.data;
@@ -463,7 +492,10 @@ export async function updateProjectLocation(
       if (collision) {
         return {
           success: false,
-          error: `Table "${normalizedLocation}" is already assigned to "${collision.name}"`,
+          error: t("projects.tableAlreadyAssigned", {
+            location: normalizedLocation,
+            projectName: collision.name,
+          }),
         };
       }
     }
@@ -475,7 +507,7 @@ export async function updateProjectLocation(
       .returning();
 
     if (!updated) {
-      return { success: false, error: "Project not found" };
+      return { success: false, error: t("common.projectNotFound") };
     }
 
     await logAuditEvent({
@@ -493,7 +525,7 @@ export async function updateProjectLocation(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to update table location"),
+      error: getErrorMessage(error, t("projects.updateLocationFailed")),
     };
   }
 }
@@ -501,10 +533,10 @@ export async function updateProjectLocation(
 export async function autoAssignProjectTables(): Promise<
   { success: true; count: number } | { success: false; error: string }
 > {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+  ]);
 
   try {
     const config = await getOrCreateJudgingConfig();
@@ -559,7 +591,7 @@ export async function autoAssignProjectTables(): Promise<
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to auto-assign table locations"),
+      error: getErrorMessage(error, t("projects.autoAssignTablesFailed")),
     };
   }
 }
@@ -569,16 +601,19 @@ export async function batchDisqualifyProjects(
 ): Promise<
   { success: true; count: number } | { success: false; error: string }
 > {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { projects: ["disqualify"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { projects: ["disqualify"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
-  const parsed = batchDisqualifyProjectsInputSchema.safeParse(input);
+  const parsed = batchDisqualifyProjectsInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid input",
+      error: parsed.error.issues[0]?.message ?? t("common.invalidInput"),
     };
   }
 
@@ -629,7 +664,7 @@ export async function batchDisqualifyProjects(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to batch disqualify projects"),
+      error: getErrorMessage(error, t("projects.batchDisqualifyFailed")),
     };
   }
 }
@@ -639,16 +674,19 @@ export async function batchClearProjectFlags(
 ): Promise<
   { success: true; count: number } | { success: false; error: string }
 > {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
-  const parsed = batchProjectIdsInputSchema.safeParse(input);
+  const parsed = batchProjectIdsInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid input",
+      error: parsed.error.issues[0]?.message ?? t("common.invalidInput"),
     };
   }
 
@@ -673,7 +711,7 @@ export async function batchClearProjectFlags(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to clear flags"),
+      error: getErrorMessage(error, t("projects.clearFlagsFailed")),
     };
   }
 }

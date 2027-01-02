@@ -1,0 +1,11 @@
+{
+  "errors": {
+    "filenameRequired": "Filename is required.",
+    "fileDataRequired": "File data is required.",
+    "uploadFailed": "File upload failed.",
+    "fileTooLarge": "File exceeds the {maxSizeMb, number, integer}MB upload limit.",
+    "unsupportedFileType": "Unsupported file type. Only standard image and audio formats are allowed.",
+    "invalidPath": "Invalid upload path.",
+    "emptyPathname": "Upload pathname cannot be empty."
+  }
+}

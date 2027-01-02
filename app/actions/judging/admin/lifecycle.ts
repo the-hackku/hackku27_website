@@ -2,6 +2,7 @@
 
 import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { getTranslations } from "next-intl/server";
 import {
   getErrorMessage,
   getOrCreateJudgingConfig,
@@ -16,6 +17,7 @@ import {
 import { logAuditEvent } from "@/lib/auditLog";
 import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
+import { getValidationErrorMap } from "@/lib/i18n-validation";
 import type { AdminActionResult } from "@/types/actions";
 import {
   type TransitionJudgingPhaseInput,
@@ -25,10 +27,10 @@ import {
 export async function pauseJudging(): Promise<
   AdminActionResult<{ config: JudgingConfigSelect }>
 > {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+  ]);
 
   try {
     const current = await getOrCreateJudgingConfig();
@@ -36,11 +38,11 @@ export async function pauseJudging(): Promise<
     if (current.phase === "NOT_STARTED" || current.phase === "ENDED") {
       return {
         success: false,
-        error: `Cannot pause judging while in phase ${current.phase}`,
+        error: t("lifecycle.cannotPauseInPhase", { phase: current.phase }),
       };
     }
     if (current.isPaused) {
-      return { success: false, error: "Judging is already paused" };
+      return { success: false, error: t("lifecycle.alreadyPaused") };
     }
 
     const [updated] = await db
@@ -64,7 +66,7 @@ export async function pauseJudging(): Promise<
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to pause judging"),
+      error: getErrorMessage(error, t("lifecycle.pauseFailed")),
     };
   }
 }
@@ -72,10 +74,10 @@ export async function pauseJudging(): Promise<
 export async function resumeJudging(): Promise<
   AdminActionResult<{ config: JudgingConfigSelect }>
 > {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+  ]);
 
   try {
     const current = await getOrCreateJudgingConfig();
@@ -83,11 +85,11 @@ export async function resumeJudging(): Promise<
     if (current.phase === "NOT_STARTED" || current.phase === "ENDED") {
       return {
         success: false,
-        error: `Cannot resume judging while in phase ${current.phase}`,
+        error: t("lifecycle.cannotResumeInPhase", { phase: current.phase }),
       };
     }
     if (!current.isPaused) {
-      return { success: false, error: "Judging is not paused" };
+      return { success: false, error: t("lifecycle.notPaused") };
     }
 
     const [updated] = await db
@@ -111,7 +113,7 @@ export async function resumeJudging(): Promise<
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to resume judging"),
+      error: getErrorMessage(error, t("lifecycle.resumeFailed")),
     };
   }
 }
@@ -119,17 +121,20 @@ export async function resumeJudging(): Promise<
 export async function transitionJudgingPhase(
   input: TransitionJudgingPhaseInput,
 ): Promise<AdminActionResult<{ config: JudgingConfigSelect }>> {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
   try {
-    const parsed = transitionJudgingPhaseInputSchema.safeParse(input);
+    const parsed = transitionJudgingPhaseInputSchema.safeParse(input, {
+      error: validationErrorMap,
+    });
     if (!parsed.success) {
       return {
         success: false,
-        error: parsed.error.issues[0]?.message ?? "Invalid judging phase",
+        error: parsed.error.issues[0]?.message ?? t("lifecycle.invalidPhase"),
       };
     }
     const { phase } = parsed.data;
@@ -138,13 +143,13 @@ export async function transitionJudgingPhase(
     if (current.phase === phase) {
       return {
         success: false,
-        error: `Judging is already in phase ${phase}`,
+        error: t("lifecycle.alreadyInPhase", { phase }),
       };
     }
     if (current.phase === "ENDED" && phase !== "FINALS") {
       return {
         success: false,
-        error: "Judging has ended and can only return to Finals",
+        error: t("lifecycle.endedOnlyReturnToFinals"),
       };
     }
     if (
@@ -154,8 +159,7 @@ export async function transitionJudgingPhase(
     ) {
       return {
         success: false,
-        error:
-          "Open Check-In or start Main Expo before moving to a later phase",
+        error: t("lifecycle.startBeforeLaterPhase"),
       };
     }
 
@@ -257,7 +261,7 @@ export async function transitionJudgingPhase(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to transition judging phase"),
+      error: getErrorMessage(error, t("lifecycle.transitionFailed")),
     };
   }
 }

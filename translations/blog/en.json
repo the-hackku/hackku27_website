@@ -1,0 +1,10 @@
+{
+  "errors": {
+    "invalidPostData": "Invalid blog post data.",
+    "saveDraftBeforePublishing": "Please save the post as a draft before publishing.",
+    "postNotFound": "Blog post not found.",
+    "slugAllocationFailed": "Could not allocate a unique blog slug.",
+    "invalidMetadata": "Invalid metadata.",
+    "invalidRequest": "Invalid request."
+  }
+}

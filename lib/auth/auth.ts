@@ -29,6 +29,7 @@ import {
 import { devSeedLogin } from "@/lib/auth/dev-seed-login";
 import { ac, roles } from "@/lib/auth/permissions";
 import { db } from "@/lib/db";
+import { getStandaloneFormatter, getStandaloneTranslator } from "@/lib/i18n";
 import { resend } from "@/lib/resend";
 import type { MLHUserProfile } from "@/types/oauth/mymlh";
 
@@ -184,11 +185,33 @@ export const auth = betterAuth({
     emailOTP({
       expiresIn: 600, // 10 minutes
       sendVerificationOTP: async ({ email, otp }) => {
+        const [t, format] = await Promise.all([
+          getStandaloneTranslator("email.magicLink"),
+          getStandaloneFormatter(),
+        ]);
+        const now = new Date();
+        const timestamp = format.dateTime(now, "dateTimeShort");
+        const year = format.dateTime(now, { year: "numeric" });
+
         await resend.emails.send({
           from: "signin@auth.hackku.org",
           to: email,
-          subject: "Your HackKU Sign-In Link",
-          react: jsx(MagicLink, { email, otp }),
+          subject: t("subject"),
+          react: jsx(MagicLink, {
+            email,
+            otp,
+            strings: {
+              header: t("header"),
+              heading: t("heading"),
+              intro: t("intro"),
+              button: t("button"),
+              pinIntro: t("pinIntro"),
+              expiry: t("expiry", { minutes: 10 }),
+              generatedAt: t("generatedAt", { timestamp }),
+              ignoreNotice: t("ignoreNotice"),
+              copyright: t("copyright", { year }),
+            },
+          }),
         });
       },
     }),
@@ -261,9 +284,9 @@ export const auth = betterAuth({
               },
             };
           }
+          const tAuth = await getStandaloneTranslator("auth");
           throw new APIError("BAD_REQUEST", {
-            message:
-              "Please sign in with an account already that is already linked to your profile.",
+            message: tAuth("errors.accountAlreadyLinked"),
           });
         },
       },

@@ -3,6 +3,7 @@
 import { createId } from "@paralleldrive/cuid2";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { getTranslations } from "next-intl/server";
 import {
   getErrorMessage,
   getOrCreateJudgingConfig,
@@ -21,6 +22,7 @@ import {
 import { logAuditEvent } from "@/lib/auditLog";
 import { getAuthorizedSession } from "@/lib/auth/auth";
 import { db } from "@/lib/db";
+import { getValidationErrorMap } from "@/lib/i18n-validation";
 import {
   type SetupJudgeInfoInput,
   type StartRehearsalInput,
@@ -81,29 +83,31 @@ export async function startRehearsalMode(
   | { success: true; demoProjectCount: number }
   | { success: false; error: string }
 > {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
-  const parsed = startRehearsalInputSchema.safeParse(input);
+  const parsed = startRehearsalInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid rehearsal options",
+      error: parsed.error.issues[0]?.message ?? t("rehearsal.invalidOptions"),
     };
   }
 
   try {
     const current = await getOrCreateJudgingConfig();
     if (current.isRehearsal) {
-      return { success: false, error: "Rehearsal mode is already active" };
+      return { success: false, error: t("rehearsal.alreadyActive") };
     }
     if (current.phase !== "NOT_STARTED" && current.phase !== "CHECK_IN") {
       return {
         success: false,
-        error:
-          "Rehearsal mode can only be started before Main Expo begins (Not Started or Check-In)",
+        error: t("rehearsal.onlyBeforeMainExpo"),
       };
     }
 
@@ -115,8 +119,7 @@ export async function startRehearsalMode(
     if (existingComparison) {
       return {
         success: false,
-        error:
-          "Rehearsal mode cannot be started after comparisons have already been made",
+        error: t("rehearsal.cannotStartAfterComparisons"),
       };
     }
 
@@ -240,7 +243,7 @@ export async function startRehearsalMode(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to start rehearsal mode"),
+      error: getErrorMessage(error, t("rehearsal.startFailed")),
     };
   }
 }
@@ -250,16 +253,20 @@ export async function addRehearsalJudge(
 ): Promise<
   { success: true; judgeInfoId: string } | { success: false; error: string }
 > {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t, validationErrorMap] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+    getValidationErrorMap(),
+  ]);
 
-  const parsed = setupJudgeInfoInputSchema.safeParse(input);
+  const parsed = setupJudgeInfoInputSchema.safeParse(input, {
+    error: validationErrorMap,
+  });
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid rehearsal judge input",
+      error:
+        parsed.error.issues[0]?.message ?? t("rehearsal.invalidJudgeInput"),
     };
   }
 
@@ -268,7 +275,7 @@ export async function addRehearsalJudge(
     if (!config.isRehearsal) {
       return {
         success: false,
-        error: "Rehearsal judges can only be added while in Rehearsal Mode",
+        error: t("rehearsal.judgesOnlyInRehearsal"),
       };
     }
 
@@ -285,12 +292,12 @@ export async function addRehearsalJudge(
     ]);
 
     if (!targetUser) {
-      return { success: false, error: "User not found" };
+      return { success: false, error: t("common.userNotFound") };
     }
     if (existingJudge) {
       return {
         success: false,
-        error: "This user already has a judge profile",
+        error: t("rehearsal.userAlreadyHasJudgeProfile"),
       };
     }
 
@@ -300,7 +307,7 @@ export async function addRehearsalJudge(
         columns: { id: true, isSponsor: true },
       });
       if (!challenge?.isSponsor) {
-        return { success: false, error: "Invalid sponsor challenge" };
+        return { success: false, error: t("common.invalidSponsorChallenge") };
       }
     }
 
@@ -333,7 +340,7 @@ export async function addRehearsalJudge(
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to add rehearsal judge"),
+      error: getErrorMessage(error, t("rehearsal.addJudgeFailed")),
     };
   }
 }
@@ -341,17 +348,17 @@ export async function addRehearsalJudge(
 export async function simulateRehearsalVisits(): Promise<
   { success: true; visitsCreated: number } | { success: false; error: string }
 > {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+  ]);
 
   try {
     const config = await getOrCreateJudgingConfig();
     if (!config.isRehearsal) {
       return {
         success: false,
-        error: "Visit simulation is only available in Rehearsal Mode",
+        error: t("rehearsal.simulationOnlyInRehearsal"),
       };
     }
 
@@ -485,8 +492,7 @@ export async function simulateRehearsalVisits(): Promise<
     if (visitInserts.length === 0) {
       return {
         success: false,
-        error:
-          "No track judges available to simulate visits. Add or check in at least one track judge first.",
+        error: t("rehearsal.noTrackJudgesToSimulate"),
       };
     }
 
@@ -520,7 +526,7 @@ export async function simulateRehearsalVisits(): Promise<
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to simulate rehearsal visits"),
+      error: getErrorMessage(error, t("rehearsal.simulateFailed")),
     };
   }
 }
@@ -528,15 +534,15 @@ export async function simulateRehearsalVisits(): Promise<
 export async function resetAndExitRehearsalMode(): Promise<
   { success: true } | { success: false; error: string }
 > {
-  const session = await getAuthorizedSession(
-    { skipCache: true },
-    { judging: ["manage"] },
-  );
+  const [session, t] = await Promise.all([
+    getAuthorizedSession({ skipCache: true }, { judging: ["manage"] }),
+    getTranslations("admin.judging"),
+  ]);
 
   try {
     const current = await getOrCreateJudgingConfig();
     if (!current.isRehearsal) {
-      return { success: false, error: "Rehearsal mode is not active" };
+      return { success: false, error: t("rehearsal.notActive") };
     }
 
     await db.transaction(async (tx) => {
@@ -599,7 +605,7 @@ export async function resetAndExitRehearsalMode(): Promise<
   } catch (error) {
     return {
       success: false,
-      error: getErrorMessage(error, "Failed to exit rehearsal mode"),
+      error: getErrorMessage(error, t("rehearsal.exitFailed")),
     };
   }
 }
